@@ -215,6 +215,22 @@ function Get-PermissionMode {
   return Get-Choice 'permissions' $default
 }
 
+function Get-Verbosity {
+  $verbosity = $Config.verbosity
+  $choice = Get-Choice 'verbosity' $verbosity.default
+  if (-not $verbosity.variants.Contains($choice)) { return $verbosity.default }
+  return $choice
+}
+
+$VerbosityPattern = '(?s)<!-- float:verbosity -->\r?\n.*?<!-- /float:verbosity -->'
+
+# $Text with the response-length block of CLAUDE.md set to $Name's variant.
+function Set-VerbosityBlock([string] $Text, [string] $Name) {
+  $body = ($Config.verbosity.variants[$Name].text -join "`n")
+  $block = "<!-- float:verbosity -->`n$body`n<!-- /float:verbosity -->"
+  return [regex]::Replace($Text, $VerbosityPattern, { param($m) $block })
+}
+
 function Get-RepoSkillNames {
   return @(Get-ChildItem -LiteralPath (Join-Path $RepoClaude 'skills') -Directory |
       Where-Object { $_.Name -ne '_shared' } | ForEach-Object Name)
@@ -531,9 +547,10 @@ function Write-Text([string] $Path, [string] $Text) {
   [IO.File]::WriteAllText($Path, $Text, [Text.UTF8Encoding]::new($false))
 }
 
-# For an agent file, the text this machine should have; $null for any other file
+# For CLAUDE.md and the agent files, the text this machine should have; $null for any other file
 # (those are compared byte for byte).
 function Get-WantedText([string] $Relative) {
+  if ($Relative -eq 'CLAUDE.md') { return Set-VerbosityBlock (Read-Text (Join-Path $RepoClaude $Relative)) (Get-Verbosity) }
   if ($Relative -notmatch '^agents/(.+)\.md$') { return $null }
   $models = Get-WantedModels
   if (-not $models.Contains($Matches[1])) { return $null }
@@ -724,6 +741,8 @@ function Export-All {
     Step "take $relative"
     New-Item -ItemType Directory -Path (Split-Path -Parent $target) -Force | Out-Null
     Copy-Item -LiteralPath $source -Destination $target -Force
+    # The machine's response length is a personal choice: the repository keeps the default.
+    if ($relative -eq 'CLAUDE.md') { Write-Text $target (Set-VerbosityBlock (Read-Text $target) $Config.verbosity.default) }
   }
   foreach ($relative in $repoFiles) {
     if ($machineFiles -contains $relative) { continue }
@@ -876,7 +895,7 @@ function Show-List {
   foreach ($name in @($models.Keys)) { Say ("  {0,-16} {1} {2}" -f $name, $models[$name].model, $models[$name].effort) }
   Say 'MCP servers (manifest/mcp.json)'
   foreach ($name in @((Get-RepoMcp).Keys)) { Say ("  {0,-16} {1}" -f $name, $(if (Test-Chosen 'mcp' $name) { '' } else { 'not selected' })) }
-  Say "Persona: $(Get-Persona)   Permissions: $(Get-PermissionMode)"
+  Say "Persona: $(Get-Persona)   Responses: $(Get-Verbosity)   Permissions: $(Get-PermissionMode)"
   if ($script:Local.Count -eq 0) { Say 'No float.local.json: everything in the repository is selected. Run ./float.ps1 setup to choose.' }
   Say 'Tools (manifest/tools.json)'
   foreach ($tool in (Read-Json (Join-Path $Root 'manifest/tools.json'))['tools']) {
@@ -1065,6 +1084,7 @@ function Get-CurrentChoices {
   $plugins = @($settings['enabledPlugins'].Keys | Where-Object { $settings['enabledPlugins'][$_] })
   return [ordered]@{
     persona = Get-Persona
+    verbosity = Get-Verbosity
     components = [string[]] @(@('workflow', 'themes') | Where-Object { Test-Chosen 'components' $_ }) + @(@((Get-RepoMcp).Keys) | Where-Object { Test-Chosen 'mcp' $_ } | ForEach-Object { "mcp:$_" })
     permissions = Get-PermissionMode
     allPlugins = [string[]] $plugins
@@ -1085,6 +1105,7 @@ function Save-Choices($Choices) {
   foreach ($name in $Choices.allSkills) { $skills[$name] = $Choices.skills -contains $name }
   $local = [ordered]@{
     persona = $Choices.persona
+    verbosity = $Choices.verbosity
     permissions = $Choices.permissions
     components = [ordered]@{ workflow = $Choices.components -contains 'workflow'; themes = $Choices.components -contains 'themes' }
     mcp = $mcp
@@ -1135,7 +1156,7 @@ function Select-Models($Choices) {
   $presets = (Get-ModelsManifest)['presets']
   $options = @(foreach ($name in @($presets.Keys)) { New-Option $name $name (Get-PresetSummary $name) }) +
     @(New-Option 'custom' 'custom' 'choose the model and effort of each agent')
-  $preset = Select-One 'Subagent models' $options $Choices.modelPreset @('Which models the explorer, worker, verifier and review judges run on.')
+  $preset = Select-One 'Subagent models' $options $Choices.modelPreset @('Which models the explorer, worker, verifier and review judges run on. Step 7 of 8 in setup.')
   if ($null -eq $preset) { return $false }
   $Choices.modelPreset = $preset
   if ($preset -ne 'custom') { $Choices.models = Copy-Dict $presets[$preset]['agents']; return $true }
@@ -1145,6 +1166,7 @@ function Select-Models($Choices) {
 function Get-Summary($Choices) {
   $lines = [System.Collections.Generic.List[string]]::new()
   $lines.Add("Persona:      $($Choices.persona)")
+  $lines.Add("Responses:    $($Choices.verbosity)")
   $lines.Add("Components:   $(($Choices.components | ForEach-Object { $_ -replace '^mcp:', '' }) -join ', ')")
   $lines.Add("Permissions:  $(if ($Choices.permissions -eq 'bypass') { 'run tools without asking' } else { 'ask before running tools' })")
   $lines.Add("Plugins:      $($Choices.plugins.Count) of $($Choices.allPlugins.Count)")
@@ -1166,11 +1188,18 @@ function Invoke-Setup {
           New-Option 'gentleman' 'Gentleman' 'warm mentor voice, Rioplatense Spanish'
           New-Option 'neutral' 'Neutral' 'same mentor, neutral professional voice'
           New-Option 'none' 'None' "Claude Code's own voice"
-        ) $choices.persona @('How Claude talks to you. Step 1 of 7.')
+        ) $choices.persona @('How Claude talks to you. Step 1 of 8.')
         if ($null -eq $value) { $step--; continue }
         $choices.persona = $value; $step++
       }
       1 {
+        $variants = $Config.verbosity.variants
+        $options = @(foreach ($name in @($variants.Keys)) { New-Option $name $variants[$name].label $variants[$name].hint })
+        $value = Select-One 'Responses' $options $choices.verbosity @('How long Claude''s answers are. Step 2 of 8.')
+        if ($null -eq $value) { $step--; continue }
+        $choices.verbosity = $value; $step++
+      }
+      2 {
         $options = @(
           New-Option 'workflow' 'Workflow' $descriptions.components.workflow
           New-Option 'themes' 'Themes' $descriptions.components.themes
@@ -1178,39 +1207,39 @@ function Invoke-Setup {
             $hint = if ($descriptions.mcp.Contains($name)) { "MCP server: $($descriptions.mcp[$name])" } else { 'MCP server' }
             New-Option "mcp:$name" $name $hint
           })
-        $value = Select-Many 'Components' $options $choices.components @('What to install. Step 2 of 7.')
+        $value = Select-Many 'Components' $options $choices.components @('What to install. Step 3 of 8.')
         if ($null -eq $value) { $step--; continue }
         $choices.components = $value; $step++
       }
-      2 {
+      3 {
         $value = Select-One 'Permissions' @(
           New-Option 'ask' 'Ask before running tools' "Claude Code's default prompts"
           New-Option 'bypass' 'Run tools without asking' 'bypassPermissions: faster, and Claude acts without confirmation'
-        ) $choices.permissions @('Step 3 of 7.')
+        ) $choices.permissions @('Step 4 of 8.')
         if ($null -eq $value) { $step--; continue }
         $choices.permissions = $value; $step++
       }
-      3 {
+      4 {
         $options = @(foreach ($id in $choices.allPlugins) { New-Option $id ($id.Split('@')[0]) "from $($id.Split('@')[-1])" })
-        $value = Select-Many 'Plugins and mods' $options $choices.plugins @('Step 4 of 7.')
+        $value = Select-Many 'Plugins and mods' $options $choices.plugins @('Step 5 of 8.')
         if ($null -eq $value) { $step--; continue }
         $choices.plugins = $value; $step++
       }
-      4 {
+      5 {
         $options = @(foreach ($name in (Get-RepoSkillNames)) { New-Option $name $name (Get-SkillDescription $name) }) +
           @(foreach ($skill in $Catalog) { New-Option $skill.name $skill.name "$($skill.description) (from its own repository)" })
-        $value = Select-Many 'Skills' $options $choices.skills @('Step 5 of 7.')
+        $value = Select-Many 'Skills' $options $choices.skills @('Step 6 of 8.')
         if ($null -eq $value) { $step--; continue }
         $choices.skills = $value; $step++
       }
-      5 { if (Select-Models $choices) { $step++ } else { $step-- } }
-      6 {
+      6 { if (Select-Models $choices) { $step++ } else { $step-- } }
+      7 {
         $value = Select-One 'Summary' @(
           New-Option 'install' 'Install now' 'save these choices and apply them'
           New-Option 'preview' 'Preview' 'save these choices and show what install would change'
           New-Option 'save' 'Save only' 'save these choices to float.local.json'
           New-Option 'cancel' 'Cancel' 'keep the previous choices'
-        ) 'install' ((Get-Summary $choices) + @('', 'Step 7 of 7.'))
+        ) 'install' ((Get-Summary $choices) + @('', 'Step 8 of 8.'))
         if ($null -eq $value) { $step--; continue }
         if ($value -eq 'cancel') { return }
         Save-Choices $choices

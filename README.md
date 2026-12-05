@@ -22,15 +22,16 @@ cd float-ai
 ./float.ps1
 ```
 
-`./float.ps1` opens a menu. **Set up this machine** walks you through seven steps with the arrow keys, space and enter:
+`./float.ps1` opens a menu. **Set up this machine** walks you through eight steps with the arrow keys, space and enter:
 
 1. **Persona:** Gentleman (warm mentor, Rioplatense Spanish), Neutral (same mentor, neutral voice) or none.
-2. **Components:** the workflow, the themes, and each MCP server (Engram memory, CodeGraph, Context7...).
-3. **Permissions:** ask before running tools, or run them without asking.
-4. **Plugins and mods** to install.
-5. **Skills** to install.
-6. **Subagent models:** a preset (balanced, performance, economy) or a model and effort per agent.
-7. **Summary:** install now, preview what would change, or save the choices only.
+2. **Responses:** concise (no preamble, no recaps), normal or detailed.
+3. **Components:** the workflow, the themes, and each MCP server (Engram memory, CodeGraph, Context7...).
+4. **Permissions:** ask before running tools, or run them without asking.
+5. **Plugins and mods** to install.
+6. **Skills** to install.
+7. **Subagent models:** a preset (balanced, performance, economy) or a model and effort per agent.
+8. **Summary:** install now, preview what would change, or save the choices only.
 
 Your choices are saved in `float.local.json`, on your machine only. Without that file, `install` installs everything in the repository. Restart Claude Code after installing.
 
@@ -41,11 +42,11 @@ This repository is also my own setup: fork it to change the defaults, the catalo
 | Command | What it does |
 | --- | --- |
 | `./float.ps1` | Opens the menu: set up, change models, check, export, list. |
-| `./float.ps1 setup` | Goes straight to the seven setup steps. |
+| `./float.ps1 setup` | Goes straight to the eight setup steps. |
 | `./float.ps1 models` | Changes the subagents' models: a preset, or a model and effort per agent. |
 | `./float.ps1 install` | Makes this machine match your choices, without the menu. Backs up every file it replaces under `~/.claude/backups/`. `-DryRun` previews it, `-Prune` also deletes managed files the repository no longer has, `-SkipPlugins` leaves plugins alone. |
 | `./float.ps1 doctor` | Reports what differs between your choices and this machine: files, settings, MCP servers, subagent models, plugins, missing tools. Changes nothing. |
-| `./float.ps1 export` | Brings this machine's changes back into the repository; your personal choices (persona, permissions mode, models, deselected items) stay out of it. Review with `git diff` and commit. |
+| `./float.ps1 export` | Brings this machine's changes back into the repository; your personal choices (persona, response length, permissions mode, models, deselected items) stay out of it. Review with `git diff` and commit. |
 | `./float.ps1 list` | Lists everything float-ai manages and whether it is installed here. |
 | `/inventory` | Inside Claude Code: browse your mods, plugins and skills, see their versions, ask Haiku what one does, and check for and apply skill updates. Keys: `m` `p` `s` switch tabs, `c` checks for updates, `u` updates, `e` explains, `b` goes back. |
 
