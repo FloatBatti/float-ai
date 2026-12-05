@@ -1,2 +1,4 @@
 *.tmp
 **/.claude-plugin/types/
+float.local.json
+odd/

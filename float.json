@@ -39,5 +39,17 @@
         "inventory@workspace-mods"
       ]
     }
+  },
+  "descriptions": {
+    "mcp": {
+      "engram": "Memory that survives sessions",
+      "codegraph": "Code graph search for structural questions",
+      "context7": "Up-to-date library and framework docs",
+      "higgsfield": "Higgsfield image and video generation"
+    },
+    "components": {
+      "workflow": "CLAUDE.md with ODD and the review, plus the ODD and review subagents",
+      "themes": "Gentleman color themes for Claude Code"
+    }
   }
 }
