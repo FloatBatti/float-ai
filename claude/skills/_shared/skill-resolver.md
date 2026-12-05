@@ -40,7 +40,7 @@ Pass paths, not summaries:
 
 Read these exact files before reading, writing, reviewing, testing, or creating artifacts:
 
-- /absolute/path/to/skills/go-testing/SKILL.md
+- /absolute/path/to/skills/work-unit-commits/SKILL.md
 ```
 
 The subagent reads those files before task-specific work. `SKILL.md` is the source of truth.

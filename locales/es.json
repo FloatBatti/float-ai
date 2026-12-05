@@ -174,7 +174,6 @@
     "archify-pr": "Explica un pull request o un diff con diagramas de cambios de Archify",
     "chained-pr": "Divide cambios grandes en pull requests encadenados para revisarlos mejor",
     "cognitive-doc-design": "Documentación que reduce la carga cognitiva",
-    "go-testing": "Patrones de testing en Go, incluidos Bubbletea y golden files",
     "judgment-day": "La revisión a ciegas con dos jueces para cambios riesgosos",
     "skill-creator": "Crear skills nuevas con un frontmatter válido",
     "skill-improver": "Auditar y mejorar skills existentes",
