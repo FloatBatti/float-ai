@@ -7,15 +7,8 @@
     {
       "dir": "ray-amjad-claude-code-mods",
       "repo": "https://github.com/ray-amjad/claude-code-mods.git",
-      "marketplacePatch": { "name": "ray-amjad-mods" }
-    },
-    {
-      "dir": "cache-tax",
-      "repo": "https://github.com/karanb192/cache-tax.git",
       "marketplacePatch": {
-        "name": "cache-tax-local",
-        "owner": { "name": "Karan Bansal" },
-        "plugins": [{ "name": "cache-tax", "source": "./" }]
+        "name": "ray-amjad-mods"
       }
     }
   ]

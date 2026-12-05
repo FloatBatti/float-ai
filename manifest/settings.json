@@ -29,9 +29,7 @@
       "Read(**/secrets/*)",
       "Edit(**/secrets/*)"
     ],
-    "ask": [
-      "mcp__plugin_hostinger_hostinger__*"
-    ],
+    "ask": [],
     "defaultMode": "bypassPermissions"
   },
   "hooks": {
@@ -61,7 +59,6 @@
     "frontend-design@anthropic-plugin-directory": true,
     "unreal-engine-skills-for-claude-code@claude-plugins-official": false,
     "logo-design@logo-design-skill": true,
-    "hostinger@claude-plugins-official": true,
     "playwright@claude-plugins-official": true,
     "filetree@claude-code-filetree": true,
     "skins@hellosverre-mods": true,
@@ -72,7 +69,6 @@
     "blast-radius@claude-code-playground-mods": true,
     "replay-theater@claude-code-playground-mods": true,
     "secret-box@ray-amjad-mods": true,
-    "cache-tax@cache-tax-local": true,
     "inventory@float-ai": true
   },
   "extraKnownMarketplaces": {
@@ -140,12 +136,6 @@
       "source": {
         "source": "directory",
         "path": "{{HOME}}/.claude/local-marketplaces/ray-amjad-claude-code-mods"
-      }
-    },
-    "cache-tax-local": {
-      "source": {
-        "source": "directory",
-        "path": "{{HOME}}/.claude/local-marketplaces/cache-tax"
       }
     },
     "float-ai": {

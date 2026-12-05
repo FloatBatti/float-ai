@@ -24,10 +24,6 @@
         "--tools=agent"
       ],
       "command": "engram"
-    },
-    "higgsfield": {
-      "type": "http",
-      "url": "https://mcp.higgsfield.ai/mcp"
     }
   }
 }
