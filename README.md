@@ -51,7 +51,7 @@ cd float-ai
 
 Your choices are saved in `float.local.json` (for a project, in its `.claude/float.local.json`). Without that file, `install` installs everything in the repository. Restart Claude Code after installing.
 
-A project setup leaves out what Claude Code reads only from your user folder (themes and plugin options) and personal preferences such as your default model.
+A project setup leaves out what Claude Code reads only from your user folder (themes and plugin options) and personal preferences such as your default model. Its `.claude/settings.json` is meant to be committed, so it holds only what is safe to share (permissions without the permission mode, hooks, and plugins from GitHub or git marketplaces). Your output style, permission mode and plugins from local-folder marketplaces go to `.claude/settings.local.json`, which Claude Code keeps out of git (float-ai also adds it and `.claude/float.local.json` to the repository's `.git/info/exclude` when they are not ignored yet; your `.gitignore` is never edited). In `settings.local.json` float-ai only owns `permissions.defaultMode`: your own allow/deny entries stay. Your home folder is never treated as a project: open float-ai inside a project folder to set one up.
 
 This repository is also my own setup: fork it to change the defaults, the catalog of plugins and skills, or the workflow itself.
 
@@ -67,7 +67,7 @@ This repository is also my own setup: fork it to change the defaults, the catalo
 | `./float.ps1 doctor` | Reports what differs between your choices and this machine: files, settings, MCP servers, subagent models, plugins, missing tools. Changes nothing. |
 | `./float.ps1 export` | Brings this machine's changes back into the repository; your personal choices (persona, response length, permissions mode, models, deselected items) stay out of it. Review with `git diff` and commit. |
 | `./float.ps1 list` | Lists everything float-ai manages and whether it is installed here. |
-| `./float.ps1 link` | Adds the `float-ai` command to your PATH. The installer runs it for you. |
+| `./float.ps1 link` | Adds the `float-ai` command to your PATH. The installer runs it for you. Exits with 3 when the command was written but its folder is not on your PATH, and prints the line to add. |
 | `-Project <folder>` | Makes `setup`, `models`, `install`, `doctor` and `list` work on one project instead of the whole machine, for example `float-ai install -Project .` |
 | `/inventory` | Inside Claude Code: browse your mods, plugins and skills, see their versions, ask Haiku what one does, and check for and apply skill updates. Keys: `m` `p` `s` switch tabs, `c` checks for updates, `u` updates, `e` explains, `b` goes back. |
 
@@ -89,7 +89,7 @@ This repository is also my own setup: fork it to change the defaults, the catalo
 
 Settings are merged, not replaced: float-ai only touches the keys listed in `float.json`, and keeps plugins and marketplaces the machine has beyond the repository's. Paths are stored as `{{HOME}}` and `{{WORKSPACE}}`, so the repository works under any user name and folder.
 
-float-ai does not manage credentials, logins, `settings.local.json` or session history.
+float-ai does not manage credentials, logins, session history, or the contents of a project's `settings.local.json` beyond what is described above.
 
 ## License
 

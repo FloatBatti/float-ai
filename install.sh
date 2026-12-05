@@ -132,17 +132,26 @@ main() {
     return 0
   fi
 
-  if with_tty pwsh -NoProfile -File "$script" link; then
+  local link_code=0 on_path=0
+  with_tty pwsh -NoProfile -File "$script" link || link_code=$?
+  if [ "$link_code" -eq 0 ]; then
     step ok 'float-ai command added to PATH'
+    on_path=1
+  elif [ "$link_code" -eq 3 ]; then
+    step warning 'float-ai command written, but its folder is not on your PATH (see the line above).'
   else
-    step warning "Could not add the float-ai command (float.ps1 link exited with code $?)."
+    step warning "Could not add the float-ai command (float.ps1 link exited with code $link_code)."
   fi
 
   step opening 'float-ai menu'
   local menu_code=0
   with_tty pwsh -NoProfile -File "$script" || menu_code=$?
 
-  printf '\n%sDone. Open the menu later with: float-ai   (in a new terminal)%s\n' "$c_title" "$c_reset"
+  if [ "$on_path" -eq 1 ]; then
+    printf '\n%sDone. Open the menu later with: float-ai   (in a new terminal)%s\n' "$c_title" "$c_reset"
+  else
+    printf '\n%sDone. Open the menu later with: pwsh %s   (or add the float-ai folder to your PATH)%s\n' "$c_title" "$script" "$c_reset"
+  fi
   return "$menu_code"
 }
 

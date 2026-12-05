@@ -205,9 +205,20 @@ $script:Local = Read-Json $LocalPath
 
 # Global scope installs into ~/.claude for every project. Project scope installs into
 # <project>/.claude and <project>/.mcp.json, with its own choices next to them.
+# The home folder (or any folder whose .claude is the global one) is never a project:
+# a project setup there would overwrite the global setup.
+function Test-HomeFolder([string] $Dir) {
+  $full = [IO.Path]::GetFullPath($Dir).TrimEnd('\', '/')
+  if ($full -eq [IO.Path]::GetFullPath($HomeDir).TrimEnd('\', '/')) { return $true }
+  $claude = [IO.Path]::GetFullPath((Join-Path $full '.claude')).TrimEnd('\', '/')
+  return $claude -eq [IO.Path]::GetFullPath($GlobalClaudeDir).TrimEnd('\', '/')
+}
+
 function Set-Scope([string] $Dir) {
   if ($Dir) {
-    $script:ProjectDir = (Resolve-Path -LiteralPath $Dir).Path.TrimEnd('\', '/')
+    $resolved = (Resolve-Path -LiteralPath $Dir).Path
+    if (Test-HomeFolder $resolved) { throw "$(Format-Home $resolved) is your home folder, not a project. Open float-ai inside a project folder, or use the global setup." }
+    $script:ProjectDir = $resolved.TrimEnd('\', '/')
     $script:ClaudeDir = Join-Path $script:ProjectDir '.claude'
     $script:LocalPath = Join-Path $script:ClaudeDir 'float.local.json'
   } else {
@@ -361,6 +372,63 @@ function Get-WantedSettings {
   return $settings
 }
 
+# The settings files this scope writes, each with the values it should hold. Global scope
+# is one file. A project splits in two: settings.json is committed and shared, so it gets
+# no personal or machine-specific value; settings.local.json (kept out of git by Claude
+# Code) gets the output style, the permission mode and marketplaces that point at a local folder.
+function Test-DirectoryMarket($Market) {
+  return ($Market -is [System.Collections.IDictionary] -and $Market.Contains('source') -and $Market['source'].source -eq 'directory')
+}
+
+function Get-SettingsTargets {
+  $wanted = Get-WantedSettings
+  if (-not $script:ProjectDir) { return , @([ordered]@{ File = 'settings.json'; Wanted = $wanted }) }
+  $shared = [ordered]@{}
+  $local = [ordered]@{}
+  if ($wanted.Contains('outputStyle')) { $local['outputStyle'] = $wanted['outputStyle'] }
+  if ($wanted.Contains('permissions')) {
+    $permissions = Copy-Dict $wanted['permissions']
+    if ($permissions.Contains('defaultMode')) {
+      $local['permissions'] = [ordered]@{ defaultMode = $permissions['defaultMode'] }
+      $permissions.Remove('defaultMode')
+    }
+    $shared['permissions'] = $permissions
+  }
+  if ($wanted.Contains('hooks')) { $shared['hooks'] = $wanted['hooks'] }
+  $localMarkets = [ordered]@{}
+  $sharedMarkets = [ordered]@{}
+  if ($wanted.Contains('extraKnownMarketplaces')) {
+    foreach ($name in @($wanted['extraKnownMarketplaces'].Keys)) {
+      $market = $wanted['extraKnownMarketplaces'][$name]
+      if (Test-DirectoryMarket $market) { $localMarkets[$name] = $market } else { $sharedMarkets[$name] = $market }
+    }
+  }
+  $localPlugins = [ordered]@{}
+  $sharedPlugins = [ordered]@{}
+  if ($wanted.Contains('enabledPlugins')) {
+    foreach ($id in @($wanted['enabledPlugins'].Keys)) {
+      if ($localMarkets.Contains($id.Split('@')[-1])) { $localPlugins[$id] = $wanted['enabledPlugins'][$id] } else { $sharedPlugins[$id] = $wanted['enabledPlugins'][$id] }
+    }
+  }
+  $shared['enabledPlugins'] = $sharedPlugins
+  $shared['extraKnownMarketplaces'] = $sharedMarkets
+  if ($localPlugins.Count -gt 0) { $local['enabledPlugins'] = $localPlugins }
+  if ($localMarkets.Count -gt 0) { $local['extraKnownMarketplaces'] = $localMarkets }
+  return , @([ordered]@{ File = 'settings.json'; Wanted = $shared }, [ordered]@{ File = 'settings.local.json'; Wanted = $local; OwnsMode = $true })
+}
+
+# For the local target, permissions belong to Claude Code too (allow/deny entries): float-ai
+# only owns permissions.defaultMode, set for bypass and removed otherwise.
+function Merge-LocalSettings($Machine, $Wanted) {
+  $rest = Copy-Dict $Wanted
+  $rest.Remove('permissions')
+  $out = Merge-Settings $Machine $rest
+  $permissions = if ($out.Contains('permissions') -and $out['permissions'] -is [System.Collections.IDictionary]) { Copy-Dict $out['permissions'] } else { [ordered]@{} }
+  if ($Wanted.Contains('permissions')) { $permissions['defaultMode'] = $Wanted['permissions']['defaultMode'] } else { $permissions.Remove('defaultMode') }
+  if ($permissions.Count -gt 0) { $out['permissions'] = $permissions } else { $out.Remove('permissions') }
+  return $out
+}
+
 function Get-WantedMcp {
   $out = [ordered]@{}
   $repo = Get-RepoMcp
@@ -402,8 +470,10 @@ function Get-Hash([string] $Path) { return (Get-FileHash -LiteralPath $Path -Alg
 function Backup([string] $Path) {
   if ($DryRun -or -not (Test-Path -LiteralPath $Path)) { return }
   $relative = [IO.Path]::GetRelativePath($HomeDir, $Path)
-  # A project outside the home folder keeps its full path, without the drive's colon.
-  if ($relative.StartsWith('..')) { $relative = $Path.Replace(':', '') }
+  # A project outside the home folder (or on another drive) keeps its full path, without the drive's colon.
+  if ([IO.Path]::IsPathRooted($relative) -or $relative.StartsWith('..')) {
+    $relative = 'outside-home/' + ([IO.Path]::GetFullPath($Path).Replace(':', '').TrimStart('\', '/'))
+  }
   $target = Join-Path $BackupDir $relative
   New-Item -ItemType Directory -Path (Split-Path -Parent $target) -Force | Out-Null
   Copy-Item -LiteralPath $Path -Destination $target -Force
@@ -700,14 +770,44 @@ function Install-Agents {
 
 function Install-Settings {
   Say 'Settings'
-  $path = Join-Path $ClaudeDir 'settings.json'
-  $machine = Read-Json $path
-  $merged = Merge-Settings $machine (Get-WantedSettings)
-  if (Same $machine $merged) { Ok 'settings.json'; return }
-  Step 'update settings.json'
-  if ($DryRun) { return }
-  Backup $path
-  Write-Json $path $merged
+  foreach ($target in (Get-SettingsTargets)) {
+    $path = Join-Path $ClaudeDir $target.File
+    $machine = Read-Json $path
+    $merged = if ($target.Contains('OwnsMode')) { Merge-LocalSettings $machine $target.Wanted } else { Merge-Settings $machine $target.Wanted }
+    if (Same $machine $merged) { Ok $target.File; continue }
+    Step "update $($target.File)"
+    if ($DryRun) { continue }
+    Backup $path
+    Write-Json $path $merged
+  }
+}
+
+# The project's local files hold personal choices: make sure git ignores them, through the
+# repository's own info/exclude (the project's .gitignore is never edited).
+function Protect-LocalFiles {
+  if (-not $script:ProjectDir -or -not (Test-Tool 'git')) { return }
+  $inside = (& git -C $script:ProjectDir rev-parse --is-inside-work-tree 2>$null)
+  if ($LASTEXITCODE -ne 0 -or "$inside".Trim() -ne 'true') { return }
+  $exclude = (& git -C $script:ProjectDir rev-parse --git-path info/exclude 2>$null)
+  if ($LASTEXITCODE -ne 0 -or -not $exclude) { return }
+  $exclude = [IO.Path]::GetFullPath("$exclude".Trim(), $script:ProjectDir)
+  # The project may be a subfolder of the repository: patterns in info/exclude start at its root.
+  $prefix = "$(& git -C $script:ProjectDir rev-parse --show-prefix 2>$null)".Trim()
+  $existing = if (Test-Path -LiteralPath $exclude) { [IO.File]::ReadAllText($exclude) } else { '' }
+  $lines = @($existing -split "`r?`n")
+  foreach ($relative in @('.claude/settings.local.json', '.claude/float.local.json')) {
+    $pattern = "/$prefix$relative"
+    # --no-index also answers for files git already tracks.
+    & git -C $script:ProjectDir check-ignore -q --no-index $relative 2>$null
+    if ($LASTEXITCODE -eq 0 -or $lines -contains $pattern) { continue }
+    Step "ignore $prefix$relative in .git/info/exclude"
+    if ($DryRun) { continue }
+    New-Item -ItemType Directory -Path (Split-Path -Parent $exclude) -Force | Out-Null
+    $newline = if ($existing -and -not $existing.EndsWith("`n")) { "`n" } else { '' }
+    [IO.File]::AppendAllText($exclude, "$newline$pattern`n")
+    $existing = [IO.File]::ReadAllText($exclude)
+    $lines += $pattern
+  }
 }
 
 function Install-Mcp {
@@ -770,9 +870,15 @@ function Install-Plugins {
   $settings = Get-WantedSettings
   $known = Read-Json (Join-Path $PluginsDir 'known_marketplaces.json')
   # Project scope records the plugins in the project's settings, which install already wrote.
-  $scope = if ($script:ProjectDir) { @('--scope', 'project') } else { @() }
+  # Local-folder marketplaces (and their plugins) are machine-specific: they go to settings.local.json.
+  function Get-PluginScope([string] $Market) {
+    if (-not $script:ProjectDir) { return @() }
+    $entry = if ($settings.extraKnownMarketplaces.Contains($Market)) { $settings.extraKnownMarketplaces[$Market] } else { $null }
+    return @('--scope', $(if (Test-DirectoryMarket $entry) { 'local' } else { 'project' }))
+  }
   foreach ($name in @($settings.extraKnownMarketplaces.Keys)) {
     if ($known.Contains($name)) { continue }
+    $scope = Get-PluginScope $name
     $source = $settings.extraKnownMarketplaces[$name].source
     $where = switch ($source.source) {
       'github' { $source.repo }
@@ -786,7 +892,7 @@ function Install-Plugins {
   }
   foreach ($id in @($settings.enabledPlugins.Keys)) {
     if ((Test-PluginInstalled $id) -or -not $settings.enabledPlugins[$id]) { continue }
-    Invoke-Claude (@('plugin', 'install', $id) + $scope)
+    Invoke-Claude (@('plugin', 'install', $id) + (Get-PluginScope $id.Split('@')[-1]))
   }
 }
 
@@ -1003,17 +1109,27 @@ function Test-All {
   Ok "$($repoFiles.Count) files checked"
 
   Say 'Settings'
-  $machine = Read-Json (Join-Path $ClaudeDir 'settings.json')
   $repo = Get-WantedSettings
-  foreach ($key in $Config.settings.replace) {
-    if (-not $repo.Contains($key)) { continue }
-    if (-not $machine.Contains($key) -or -not (Same $machine[$key] $repo[$key])) { Drift-Note "settings.$key differs" } else { Ok "settings.$key" }
-  }
-  foreach ($key in $Config.settings.union) {
-    if (-not $repo.Contains($key)) { continue }
-    $have = if ($machine.Contains($key)) { $machine[$key] } else { [ordered]@{} }
-    $bad = @($repo[$key].Keys | Where-Object { -not $have.Contains($_) -or -not (Same $have[$_] $repo[$key][$_]) })
-    if ($bad.Count -gt 0) { Drift-Note "settings.$key differs: $($bad -join ', ')" } else { Ok "settings.$key" }
+  foreach ($target in (Get-SettingsTargets)) {
+    $machine = Read-Json (Join-Path $ClaudeDir $target.File)
+    $wanted = $target.Wanted
+    $label = if ($script:ProjectDir) { $target.File -replace '\.json$', '' } else { 'settings' }
+    if ($target.Contains('OwnsMode')) {
+      $have = if ($machine.Contains('permissions') -and $machine['permissions'] -is [System.Collections.IDictionary] -and $machine['permissions'].Contains('defaultMode')) { $machine['permissions']['defaultMode'] } else { $null }
+      $want = if ($wanted.Contains('permissions')) { $wanted['permissions']['defaultMode'] } else { $null }
+      if ($have -ne $want) { Drift-Note "$label.permissions.defaultMode differs" } elseif ($null -ne $want) { Ok "$label.permissions.defaultMode" }
+    }
+    foreach ($key in $Config.settings.replace) {
+      if (-not $wanted.Contains($key)) { continue }
+      if ($target.Contains('OwnsMode') -and $key -eq 'permissions') { continue }
+      if (-not $machine.Contains($key) -or -not (Same $machine[$key] $wanted[$key])) { Drift-Note "$label.$key differs" } else { Ok "$label.$key" }
+    }
+    foreach ($key in $Config.settings.union) {
+      if (-not $wanted.Contains($key)) { continue }
+      $have = if ($machine.Contains($key)) { $machine[$key] } else { [ordered]@{} }
+      $bad = @($wanted[$key].Keys | Where-Object { -not $have.Contains($_) -or -not (Same $have[$_] $wanted[$key][$_]) })
+      if ($bad.Count -gt 0) { Drift-Note "$label.$key differs: $($bad -join ', ')" } else { Ok "$label.$key" }
+    }
   }
 
   Say 'MCP servers'
@@ -1099,6 +1215,8 @@ function Write-Banner {
   $name = 'float-ai'
   $tag = 'Claude Code setup'
   $scope = if ($script:ProjectDir) { "project: $(Split-Path -Leaf $script:ProjectDir)" } else { 'global' }
+  $room = $inner - 4 - $name.Length - 3 - $tag.Length - 1
+  if ($scope.Length -gt $room) { $scope = $scope.Substring(0, [Math]::Max(0, $room - 3)) + '...' }
   $gap = [Math]::Max(1, $inner - 4 - $name.Length - 3 - $tag.Length - $scope.Length)
   Write-Host ''
   Write-Host ('  ' + [char]0x256D + ([string][char]0x2500 * $inner) + [char]0x256E) -ForegroundColor DarkMagenta
@@ -1349,9 +1467,14 @@ function Select-Scope {
   $here = if ($script:ProjectDir) { $script:ProjectDir } else { $StartDir }
   $options = @(
     New-Option 'global' 'Global' 'every project on this machine' "Installs into $(Format-Home $GlobalClaudeDir). Claude Code uses it in every folder you open."
-    New-Option 'project' 'This project' (Format-Home $here) "Installs into .claude and .mcp.json inside this folder, so it applies to this folder only and can be committed with it. Themes and plugin options stay global, as Claude Code reads them only from your user folder."
   )
-  $value = Select-One 'Where to install' $options $(if ($script:ProjectDir) { 'project' } else { 'global' }) @('Global sets up Claude Code for you everywhere. A project setup travels with the repository, so the whole team gets it.')
+  $intro = @('Global sets up Claude Code for you everywhere. A project setup travels with the repository, so the whole team gets it.')
+  if (Test-HomeFolder $here) {
+    $intro = @('Global sets up Claude Code for you everywhere. To set up one project, open float-ai inside that project folder.')
+  } else {
+    $options += New-Option 'project' 'This project' (Format-Home $here) "Installs into .claude and .mcp.json inside this folder, so it applies to this folder only and can be committed with it. Themes and plugin options stay global, as Claude Code reads them only from your user folder."
+  }
+  $value = Select-One 'Where to install' $options $(if ($script:ProjectDir) { 'project' } else { 'global' }) $intro
   if ($null -eq $value) { return $null }
   if ($value -eq 'project') { Set-Scope $here } else { Set-Scope '' }
   return $value
@@ -1468,7 +1591,7 @@ function Invoke-Menu {
     )
     if (-not $script:ProjectDir) { $options += New-Option 'export' "Save this machine's changes" 'copy them into the repository, then review with git diff' }
     if ($script:ProjectDir) { $options += New-Option 'global' 'Switch to global' 'work on the setup for every project' }
-    elseif ($StartDir -ne $Root) { $options += New-Option 'project' 'Switch to this project' (Format-Home $StartDir) }
+    elseif ($StartDir -ne $Root -and -not (Test-HomeFolder $StartDir)) { $options += New-Option 'project' 'Switch to this project' (Format-Home $StartDir) }
     if (-not (Test-Tool 'float-ai')) { $options += New-Option 'link' 'Add the float-ai command' 'open this menu from any folder by typing float-ai' }
     $options += New-Option 'quit' 'Quit'
     $choice = Select-One 'What do you want to do?' $options 'setup'
@@ -1478,11 +1601,15 @@ function Invoke-Menu {
     switch ($choice) {
       'setup' { Invoke-Setup }
       'models' { Invoke-ModelsMenu }
-      'upgrade' { Invoke-Upgrade }
+      'upgrade' {
+        $code = Invoke-Upgrade
+        if ($code -ne 0) { Warn "the update did not finish (exit code $code)" }
+        elseif (-not $DryRun) { Say 'Updated. Quit and reopen float-ai so the new version runs: this menu is still running the old one.' }
+      }
       'doctor' { Test-All }
       'export' { Export-All }
       'list' { Show-List }
-      'link' { Install-Link }
+      'link' { $null = Install-Link }
     }
     Wait-Menu
   }
@@ -1496,6 +1623,7 @@ function Invoke-Install([switch] $Preview) {
     Sync-Models
     Install-Files
     Install-Settings
+    Protect-LocalFiles
     if (-not $SkipPlugins) { Install-Clones; Install-Plugins }
     Install-Skills
     Install-Mcp
@@ -1507,18 +1635,25 @@ function Invoke-Install([switch] $Preview) {
 # ------------------------------------------------------------------ upgrade and link
 
 # Pulls the latest float-ai, then installs it with a fresh process, so the new script runs.
+# Returns the exit code: 1 when the pull fails, otherwise the install's.
 function Invoke-Upgrade {
   Say 'Update float-ai'
   Step "git pull --ff-only in $Root"
-  if ($DryRun) { return }
-  git -C $Root pull --ff-only
-  if ($LASTEXITCODE -ne 0) { Warn 'could not pull: commit or stash your changes in the float-ai folder, then try again'; return }
+  if (-not $DryRun) {
+    git -C $Root pull --ff-only | Out-Host
+    if ($LASTEXITCODE -ne 0) { Warn 'could not pull: commit or stash your changes in the float-ai folder, then try again'; return 1 }
+  }
   $arguments = @('-NoProfile', '-File', (Join-Path $Root 'float.ps1'), 'install')
   if ($script:ProjectDir) { $arguments += @('-Project', $script:ProjectDir) }
-  & (Get-Process -Id $PID).Path @arguments
+  if ($Prune) { $arguments += '-Prune' }
+  if ($SkipPlugins) { $arguments += '-SkipPlugins' }
+  if ($DryRun) { $arguments += '-DryRun' }
+  & (Get-Process -Id $PID).Path @arguments | Out-Host
+  return [int] $LASTEXITCODE
 }
 
 # A float-ai command on the PATH that opens this checkout's menu from any folder.
+# Exit codes: 0 written and on PATH, 3 written but the folder is not on PATH (the line to add is printed).
 function Install-Link {
   $script = Join-Path $Root 'float.ps1'
   $onWindows = $IsWindows
@@ -1526,31 +1661,51 @@ function Install-Link {
     elseif ($onWindows) { Join-Path $env:LOCALAPPDATA 'float-ai/bin' }
     else { Join-Path $HomeDir '.local/bin' }
   $file = Join-Path $bin $(if ($onWindows) { 'float-ai.cmd' } else { 'float-ai' })
-  $text = if ($onWindows) { "@echo off`r`npwsh -NoProfile -File `"$script`" %*`r`n" }
-    else { "#!/bin/sh`nexec pwsh -NoProfile -File '$script' `"`$@`"`n" }
+  # Quotes and percent signs in the path would otherwise end the string or expand as variables.
+  $text = if ($onWindows) { "@echo off`r`npwsh -NoProfile -File `"$($script.Replace('%', '%%'))`" %*`r`n" }
+    else { "#!/bin/sh`nexec pwsh -NoProfile -File '$($script.Replace("'", "'\''"))' `"`$@`"`n" }
   Step "write $file"
-  if ($DryRun) { return }
+  if ($DryRun) { return 0 }
   New-Item -ItemType Directory -Path $bin -Force | Out-Null
   [IO.File]::WriteAllText($file, $text, [Text.UTF8Encoding]::new($false))
   if (-not $onWindows) { chmod +x $file }
   $separator = [IO.Path]::PathSeparator
   if ($onWindows -and -not $env:FLOAT_AI_BIN) {
-    $userPath = [Environment]::GetEnvironmentVariable('Path', 'User')
-    $parts = @($userPath -split [regex]::Escape($separator) | Where-Object { $_ })
-    if ($parts -notcontains $bin) {
-      Step "add $bin to your PATH"
-      [Environment]::SetEnvironmentVariable('Path', (@($parts) + $bin) -join $separator, 'User')
-      $env:Path = "$env:Path$separator$bin"
+    # Read the user PATH as stored (unexpanded, same value kind) so %VARS% in it survive.
+    $key = [Microsoft.Win32.Registry]::CurrentUser.OpenSubKey('Environment', $true)
+    try {
+      $raw = [string] $key.GetValue('Path', '', [Microsoft.Win32.RegistryValueOptions]::DoNotExpandEnvironmentNames)
+      $kind = try { $key.GetValueKind('Path') } catch { [Microsoft.Win32.RegistryValueKind]::ExpandString }
+      $parts = @($raw -split [regex]::Escape($separator) | Where-Object { $_ })
+      $present = @($parts | Where-Object { $_.TrimEnd('\') -ieq $bin.TrimEnd('\') -or [Environment]::ExpandEnvironmentVariables($_).TrimEnd('\') -ieq $bin.TrimEnd('\') }).Count -gt 0
+      if (-not $present) {
+        Step "add $bin to your PATH"
+        $key.SetValue('Path', ((@($parts) + $bin) -join $separator), $kind)
+        # Setting and removing a temporary variable broadcasts the change to running programs.
+        [Environment]::SetEnvironmentVariable('FLOAT_AI_PATH_REFRESH', '1', 'User')
+        [Environment]::SetEnvironmentVariable('FLOAT_AI_PATH_REFRESH', $null, 'User')
+      }
     }
+    finally { $key.Dispose() }
+    if (@($env:Path -split [regex]::Escape($separator)) -notcontains $bin) { $env:Path = "$env:Path$separator$bin" }
   } elseif (@($env:PATH -split [regex]::Escape($separator)) -notcontains $bin) {
-    Warn "$bin is not on your PATH: add it to your shell profile"
+    Warn "$bin is not on your PATH."
+    if ($onWindows) { Say "Add $bin to your PATH, or run $script directly." }
+    else {
+      $folder = if ($bin -eq (Join-Path $HomeDir '.local/bin')) { '$HOME/.local/bin' } else { $bin }
+      Say 'Add this line to ~/.zshrc or ~/.bashrc, then open a new terminal:'
+      Say "  export PATH=`"${folder}:`$PATH`""
+    }
+    return 3
   }
   Say 'Done. Open a new terminal and run float-ai from any folder (float-ai setup -Project . for one project).'
+  return 0
 }
 
 # ------------------------------------------------------------------ main
 
-if ($Project) { Set-Scope $Project }
+try { if ($Project) { Set-Scope $Project } }
+catch { Write-Host $_.Exception.Message -ForegroundColor Red; exit 1 }
 
 # The menus draw with box and bullet characters; the console is put back as it was on exit.
 $OutputEncodingWas = [Console]::OutputEncoding
@@ -1569,8 +1724,8 @@ try {
     'doctor' { Test-All; exit ([int]($script:Drift -gt 0)) }
     'list' { Show-List }
     'update' { if (-not $DryRun) { Say "Backups go to $BackupDir" }; Update-Skills }
-    'upgrade' { Invoke-Upgrade }
-    'link' { Install-Link }
+    'upgrade' { exit (Invoke-Upgrade) }
+    'link' { exit (Install-Link) }
   }
 }
 finally {

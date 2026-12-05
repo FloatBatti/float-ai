@@ -169,10 +169,15 @@ $FloatAiExitCode = 0
   }
 
   & pwsh -NoProfile -File $script link
-  if ($LASTEXITCODE -eq 0) {
+  $linkCode = $LASTEXITCODE
+  $onPath = $false
+  if ($linkCode -eq 0) {
     Write-Step 'ok' 'float-ai command added to PATH'
+    $onPath = $true
+  } elseif ($linkCode -eq 3) {
+    Write-Step 'warning' 'float-ai command written, but its folder is not on your PATH (see the line above).'
   } else {
-    Write-Step 'warning' "Could not add the float-ai command (float.ps1 link exited with code $LASTEXITCODE)."
+    Write-Step 'warning' "Could not add the float-ai command (float.ps1 link exited with code $linkCode)."
   }
 
   Write-Step 'opening' 'float-ai menu'
@@ -180,7 +185,11 @@ $FloatAiExitCode = 0
   $menuCode = $LASTEXITCODE
 
   Write-Host ''
-  Write-Host 'Done. Open the menu later with: float-ai   (in a new terminal)' -ForegroundColor Cyan
+  if ($onPath) {
+    Write-Host 'Done. Open the menu later with: float-ai   (in a new terminal)' -ForegroundColor Cyan
+  } else {
+    Write-Host "Done. Open the menu later with: pwsh $script   (or add the float-ai folder to your PATH)" -ForegroundColor Cyan
+  }
   $script:FloatAiExitCode = $menuCode; return
 }
 
