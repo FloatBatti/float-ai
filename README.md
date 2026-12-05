@@ -33,9 +33,10 @@ The installer clones float-ai into `~/float-ai` (set `FLOAT_AI_HOME` to choose a
 ```powershell
 git clone https://github.com/FloatBatti/float-ai
 cd float-ai
-./float.ps1 link
 ./float.ps1
 ```
+
+Every install adds the `float-ai` command to your PATH when it is missing, however you got float-ai.
 
 `float-ai` opens the menu from any folder. **Set up** walks you through nine steps with the arrow keys, space and enter:
 
@@ -68,7 +69,7 @@ This repository is also my own setup: fork it to change the defaults, the catalo
 | `./float.ps1 export` | Brings this machine's changes back into the repository; your personal choices (persona, response length, permissions mode, models, deselected items) stay out of it. Review with `git diff` and commit. |
 | `./float.ps1 list` | Lists everything float-ai manages and whether it is installed here. |
 | `float-ai tools` | Shows the version of each program the setup uses (Claude Code, CodeGraph, Engram, git, Node.js) and whether a newer one exists. `float-ai tools codegraph` updates it. Also in the menu as **Update tools**, where you mark which ones to update. |
-| `./float.ps1 link` | Adds the `float-ai` command to your PATH. The installer runs it for you. Exits with 3 when the command was written but its folder is not on your PATH, and prints the line to add. |
+| `./float.ps1 link` | Adds the `float-ai` command to your PATH. Every install already does it when the command is missing. Exits with 3 when the command was written but its folder is not on your PATH, and prints the line to add. |
 | `-Project <folder>` | Makes `setup`, `models`, `install`, `doctor` and `list` work on one project instead of the whole machine, for example `float-ai install -Project .` |
 | `/inventory` | Inside Claude Code: browse your mods, plugins and skills, see their versions, ask Haiku what one does, and check for and apply skill updates. Keys: `m` `p` `s` switch tabs, `c` checks for updates, `u` updates, `e` explains, `b` goes back. |
 

@@ -1760,6 +1760,7 @@ function Invoke-Install([switch] $Preview) {
     if (-not $SkipPlugins) { Install-Clones; Install-Plugins }
     Install-Skills
     Install-Mcp
+    Install-LinkIfMissing
     Say $(if ($DryRun) { 'Preview done: nothing was changed.' } else { 'Done. Restart Claude Code so it reads the new settings.' })
   }
   finally { $script:DryRun = $was }
@@ -1787,16 +1788,35 @@ function Invoke-Upgrade {
 
 # A float-ai command on the PATH that opens this checkout's menu from any folder.
 # Exit codes: 0 written and on PATH, 3 written but the folder is not on PATH (the line to add is printed).
+# Where the float-ai command goes and what it holds.
+function Get-LinkTarget {
+  $script = Join-Path $Root 'float.ps1'
+  $bin = if ($env:FLOAT_AI_BIN) { $env:FLOAT_AI_BIN }
+    elseif ($IsWindows) { Join-Path $env:LOCALAPPDATA 'float-ai/bin' }
+    else { Join-Path $HomeDir '.local/bin' }
+  $file = Join-Path $bin $(if ($IsWindows) { 'float-ai.cmd' } else { 'float-ai' })
+  # Quotes and percent signs in the path would otherwise end the string or expand as variables.
+  $text = if ($IsWindows) { "@echo off`r`npwsh -NoProfile -File `"$($script.Replace('%', '%%'))`" %*`r`n" }
+    else { "#!/bin/sh`nexec pwsh -NoProfile -File '$($script.Replace("'", "'\''"))' `"`$@`"`n" }
+  return [pscustomobject]@{ Bin = $bin; File = $file; Text = $text }
+}
+
+# Every install adds the float-ai command when it is missing, so it does not depend on the installer.
+function Install-LinkIfMissing {
+  if ($script:ProjectDir) { return }
+  $target = Get-LinkTarget
+  if ((Test-Tool 'float-ai') -or ((Test-Path -LiteralPath $target.File) -and [IO.File]::ReadAllText($target.File) -eq $target.Text)) { return }
+  Say 'float-ai command'
+  [void] (Install-Link)
+}
+
 function Install-Link {
   $script = Join-Path $Root 'float.ps1'
   $onWindows = $IsWindows
-  $bin = if ($env:FLOAT_AI_BIN) { $env:FLOAT_AI_BIN }
-    elseif ($onWindows) { Join-Path $env:LOCALAPPDATA 'float-ai/bin' }
-    else { Join-Path $HomeDir '.local/bin' }
-  $file = Join-Path $bin $(if ($onWindows) { 'float-ai.cmd' } else { 'float-ai' })
-  # Quotes and percent signs in the path would otherwise end the string or expand as variables.
-  $text = if ($onWindows) { "@echo off`r`npwsh -NoProfile -File `"$($script.Replace('%', '%%'))`" %*`r`n" }
-    else { "#!/bin/sh`nexec pwsh -NoProfile -File '$($script.Replace("'", "'\''"))' `"`$@`"`n" }
+  $target = Get-LinkTarget
+  $bin = $target.Bin
+  $file = $target.File
+  $text = $target.Text
   Step "write $file"
   if ($DryRun) { return 0 }
   New-Item -ItemType Directory -Path $bin -Force | Out-Null
