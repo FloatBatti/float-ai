@@ -39,6 +39,22 @@
       "path": "skills/brag-slim",
       "ref": "06379432a9243c951dfcc051153be18d2d261044",
       "install": true
+    },
+    {
+      "name": "archify",
+      "description": "Architecture, flow, sequence, ERD and other diagrams as interactive HTML",
+      "repo": "https://github.com/tt-a1i/archify.git",
+      "path": "archify",
+      "ref": "a6bc02e150bc12c9394433d16fb063d03a046769",
+      "install": true
+    },
+    {
+      "name": "archify-pr",
+      "description": "Explain a pull request or diff with Archify change diagrams",
+      "repo": "https://github.com/tt-a1i/archify.git",
+      "path": "archify-pr",
+      "ref": "a6bc02e150bc12c9394433d16fb063d03a046769",
+      "install": true
     }
   ]
 }

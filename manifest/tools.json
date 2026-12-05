@@ -21,8 +21,8 @@
       "install": "npm install -g @colbymchenry/codegraph"
     },
     {
-      "name": "npx",
-      "neededBy": "the context7 MCP server",
+      "name": "node",
+      "neededBy": "the context7 MCP server (npx) and the archify skill",
       "install": "winget install OpenJS.NodeJS.LTS"
     }
   ]
