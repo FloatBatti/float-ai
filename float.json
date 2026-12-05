@@ -1,0 +1,43 @@
+{
+  "claudeFiles": [
+    "CLAUDE.md",
+    "output-styles",
+    "themes",
+    "agents",
+    "skills"
+  ],
+  "exclude": [
+    "skills/synced",
+    "skills/unity-mcp-skill"
+  ],
+  "excludeSegments": [
+    "node_modules",
+    "__pycache__",
+    ".DS_Store"
+  ],
+  "settings": {
+    "replace": [
+      "permissions",
+      "hooks",
+      "outputStyle",
+      "modelSettings",
+      "autoUpdatesChannel",
+      "agentPushNotifEnabled",
+      "tui"
+    ],
+    "union": [
+      "enabledPlugins",
+      "extraKnownMarketplaces",
+      "pluginConfigs"
+    ],
+    "dropOnExport": {
+      "extraKnownMarketplaces": [
+        "local-mods",
+        "workspace-mods"
+      ],
+      "enabledPlugins": [
+        "inventory@workspace-mods"
+      ]
+    }
+  }
+}

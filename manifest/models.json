@@ -1,0 +1,29 @@
+{
+  "comment": "Model and effort for each subagent. Models: fable, opus, sonnet, haiku. Effort: low, medium, high, xhigh, max, or empty for the model's default (haiku takes none). install writes these into claude/agents/<name>.md.",
+  "agents": {
+    "odd-explorer": {
+      "model": "sonnet",
+      "effort": "medium"
+    },
+    "odd-worker": {
+      "model": "opus",
+      "effort": "high"
+    },
+    "odd-verify": {
+      "model": "sonnet",
+      "effort": "low"
+    },
+    "jd-judge-a": {
+      "model": "opus",
+      "effort": "high"
+    },
+    "jd-judge-b": {
+      "model": "sonnet",
+      "effort": "high"
+    },
+    "jd-fix-agent": {
+      "model": "sonnet",
+      "effort": "medium"
+    }
+  }
+}

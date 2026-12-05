@@ -1,0 +1,29 @@
+{
+  "tools": [
+    {
+      "name": "claude",
+      "neededBy": "everything",
+      "install": "https://code.claude.com/docs/en/setup"
+    },
+    {
+      "name": "git",
+      "neededBy": "cloning the local marketplaces",
+      "install": "winget install Git.Git"
+    },
+    {
+      "name": "engram",
+      "neededBy": "the engram MCP server (memory)",
+      "install": "https://github.com/Gentleman-Programming/engram"
+    },
+    {
+      "name": "codegraph",
+      "neededBy": "the codegraph MCP server and its prompt hook",
+      "install": "npm install -g @colbymchenry/codegraph"
+    },
+    {
+      "name": "npx",
+      "neededBy": "the context7 MCP server",
+      "install": "winget install OpenJS.NodeJS.LTS"
+    }
+  ]
+}
