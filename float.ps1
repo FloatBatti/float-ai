@@ -197,6 +197,48 @@ $Config = Read-Json (Join-Path $Root 'float.json')
 $Catalog = @((Read-Json (Join-Path $Root 'manifest/skills.json'))['skills'])
 $SourceMarker = '.float-source.json'
 
+# ------------------------------------------------------------------ language
+# The menus speak English or Spanish. The language is this machine's, kept in the
+# repository's float.local.json whatever the scope; FLOAT_LANG overrides it.
+
+$GlobalLocalPath = Join-Path $Root 'float.local.json'
+
+function Get-SavedLanguage {
+  $saved = Read-Json $GlobalLocalPath
+  if ($saved.Contains('language')) { return [string] $saved['language'] }
+  return $null
+}
+
+function Get-DefaultLanguage { if ((Get-Culture).TwoLetterISOLanguageName -eq 'es') { return 'es' } else { return 'en' } }
+
+function Set-Language([string] $Language) {
+  $script:Language = $Language
+  $script:Strings = @{}
+  $script:SkillText = @{}
+  $file = Join-Path $Root "locales/$Language.json"
+  if ($Language -eq 'en' -or -not (Test-Path -LiteralPath $file)) { return }
+  $locale = Read-Json $file
+  if ($locale.Contains('strings')) { $script:Strings = $locale['strings'] }
+  if ($locale.Contains('skills')) { $script:SkillText = $locale['skills'] }
+}
+
+function Save-Language([string] $Language) {
+  $saved = Read-Json $GlobalLocalPath
+  $saved['language'] = $Language
+  Write-Json $GlobalLocalPath $saved
+  if ($GlobalLocalPath -eq $LocalPath) { $script:Local = Read-Json $LocalPath }
+  Set-Language $Language
+}
+
+# $Text in the menu language, with {0}, {1}... filled from $Values. English is the key.
+function T([string] $Text, [object[]] $Values) {
+  $out = if ($script:Strings.Contains($Text)) { [string] $script:Strings[$Text] } else { $Text }
+  if ($PSBoundParameters.ContainsKey('Values')) { return $out -f $Values }
+  return $out
+}
+
+Set-Language $(if ($env:FLOAT_LANG) { $env:FLOAT_LANG } elseif (Get-SavedLanguage) { Get-SavedLanguage } else { Get-DefaultLanguage })
+
 # ------------------------------------------------------------------ selection
 # float.local.json holds this machine's choices, written by setup and never committed.
 # Without it everything in the repository is selected. Unselected items are left
@@ -232,8 +274,8 @@ function Set-Scope([string] $Dir) {
 }
 
 function Get-ScopeLabel {
-  if ($script:ProjectDir) { return "project $(Format-Home $script:ProjectDir)" }
-  return 'global (every project)'
+  if ($script:ProjectDir) { return T 'project {0}' @(Format-Home $script:ProjectDir) }
+  return T 'global (every project)'
 }
 
 function Get-Choice([string] $Key, $Default) {
@@ -1155,10 +1197,10 @@ function Get-ToolState($Tool) {
 
 function Format-ToolState($State) {
   switch ($State.Status) {
-    'missing' { return "missing: install with $($State.Tool.install)" }
-    'update' { return "$($State.Installed) -> $($State.Latest) available" }
-    'latest' { return "$($State.Installed), the latest" }
-    default { return "$(if ($State.Installed) { $State.Installed } else { 'installed' })$(if ($Offline) { '' } else { ', newest version not checked' })" }
+    'missing' { return T 'missing: install with {0}' @($State.Tool.install) }
+    'update' { return T '{0} -> {1} available' @($State.Installed, $State.Latest) }
+    'latest' { return T '{0}, the latest' @($State.Installed) }
+    default { return "$(if ($State.Installed) { $State.Installed } else { T 'installed' })$(if ($Offline) { '' } else { T ', newest version not checked' })" }
   }
 }
 
@@ -1327,8 +1369,8 @@ function Format-Wrap([string] $Text, [int] $Width = 72) {
 function Write-Banner {
   $inner = 64
   $name = 'float-ai'
-  $tag = 'Claude Code setup'
-  $scope = if ($script:ProjectDir) { "project: $(Split-Path -Leaf $script:ProjectDir)" } else { 'global' }
+  $tag = T 'Claude Code setup'
+  $scope = if ($script:ProjectDir) { T 'project: {0}' @(Split-Path -Leaf $script:ProjectDir) } else { 'global' }
   $room = $inner - 4 - $name.Length - 3 - $tag.Length - 1
   if ($scope.Length -gt $room) { $scope = $scope.Substring(0, [Math]::Max(0, $room - 3)) + '...' }
   $gap = [Math]::Max(1, $inner - 4 - $name.Length - 3 - $tag.Length - $scope.Length)
@@ -1347,8 +1389,8 @@ function Write-Banner {
 function Write-Keys([string[]] $Pairs) {
   Write-Host '  ' -NoNewline
   for ($i = 0; $i -lt $Pairs.Count; $i += 2) {
-    Write-Host $Pairs[$i] -ForegroundColor Cyan -NoNewline
-    Write-Host " $($Pairs[$i + 1])   " -ForegroundColor DarkGray -NoNewline
+    Write-Host (T $Pairs[$i]) -ForegroundColor Cyan -NoNewline
+    Write-Host " $(T $Pairs[$i + 1])   " -ForegroundColor DarkGray -NoNewline
   }
   Write-Host ''
 }
@@ -1362,7 +1404,7 @@ function Show-Menu([string] $Title, [string[]] $Intro, [object[]] $Options, [int
     Write-Host '  ' -NoNewline
     Write-Host ([string][char]0x25CF * $done) -ForegroundColor Cyan -NoNewline
     Write-Host ([string][char]0x25CB * ($total - $done)) -ForegroundColor DarkGray -NoNewline
-    Write-Host "  Step $done of $total" -ForegroundColor DarkGray
+    Write-Host "  $(T 'Step {0} of {1}' @($done, $total))" -ForegroundColor DarkGray
   }
   Write-Host "  $Title" -ForegroundColor White
   foreach ($line in $Intro) {
@@ -1428,11 +1470,12 @@ function Select-Many([string] $Title, [object[]] $Options, [string[]] $Checked, 
 
 function Wait-Menu {
   Write-Host ''
-  Write-Host '  enter: back to the menu' -ForegroundColor DarkGray
+  Write-Host "  $(T 'enter: back to the menu')" -ForegroundColor DarkGray
   while ((Read-MenuKey) -notin @('Enter', 'Escape')) { }
 }
 
 function Get-SkillDescription([string] $Name) {
+  if ($script:SkillText.Contains($Name)) { return [string] $script:SkillText[$Name] }
   $path = Join-Path $RepoClaude "skills/$Name/SKILL.md"
   if (-not (Test-Path -LiteralPath $path)) { return '' }
   $text = Read-Text $path
@@ -1445,7 +1488,10 @@ function Get-SkillDescription([string] $Name) {
 # What each subagent does, from manifest/models.json: label, summary and detail.
 function Get-Role([string] $Name) {
   $roles = (Get-ModelsManifest)['roles']
-  if ($roles -and $roles.Contains($Name)) { return $roles[$Name] }
+  if ($roles -and $roles.Contains($Name)) {
+    $role = $roles[$Name]
+    return @{ label = (T $role.label); summary = (T $role.summary); detail = (T $role.detail) }
+  }
   return @{ label = $Name; summary = ''; detail = '' }
 }
 
@@ -1459,7 +1505,7 @@ function Get-PresetDetail([string] $Name) {
 }
 
 function Get-AgentIntro {
-  $lines = @('Subagents are helpers Claude starts for one job and then closes:')
+  $lines = @(T 'Subagents are helpers Claude starts for one job and then closes:')
   foreach ($name in @((Get-DefaultModels).Keys)) {
     $role = Get-Role $name
     $lines += "- $($role.label): $($role.summary)."
@@ -1503,6 +1549,8 @@ function Save-Choices($Choices) {
     modelPreset = $Choices.modelPreset
   }
   if ($Choices.modelPreset -eq 'custom') { $local['models'] = $Choices.models }
+  # The menu language lives in this file too, in global scope: keep it.
+  if ($script:Local.Contains('language')) { $local.Insert(0, 'language', $script:Local['language']) }
   Write-Json $LocalPath $local
   $script:Local = Read-Json $LocalPath
 }
@@ -1516,24 +1564,24 @@ function Select-CustomModels($Choices) {
     $name = $names[$i]
     $current = $Choices.models[$name]
     $role = Get-Role $name
-    $intro = @("Agent $($i + 1) of $($names.Count): $name", $role.detail)
-    $model = Select-One "$($role.label): model" @(
-      New-Option 'fable' 'fable' 'highest reasoning, highest cost'
-      New-Option 'opus' 'opus' 'deep reasoning'
-      New-Option 'sonnet' 'sonnet' 'balanced'
-      New-Option 'haiku' 'haiku' 'fast and cheap'
+    $intro = @((T 'Agent {0} of {1}: {2}' @(($i + 1), $names.Count, $name)), $role.detail)
+    $model = Select-One (T '{0}: model' @($role.label)) @(
+      New-Option 'fable' 'fable' (T 'highest reasoning, highest cost')
+      New-Option 'opus' 'opus' (T 'deep reasoning')
+      New-Option 'sonnet' 'sonnet' (T 'balanced')
+      New-Option 'haiku' 'haiku' (T 'fast and cheap')
     ) $current.model $intro
     if ($null -eq $model) { $i--; continue }
     $effort = ''
     if ($model -ne 'haiku') {
-      $effort = Select-One "$($role.label): effort on $model" @(
-        New-Option 'default' 'default' "the model's own default"
-        New-Option 'low' 'low' 'quickest, fewest tokens'
+      $effort = Select-One (T '{0}: effort on {1}' @($role.label, $model)) @(
+        New-Option 'default' (T 'default') (T "the model's own default")
+        New-Option 'low' 'low' (T 'quickest, fewest tokens')
         New-Option 'medium' 'medium'
-        New-Option 'high' 'high' 'thinks longer on hard problems'
+        New-Option 'high' 'high' (T 'thinks longer on hard problems')
         New-Option 'xhigh' 'xhigh'
-        New-Option 'max' 'max' 'slowest, most tokens'
-      ) $(if ($current.effort) { $current.effort } else { 'default' }) @($intro + @('Effort is how long the model thinks before answering.'))
+        New-Option 'max' 'max' (T 'slowest, most tokens')
+      ) $(if ($current.effort) { $current.effort } else { 'default' }) @($intro + @(T 'Effort is how long the model thinks before answering.'))
       if ($null -eq $effort) { continue }
       if ($effort -eq 'default') { $effort = '' }
     }
@@ -1545,9 +1593,9 @@ function Select-CustomModels($Choices) {
 
 function Select-Models($Choices) {
   $presets = (Get-ModelsManifest)['presets']
-  $options = @(foreach ($name in @($presets.Keys)) { New-Option $name $name $presets[$name]['description'] (Get-PresetDetail $name) }) +
-    @(New-Option 'custom' 'custom' 'choose the model and effort of each agent' 'One screen per agent, each explaining what that agent does.')
-  $preset = Select-One 'Subagent models' $options $Choices.modelPreset (Get-AgentIntro)
+  $options = @(foreach ($name in @($presets.Keys)) { New-Option $name $name (T $presets[$name]['description']) (Get-PresetDetail $name) }) +
+    @(New-Option 'custom' (T 'custom') (T 'choose the model and effort of each agent') (T 'One screen per agent, each explaining what that agent does.'))
+  $preset = Select-One (T 'Subagent models') $options $Choices.modelPreset (Get-AgentIntro)
   if ($null -eq $preset) { return $false }
   $Choices.modelPreset = $preset
   if ($preset -ne 'custom') { $Choices.models = Copy-Dict $presets[$preset]['agents']; return $true }
@@ -1556,14 +1604,15 @@ function Select-Models($Choices) {
 
 function Get-Summary($Choices) {
   $lines = [System.Collections.Generic.List[string]]::new()
-  $lines.Add("Scope:        $(Get-ScopeLabel)")
-  $lines.Add("Persona:      $($Choices.persona)")
-  $lines.Add("Responses:    $($Choices.verbosity)")
-  $lines.Add("Components:   $(($Choices.components | ForEach-Object { $_ -replace '^mcp:', '' }) -join ', ')")
-  $lines.Add("Permissions:  $(if ($Choices.permissions -eq 'bypass') { 'run tools without asking' } else { 'ask before running tools' })")
-  $lines.Add("Plugins:      $($Choices.plugins.Count) of $($Choices.allPlugins.Count)")
-  $lines.Add("Skills:       $($Choices.skills.Count) of $($Choices.allSkills.Count)")
-  $lines.Add("Models:       $($Choices.modelPreset)")
+  $row = { param($label, $value) $lines.Add("$("$(T $label):".PadRight(14)) $value") }
+  & $row 'Scope' (Get-ScopeLabel)
+  & $row 'Persona' $Choices.persona
+  & $row 'Responses' (T $Config.verbosity.variants[$Choices.verbosity].label)
+  & $row 'Components' (($Choices.components | ForEach-Object { $_ -replace '^mcp:', '' }) -join ', ')
+  & $row 'Permissions' $(if ($Choices.permissions -eq 'bypass') { T 'Act without asking' } else { T 'Ask before acting' })
+  & $row 'Plugins' (T '{0} of {1}' @($Choices.plugins.Count, $Choices.allPlugins.Count))
+  & $row 'Skills' (T '{0} of {1}' @($Choices.skills.Count, $Choices.allSkills.Count))
+  & $row 'Models' $(if ($Choices.modelPreset -eq 'custom') { T 'custom' } else { $Choices.modelPreset })
   foreach ($name in @($Choices.models.Keys)) { $lines.Add("                $($name.PadRight(14)) $($Choices.models[$name].model) $($Choices.models[$name].effort)") }
   return , $lines.ToArray()
 }
@@ -1580,15 +1629,15 @@ function Format-Home([string] $Path) {
 function Select-Scope {
   $here = if ($script:ProjectDir) { $script:ProjectDir } else { $StartDir }
   $options = @(
-    New-Option 'global' 'Global' 'every project on this machine' "Installs into $(Format-Home $GlobalClaudeDir). Claude Code uses it in every folder you open."
+    New-Option 'global' (T 'Global') (T 'every project on this machine') (T 'Installs into {0}. Claude Code uses it in every folder you open.' @(Format-Home $GlobalClaudeDir))
   )
-  $intro = @('Global sets up Claude Code for you everywhere. A project setup travels with the repository, so the whole team gets it.')
+  $intro = @(T 'Global sets up Claude Code for you everywhere. A project setup travels with the repository, so the whole team gets it.')
   if (Test-HomeFolder $here) {
-    $intro = @('Global sets up Claude Code for you everywhere. To set up one project, open float-ai inside that project folder.')
+    $intro = @(T 'Global sets up Claude Code for you everywhere. To set up one project, open float-ai inside that project folder.')
   } else {
-    $options += New-Option 'project' 'This project' (Format-Home $here) "Installs into .claude and .mcp.json inside this folder, so it applies to this folder only and can be committed with it. Themes and plugin options stay global, as Claude Code reads them only from your user folder."
+    $options += New-Option 'project' (T 'This project') (Format-Home $here) (T 'Installs into .claude and .mcp.json inside this folder, so it applies to this folder only and can be committed with it. Themes and plugin options stay global, as Claude Code reads them only from your user folder.')
   }
-  $value = Select-One 'Where to install' $options $(if ($script:ProjectDir) { 'project' } else { 'global' }) $intro
+  $value = Select-One (T 'Where to install') $options $(if ($script:ProjectDir) { 'project' } else { 'global' }) $intro
   if ($null -eq $value) { return $null }
   if ($value -eq 'project') { Set-Scope $here } else { Set-Scope '' }
   return $value
@@ -1611,67 +1660,70 @@ function Invoke-Setup {
           $step++
         }
         1 {
-          $value = Select-One 'Persona' @(
-            New-Option 'gentleman' 'Gentleman' 'warm mentor voice, Rioplatense Spanish'
-            New-Option 'neutral' 'Neutral' 'same mentor, neutral professional voice'
-            New-Option 'none' 'None' "Claude Code's own voice"
-          ) $choices.persona @('How Claude talks to you.')
+          $value = Select-One (T 'Persona') @(
+            New-Option 'gentleman' 'Gentleman' (T 'warm mentor voice, Rioplatense Spanish')
+            New-Option 'neutral' 'Neutral' (T 'same mentor, neutral professional voice')
+            New-Option 'none' (T 'No persona') (T "Claude Code's own voice")
+          ) $choices.persona @(T 'How Claude talks to you.')
           if ($null -eq $value) { $step--; continue }
           $choices.persona = $value; $step++
         }
         2 {
           $variants = $Config.verbosity.variants
-          $options = @(foreach ($name in @($variants.Keys)) { New-Option $name $variants[$name].label $variants[$name].hint })
-          $value = Select-One 'Responses' $options $choices.verbosity @('How long Claude''s answers are.')
+          $options = @(foreach ($name in @($variants.Keys)) { New-Option $name (T $variants[$name].label) (T $variants[$name].hint) })
+          $value = Select-One (T 'Responses') $options $choices.verbosity @(T "How long Claude's answers are.")
           if ($null -eq $value) { $step--; continue }
           $choices.verbosity = $value; $step++
         }
         3 {
-          $options = @(New-Option 'workflow' 'Workflow' $descriptions.components.workflow)
-          if (-not $script:ProjectDir) { $options += New-Option 'themes' 'Themes' $descriptions.components.themes }
+          $options = @(New-Option 'workflow' (T 'Workflow') (T $descriptions.components.workflow))
+          if (-not $script:ProjectDir) { $options += New-Option 'themes' (T 'Themes') (T $descriptions.components.themes) }
           $options += @(foreach ($name in @((Get-RepoMcp).Keys)) {
-              $hint = if ($descriptions.mcp.Contains($name)) { "MCP server: $($descriptions.mcp[$name])" } else { 'MCP server' }
+              $hint = if ($descriptions.mcp.Contains($name)) { T 'MCP server: {0}' @(T $descriptions.mcp[$name]) } else { T 'MCP server' }
               New-Option "mcp:$name" $name $hint
             })
-          $value = Select-Many 'Components' $options $choices.components @('What to install.')
+          $value = Select-Many (T 'Components') $options $choices.components @(T 'What to install.')
           if ($null -eq $value) { $step--; continue }
           $choices.components = $value; $step++
         }
         4 {
-          $value = Select-One 'Permissions' @(
-            New-Option 'ask' 'Ask before running tools' "Claude Code's default prompts"
-            New-Option 'bypass' 'Run tools without asking' 'bypassPermissions: faster, and Claude acts without confirmation'
-          ) $choices.permissions @('Whether Claude asks before it edits files or runs commands.')
+          $value = Select-One (T 'Permissions') @(
+            New-Option 'ask' (T 'Ask before acting') (T "Claude asks you before it edits a file or runs a command (Claude Code's default)") (T 'Slower, but you see and approve every action.')
+            New-Option 'bypass' (T 'Act without asking') (T 'faster: Claude edits files and runs commands on its own') (T 'Turns on bypassPermissions. Nothing stops a wrong edit or command before it runs, so use it in projects under git, where you can undo changes.')
+          ) $choices.permissions @(T 'Whether Claude asks for your approval before it edits files or runs commands.')
           if ($null -eq $value) { $step--; continue }
           $choices.permissions = $value; $step++
         }
         5 {
-          $options = @(foreach ($id in $choices.allPlugins) { New-Option $id ($id.Split('@')[0]) "from $($id.Split('@')[-1])" })
-          $value = Select-Many 'Plugins and mods' $options $choices.plugins @('Extensions for Claude Code. Mods change its interface, such as /inventory.')
+          $options = @(foreach ($id in $choices.allPlugins) { New-Option $id ($id.Split('@')[0]) (T 'from {0}' @($id.Split('@')[-1])) })
+          $value = Select-Many (T 'Plugins and mods') $options $choices.plugins @(T 'Extensions for Claude Code. Mods change its interface, such as /inventory.')
           if ($null -eq $value) { $step--; continue }
           $choices.plugins = $value; $step++
         }
         6 {
           $options = @(foreach ($name in (Get-RepoSkillNames)) { New-Option $name $name (Get-SkillDescription $name) }) +
-            @(foreach ($skill in $Catalog) { New-Option $skill.name $skill.name "$($skill.description) (from its own repository)" })
-          $value = Select-Many 'Skills' $options $choices.skills @('Instructions Claude loads when a task matches them.')
+            @(foreach ($skill in $Catalog) {
+                $text = if ($script:SkillText.Contains($skill.name)) { $script:SkillText[$skill.name] } else { $skill.description }
+                New-Option $skill.name $skill.name (T '{0} (from its own repository)' @($text))
+              })
+          $value = Select-Many (T 'Skills') $options $choices.skills @(T 'Instructions Claude loads when a task matches them.')
           if ($null -eq $value) { $step--; continue }
           $choices.skills = $value; $step++
         }
         7 { if (Select-Models $choices) { $step++ } else { $step-- } }
         8 {
-          $value = Select-One 'Summary' @(
-            New-Option 'install' 'Install now' 'save these choices and apply them'
-            New-Option 'preview' 'Preview' 'save these choices and show what install would change'
-            New-Option 'save' 'Save only' "save these choices to $(Split-Path -Leaf $LocalPath)"
-            New-Option 'cancel' 'Cancel' 'keep the previous choices'
+          $value = Select-One (T 'Summary') @(
+            New-Option 'install' (T 'Install now') (T 'save these choices and apply them')
+            New-Option 'preview' (T 'Preview') (T 'save these choices and show what install would change')
+            New-Option 'save' (T 'Save only') (T 'save these choices to {0}' @(Split-Path -Leaf $LocalPath))
+            New-Option 'cancel' (T 'Cancel') (T 'keep the previous choices')
           ) 'install' (Get-Summary $choices)
           if ($null -eq $value) { $step--; continue }
           if ($value -eq 'cancel') { return }
           $script:Progress = $null
           Save-Choices $choices
           Say ''
-          Say "Saved your choices to $LocalPath"
+          Say (T 'Saved your choices to {0}' @($LocalPath))
           if ($value -eq 'install') { Invoke-Install }
           if ($value -eq 'preview') { Invoke-Install -Preview }
           return
@@ -1695,39 +1747,57 @@ function Invoke-ModelsMenu {
 }
 
 function Invoke-ToolsMenu {
-  Say 'Checking versions...'
+  Say (T 'Checking versions...')
   $states = @(foreach ($tool in Get-Tools) { Get-ToolState $tool })
   $options = @(foreach ($state in $states) {
-      $how = if ($state.Command) { "Runs: $($state.Command -join ' ')" }
-        elseif ($state.Tool.Contains('updateHint')) { "Updated by hand: $($state.Tool.updateHint)" }
-        else { 'Updated by hand.' }
-      New-Option $state.Name $state.Name (Format-ToolState $state) "Needed by $($state.Tool.neededBy). $how"
+      $how = if ($state.Command) { T 'Runs: {0}' @($state.Command -join ' ') }
+        elseif ($state.Tool.Contains('updateHint')) { T 'Updated by hand: {0}' @(T $state.Tool.updateHint) }
+        else { T 'Updated by hand.' }
+      New-Option $state.Name $state.Name (Format-ToolState $state) (T 'Needed by {0}. {1}' @((T $state.Tool.neededBy), $how))
     })
   $checked = @($states | Where-Object { $_.Status -eq 'update' -and $_.Command } | ForEach-Object Name)
-  $chosen = Select-Many 'Update tools' $options $checked @('The programs float-ai uses. Marked: the ones with a newer version and an update command.')
+  $chosen = Select-Many (T 'Update tools') $options $checked @(T 'The programs float-ai uses. Marked: the ones with a newer version and an update command.')
   if ($null -eq $chosen) { return }
-  if ($chosen.Count -eq 0) { Say 'Nothing to update.'; return }
+  if ($chosen.Count -eq 0) { Say (T 'Nothing to update.'); return }
   $failed = Update-Tools $chosen
-  if ($failed -gt 0) { Warn "$failed tool(s) could not be updated" } else { Say 'Done. Restart Claude Code so it uses the new versions.' }
+  if ($failed -gt 0) { Warn (T '{0} tool(s) could not be updated' @($failed)) } else { Say (T 'Done. Restart Claude Code so it uses the new versions.') }
+}
+
+# The menu language, saved for this machine. Returns the language, or $null on esc.
+function Select-Language {
+  $value = Select-One 'Language / Idioma' @(
+    New-Option 'en' 'English' 'menus in English'
+    New-Option 'es' 'Español' 'menús en español'
+  ) $script:Language
+  if ($null -ne $value) { Save-Language $value }
+  return $value
+}
+
+# Asks for the language the first time the menus open on this machine.
+function Confirm-Language {
+  if ($env:FLOAT_LANG -or (Get-SavedLanguage)) { return }
+  [void] (Select-Language)
 }
 
 function Invoke-Menu {
   while ($true) {
     $options = @(
-      New-Option 'setup' 'Set up' 'choose where, persona, components, plugins, skills and models, then install'
-      New-Option 'models' 'Subagent models' 'a preset, or a model and effort per agent'
-      New-Option 'upgrade' 'Update float-ai' 'get the latest version and reinstall with your choices'
-      New-Option 'tools' 'Update tools' 'claude, codegraph, engram, git, node: see versions and update them'
-      New-Option 'doctor' 'Check' 'what differs from your choices'
-      New-Option 'list' 'List everything' 'what float-ai can install and what is installed'
+      New-Option 'setup' (T 'Set up') (T 'choose where, persona, components, plugins, skills and models, then install')
+      New-Option 'models' (T 'Subagent models') (T 'a preset, or a model and effort per agent')
+      New-Option 'upgrade' (T 'Update float-ai') (T 'get the latest version and reinstall with your choices')
+      New-Option 'tools' (T 'Update tools') (T 'claude, codegraph, engram, git, node: see versions and update them')
+      New-Option 'doctor' (T 'Check') (T 'what differs from your choices')
+      New-Option 'list' (T 'List everything') (T 'what float-ai can install and what is installed')
     )
-    if (-not $script:ProjectDir) { $options += New-Option 'export' "Save this machine's changes" 'copy them into the repository, then review with git diff' }
-    if ($script:ProjectDir) { $options += New-Option 'global' 'Switch to global' 'work on the setup for every project' }
-    elseif ($StartDir -ne $Root -and -not (Test-HomeFolder $StartDir)) { $options += New-Option 'project' 'Switch to this project' (Format-Home $StartDir) }
-    if (-not (Test-Tool 'float-ai')) { $options += New-Option 'link' 'Add the float-ai command' 'open this menu from any folder by typing float-ai' }
-    $options += New-Option 'quit' 'Quit'
-    $choice = Select-One 'What do you want to do?' $options 'setup'
+    if (-not $script:ProjectDir) { $options += New-Option 'export' (T "Save this machine's changes") (T 'copy them into the repository, then review with git diff') }
+    if ($script:ProjectDir) { $options += New-Option 'global' (T 'Switch to global') (T 'work on the setup for every project') }
+    elseif ($StartDir -ne $Root -and -not (Test-HomeFolder $StartDir)) { $options += New-Option 'project' (T 'Switch to this project') (Format-Home $StartDir) }
+    if (-not (Test-Tool 'float-ai')) { $options += New-Option 'link' (T 'Add the float-ai command') (T 'open this menu from any folder by typing float-ai') }
+    $options += New-Option 'language' 'Language / Idioma' $(if ($script:Language -eq 'es') { 'Español' } else { 'English' })
+    $options += New-Option 'quit' (T 'Quit')
+    $choice = Select-One (T 'What do you want to do?') $options 'setup'
     if ($null -eq $choice -or $choice -eq 'quit') { return }
+    if ($choice -eq 'language') { [void] (Select-Language); continue }
     if ($choice -eq 'project') { Set-Scope $StartDir; continue }
     if ($choice -eq 'global') { Set-Scope ''; continue }
     switch ($choice) {
@@ -1735,8 +1805,8 @@ function Invoke-Menu {
       'models' { Invoke-ModelsMenu }
       'upgrade' {
         $code = Invoke-Upgrade
-        if ($code -ne 0) { Warn "the update did not finish (exit code $code)" }
-        elseif (-not $DryRun) { Say 'Updated. Quit and reopen float-ai so the new version runs: this menu is still running the old one.' }
+        if ($code -ne 0) { Warn (T 'the update did not finish (exit code {0})' @($code)) }
+        elseif (-not $DryRun) { Say (T 'Updated. Quit and reopen float-ai so the new version runs: this menu is still running the old one.') }
       }
       'tools' { Invoke-ToolsMenu }
       'doctor' { Test-All }
@@ -1868,10 +1938,11 @@ try {
   switch ($Command) {
     '' {
       if ([Console]::IsInputRedirected -and -not $script:Scripted) { Say 'The menu needs a terminal. Run ./float.ps1 install, doctor, export or list instead.'; exit 2 }
+      Confirm-Language
       Invoke-Menu
     }
-    'setup' { Invoke-Setup }
-    'models' { Invoke-ModelsMenu }
+    'setup' { Confirm-Language; Invoke-Setup }
+    'models' { Confirm-Language; Invoke-ModelsMenu }
     'install' { Invoke-Install }
     'export' { Export-All }
     'doctor' { Test-All; exit ([int]($script:Drift -gt 0)) }

@@ -38,7 +38,7 @@ cd float-ai
 
 Every install adds the `float-ai` command to your PATH when it is missing, however you got float-ai.
 
-`float-ai` opens the menu from any folder. **Set up** walks you through nine steps with the arrow keys, space and enter:
+`float-ai` opens the menu from any folder. The menus are in English or Spanish: the first time, you pick one, and **Language / Idioma** in the menu changes it. **Set up** walks you through nine steps with the arrow keys, space and enter:
 
 1. **Where:** globally, for every project on this machine (`~/.claude`), or for the project in the current folder only (its `.claude` folder and `.mcp.json`, which you can commit so your team gets the same setup).
 2. **Persona:** Gentleman (warm mentor, Rioplatense Spanish), Neutral (same mentor, neutral voice) or none.
@@ -86,6 +86,7 @@ This repository is also my own setup: fork it to change the defaults, the catalo
 | `manifest/tools.json` | Programs the setup expects: how to read their version, where the newest one is published and how to update them |
 | `install.ps1`, `install.sh`, `install.cmd` | The one-step installers |
 | `mods/` | A plugin marketplace with the mods made here, such as `inventory` |
+| `locales/` | Menu translations: `es.json` maps each English text to Spanish |
 | `float.json` | Which files and settings float-ai manages, and the descriptions the menu shows |
 | `float.local.json` | Your choices from the menu. Not committed |
 
