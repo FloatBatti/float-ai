@@ -59,7 +59,7 @@ This repository is also my own setup: fork it to change the defaults, the catalo
 
 | Command | What it does |
 | --- | --- |
-| `float-ai` or `./float.ps1` | Opens the menu: set up, change models, update, check, list, switch between global and this project. |
+| `float-ai` or `./float.ps1` | Opens the menu: set up, change models, update float-ai or its tools, check, list, switch between global and this project. |
 | `float-ai setup` | Goes straight to the nine setup steps. |
 | `float-ai upgrade` | Updates float-ai (`git pull`) and reinstalls it with your choices. Also in the menu as **Update float-ai**. |
 | `./float.ps1 models` | Changes the subagents' models: a preset, or a model and effort per agent. |
@@ -67,6 +67,7 @@ This repository is also my own setup: fork it to change the defaults, the catalo
 | `./float.ps1 doctor` | Reports what differs between your choices and this machine: files, settings, MCP servers, subagent models, plugins, missing tools. Changes nothing. |
 | `./float.ps1 export` | Brings this machine's changes back into the repository; your personal choices (persona, response length, permissions mode, models, deselected items) stay out of it. Review with `git diff` and commit. |
 | `./float.ps1 list` | Lists everything float-ai manages and whether it is installed here. |
+| `float-ai tools` | Shows the version of each program the setup uses (Claude Code, CodeGraph, Engram, git, Node.js) and whether a newer one exists. `float-ai tools codegraph` updates it. Also in the menu as **Update tools**, where you mark which ones to update. |
 | `./float.ps1 link` | Adds the `float-ai` command to your PATH. The installer runs it for you. Exits with 3 when the command was written but its folder is not on your PATH, and prints the line to add. |
 | `-Project <folder>` | Makes `setup`, `models`, `install`, `doctor` and `list` work on one project instead of the whole machine, for example `float-ai install -Project .` |
 | `/inventory` | Inside Claude Code: browse your mods, plugins and skills, see their versions, ask Haiku what one does, and check for and apply skill updates. Keys: `m` `p` `s` switch tabs, `c` checks for updates, `u` updates, `e` explains, `b` goes back. |
@@ -81,7 +82,7 @@ This repository is also my own setup: fork it to change the defaults, the catalo
 | `manifest/mcp.json` | MCP servers. Secrets are never stored: `env` and `headers` values are kept as `{{SECRET}}` |
 | `manifest/skills.json` | Third-party skills: repository, folder and pinned commit |
 | `manifest/clones.json` | Marketplaces kept as local git clones |
-| `manifest/tools.json` | Programs the setup expects, which `doctor` checks |
+| `manifest/tools.json` | Programs the setup expects: how to read their version, where the newest one is published and how to update them |
 | `install.ps1`, `install.sh`, `install.cmd` | The one-step installers |
 | `mods/` | A plugin marketplace with the mods made here, such as `inventory` |
 | `float.json` | Which files and settings float-ai manages, and the descriptions the menu shows |

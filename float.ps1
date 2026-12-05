@@ -19,6 +19,8 @@
   doctor   Reports what differs between the repository and this machine. Changes nothing.
   list     Lists everything float-ai can install: plugins and mods, skills (with their pinned
            commit and whether a newer one exists), subagent models, MCP servers, tools.
+  tools    Shows the version of each program the setup uses (claude, codegraph, engram, git,
+           node) and whether a newer one exists. With names, updates those: tools codegraph.
   update   Moves catalog skills (manifest/skills.json) to their repository's latest commit
            and installs them. Review the new refs with git diff.
   upgrade  Pulls the latest float-ai (git pull --ff-only) and installs it with your choices.
@@ -42,7 +44,7 @@
 [CmdletBinding()]
 param(
   [Parameter(Position = 0)]
-  [ValidateSet('', 'setup', 'models', 'install', 'export', 'doctor', 'list', 'update', 'upgrade', 'link')]
+  [ValidateSet('', 'setup', 'models', 'install', 'export', 'doctor', 'list', 'update', 'upgrade', 'link', 'tools')]
   [string] $Command = '',
   # Show what install would change, and change nothing.
   [switch] $DryRun,
@@ -55,7 +57,7 @@ param(
   # Work on a project instead of the whole machine: its .claude folder and .mcp.json.
   # '.' is the current folder.
   [string] $Project,
-  # For update: the catalog skills to update. Default: all of them.
+  # For update: the catalog skills to update (default: all of them). For tools: the tools to update.
   [Parameter(Position = 1, ValueFromRemainingArguments)]
   [string[]] $Names
 )
@@ -1080,10 +1082,119 @@ function Show-List {
   foreach ($name in @((Get-RepoMcp).Keys)) { Say ("  {0,-16} {1}" -f $name, $(if (Test-Chosen 'mcp' $name) { '' } else { 'not selected' })) }
   Say "Persona: $(Get-Persona)   Responses: $(Get-Verbosity)   Permissions: $(Get-PermissionMode)"
   if ($script:Local.Count -eq 0) { Say 'No float.local.json: everything in the repository is selected. Run ./float.ps1 setup to choose.' }
-  Say 'Tools (manifest/tools.json)'
-  foreach ($tool in (Read-Json (Join-Path $Root 'manifest/tools.json'))['tools']) {
-    Say ("  {0,-12} {1}" -f $tool.name, $(if (Test-Tool $tool.name) { 'found' } else { "missing: $($tool.install)" }))
+  Show-Tools
+}
+
+# ------------------------------------------------------------------ tools
+# manifest/tools.json lists the programs the setup uses, how to read their version,
+# where their newest version is published and how to update them.
+
+function Get-Tools { return @((Read-Json (Join-Path $Root 'manifest/tools.json'))['tools']) }
+
+# -1, 0 or 1, comparing dotted version numbers part by part.
+function Compare-Version([string] $A, [string] $B) {
+  $left = @($A.Split('.') | ForEach-Object { [long] $_ })
+  $right = @($B.Split('.') | ForEach-Object { [long] $_ })
+  for ($i = 0; $i -lt [Math]::Max($left.Count, $right.Count); $i++) {
+    $x = if ($i -lt $left.Count) { $left[$i] } else { 0 }
+    $y = if ($i -lt $right.Count) { $right[$i] } else { 0 }
+    if ($x -ne $y) { return [Math]::Sign($x - $y) }
   }
+  return 0
+}
+
+function Get-ToolVersion($Tool) {
+  if (-not (Test-Tool $Tool.name) -or -not $Tool.Contains('version')) { return $null }
+  $argv = @($Tool.version)
+  $rest = @($argv | Select-Object -Skip 1)
+  $out = @(& $argv[0] @rest 2>$null) -join ' '
+  $match = [regex]::Match($out, '\d+(\.\d+)+')
+  if ($match.Success) { return $match.Value } else { return $null }
+}
+
+# The newest published version, or $null when it is not known, cannot be reached or -Offline.
+$script:ToolLatest = @{}
+function Get-ToolLatest($Tool) {
+  if ($Offline -or -not $Tool.Contains('latest')) { return $null }
+  if ($script:ToolLatest.ContainsKey($Tool.name)) { return $script:ToolLatest[$Tool.name] }
+  $source = $Tool.latest
+  $latest = $null
+  if ($source.Contains('npm') -and (Test-Tool 'npm')) {
+    $out = @(npm view $source.npm version 2>$null)
+    if ($LASTEXITCODE -eq 0 -and $out.Count -gt 0) { $latest = "$($out[-1])".Trim() }
+  } elseif ($source.Contains('github') -and (Test-Tool 'git')) {
+    $tags = @(git ls-remote --tags --refs "https://github.com/$($source.github).git" 2>$null)
+    foreach ($line in $tags) {
+      $match = [regex]::Match($line, 'refs/tags/v?(\d+(\.\d+)+)$')
+      if ($match.Success -and (-not $latest -or (Compare-Version $match.Groups[1].Value $latest) -gt 0)) { $latest = $match.Groups[1].Value }
+    }
+  }
+  if ($latest -and $latest -notmatch '^\d+(\.\d+)+$') { $latest = $null }
+  $script:ToolLatest[$Tool.name] = $latest
+  return $latest
+}
+
+# The update command for this platform, or $null when the tool is updated by hand.
+function Get-ToolUpdate($Tool) {
+  if (-not $Tool.Contains('update')) { return $null }
+  $key = if ($IsWindows) { 'windows' } else { 'other' }
+  if (-not $Tool.update.Contains($key)) { return $null }
+  return , @($Tool.update[$key])
+}
+
+function Get-ToolState($Tool) {
+  $installed = Get-ToolVersion $Tool
+  $found = Test-Tool $Tool.name
+  $latest = if ($found) { Get-ToolLatest $Tool } else { $null }
+  $status = if (-not $found) { 'missing' }
+    elseif ($installed -and $latest -and (Compare-Version $latest $installed) -gt 0) { 'update' }
+    elseif ($installed -and $latest) { 'latest' }
+    else { 'unknown' }
+  return [pscustomobject]@{ Tool = $Tool; Name = $Tool.name; Installed = $installed; Latest = $latest; Status = $status; Command = (Get-ToolUpdate $Tool) }
+}
+
+function Format-ToolState($State) {
+  switch ($State.Status) {
+    'missing' { return "missing: install with $($State.Tool.install)" }
+    'update' { return "$($State.Installed) -> $($State.Latest) available" }
+    'latest' { return "$($State.Installed), the latest" }
+    default { return "$(if ($State.Installed) { $State.Installed } else { 'installed' })$(if ($Offline) { '' } else { ', newest version not checked' })" }
+  }
+}
+
+function Show-Tools {
+  Say 'Tools (manifest/tools.json)'
+  foreach ($tool in Get-Tools) {
+    $state = Get-ToolState $tool
+    $line = "  {0,-12} {1}" -f $state.Name, (Format-ToolState $state)
+    if ($state.Status -eq 'update') { Write-Host $line -ForegroundColor Green } else { Say $line }
+  }
+  Say "Update one with: float-ai tools <name>"
+}
+
+# Runs each named tool's update command. Returns how many failed.
+function Update-Tools([string[]] $Only) {
+  $failed = 0
+  foreach ($tool in Get-Tools) {
+    if ($Only -notcontains $tool.name) { continue }
+    $command = Get-ToolUpdate $tool
+    if (-not (Test-Tool $tool.name)) { Warn "$($tool.name) is not installed: $($tool.install)"; $failed++; continue }
+    if ($null -eq $command) {
+      $hint = if ($tool.Contains('updateHint')) { $tool.updateHint } else { 'update it by hand' }
+      Warn "$($tool.name) has no update command here: $hint"
+      continue
+    }
+    $before = Get-ToolVersion $tool
+    Step ($command -join ' ')
+    if ($DryRun) { continue }
+    $rest = @($command | Select-Object -Skip 1)
+    & $command[0] @rest | Out-Host
+    if ($LASTEXITCODE -ne 0) { Warn "$($tool.name) update failed (exit $LASTEXITCODE)"; $failed++; continue }
+    $after = Get-ToolVersion $tool
+    if ($after -and $after -ne $before) { Ok "$($tool.name) $before -> $after" } else { Ok "$($tool.name) $after" }
+  }
+  foreach ($name in @($Only)) { if (-not (@(Get-Tools) | Where-Object { $_.name -eq $name })) { Warn "unknown tool: $name"; $failed++ } }
+  return $failed
 }
 
 # ------------------------------------------------------------------ doctor
@@ -1091,8 +1202,11 @@ function Show-List {
 function Test-All {
   $script:Drift = 0
   Say 'Tools'
-  foreach ($tool in (Read-Json (Join-Path $Root 'manifest/tools.json'))['tools']) {
-    if (Test-Tool $tool.name) { Ok $tool.name } else { Drift-Note "missing $($tool.name), needed by $($tool.neededBy). Install: $($tool.install)" }
+  foreach ($tool in Get-Tools) {
+    if (-not (Test-Tool $tool.name)) { Drift-Note "missing $($tool.name), needed by $($tool.neededBy). Install: $($tool.install)"; continue }
+    $state = Get-ToolState $tool
+    if ($state.Status -eq 'update') { Write-Host "  ^ $($tool.name): update available $($state.Installed) -> $($state.Latest) (float-ai tools $($tool.name))" -ForegroundColor Green }
+    else { Ok "$($tool.name) $($state.Installed)" }
   }
 
   Say 'Files'
@@ -1580,12 +1694,30 @@ function Invoke-ModelsMenu {
   Install-Agents
 }
 
+function Invoke-ToolsMenu {
+  Say 'Checking versions...'
+  $states = @(foreach ($tool in Get-Tools) { Get-ToolState $tool })
+  $options = @(foreach ($state in $states) {
+      $how = if ($state.Command) { "Runs: $($state.Command -join ' ')" }
+        elseif ($state.Tool.Contains('updateHint')) { "Updated by hand: $($state.Tool.updateHint)" }
+        else { 'Updated by hand.' }
+      New-Option $state.Name $state.Name (Format-ToolState $state) "Needed by $($state.Tool.neededBy). $how"
+    })
+  $checked = @($states | Where-Object { $_.Status -eq 'update' -and $_.Command } | ForEach-Object Name)
+  $chosen = Select-Many 'Update tools' $options $checked @('The programs float-ai uses. Marked: the ones with a newer version and an update command.')
+  if ($null -eq $chosen) { return }
+  if ($chosen.Count -eq 0) { Say 'Nothing to update.'; return }
+  $failed = Update-Tools $chosen
+  if ($failed -gt 0) { Warn "$failed tool(s) could not be updated" } else { Say 'Done. Restart Claude Code so it uses the new versions.' }
+}
+
 function Invoke-Menu {
   while ($true) {
     $options = @(
       New-Option 'setup' 'Set up' 'choose where, persona, components, plugins, skills and models, then install'
       New-Option 'models' 'Subagent models' 'a preset, or a model and effort per agent'
       New-Option 'upgrade' 'Update float-ai' 'get the latest version and reinstall with your choices'
+      New-Option 'tools' 'Update tools' 'claude, codegraph, engram, git, node: see versions and update them'
       New-Option 'doctor' 'Check' 'what differs from your choices'
       New-Option 'list' 'List everything' 'what float-ai can install and what is installed'
     )
@@ -1606,6 +1738,7 @@ function Invoke-Menu {
         if ($code -ne 0) { Warn "the update did not finish (exit code $code)" }
         elseif (-not $DryRun) { Say 'Updated. Quit and reopen float-ai so the new version runs: this menu is still running the old one.' }
       }
+      'tools' { Invoke-ToolsMenu }
       'doctor' { Test-All }
       'export' { Export-All }
       'list' { Show-List }
@@ -1726,6 +1859,7 @@ try {
     'update' { if (-not $DryRun) { Say "Backups go to $BackupDir" }; Update-Skills }
     'upgrade' { exit (Invoke-Upgrade) }
     'link' { exit (Install-Link) }
+    'tools' { if ($Names) { exit ([int] ((Update-Tools $Names) -gt 0)) } else { Show-Tools } }
   }
 }
 finally {
