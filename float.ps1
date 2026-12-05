@@ -1233,6 +1233,9 @@ function Update-Tools([string[]] $Only) {
     & $command[0] @rest | Out-Host
     if ($LASTEXITCODE -ne 0) { Warn "$($tool.name) update failed (exit $LASTEXITCODE)"; $failed++; continue }
     $after = Get-ToolVersion $tool
+    $latest = Get-ToolLatest $tool
+    # An updater can exit 0 without updating the copy on the PATH: say so instead of ok.
+    if ($after -and $latest -and (Compare-Version $latest $after) -gt 0) { Warn "$($tool.name) is still at $after after the update (newest: $latest)"; $failed++; continue }
     if ($after -and $after -ne $before) { Ok "$($tool.name) $before -> $after" } else { Ok "$($tool.name) $after" }
   }
   foreach ($name in @($Only)) { if (-not (@(Get-Tools) | Where-Object { $_.name -eq $name })) { Warn "unknown tool: $name"; $failed++ } }
