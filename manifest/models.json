@@ -89,5 +89,37 @@
         }
       }
     }
+  },
+  "roles": {
+    "odd-explorer": {
+      "label": "Explorer",
+      "summary": "reads the code before a change and maps it",
+      "detail": "Reads code and docs before a change and hands back a short map with file:line evidence. Runs when understanding a task needs more than a few lookups. Read-only, so a fast model is usually enough."
+    },
+    "odd-worker": {
+      "label": "Worker",
+      "summary": "writes one part of a split change",
+      "detail": "Writes one piece of a change (code, tests and docs) when the work is split into parallel parts. It does the heavy lifting, so it gains the most from a strong model."
+    },
+    "odd-verify": {
+      "label": "Verifier",
+      "summary": "checks finished risky work against your request",
+      "detail": "Checks a finished feature against what you asked for, with fresh eyes, and reports pass or fail per requirement. Runs only for risky changes."
+    },
+    "jd-judge-a": {
+      "label": "Review judge A",
+      "summary": "first blind reviewer of risky changes",
+      "detail": "One of two blind reviewers that look for bugs, security and design problems in a risky change. A different model than judge B gives more varied findings."
+    },
+    "jd-judge-b": {
+      "label": "Review judge B",
+      "summary": "second blind reviewer",
+      "detail": "The second blind reviewer. Only problems both judges find get fixed, so a cheaper or different model here still adds a useful second opinion."
+    },
+    "jd-fix-agent": {
+      "label": "Fixer",
+      "summary": "applies only the fixes both judges agreed on",
+      "detail": "Applies only the fixes both judges agreed on, and nothing else. Small, focused edits."
+    }
   }
 }

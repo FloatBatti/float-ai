@@ -14,26 +14,44 @@ It is plain files and one PowerShell script, for Claude Code only: no binary to 
 
 ## Get started
 
-You need [Claude Code](https://code.claude.com/docs/en/setup), git and PowerShell 7.5 or later (`winget install Microsoft.PowerShell`, also available on macOS and Linux).
+You need [Claude Code](https://code.claude.com/docs/en/setup). The installer checks for git and PowerShell 7.5 or later and offers to install them on Windows.
+
+**Windows**: run this in PowerShell, or download [`install.cmd`](install.cmd) and double-click it:
+
+```powershell
+irm https://raw.githubusercontent.com/FloatBatti/float-ai/main/install.ps1 | iex
+```
+
+**macOS and Linux:**
+
+```bash
+curl -fsSL https://raw.githubusercontent.com/FloatBatti/float-ai/main/install.sh | bash
+```
+
+The installer clones float-ai into `~/float-ai` (set `FLOAT_AI_HOME` to choose another folder), adds a `float-ai` command to your PATH and opens the menu. Run it again at any time to update. To do it by hand instead:
 
 ```powershell
 git clone https://github.com/FloatBatti/float-ai
 cd float-ai
+./float.ps1 link
 ./float.ps1
 ```
 
-`./float.ps1` opens a menu. **Set up this machine** walks you through eight steps with the arrow keys, space and enter:
+`float-ai` opens the menu from any folder. **Set up** walks you through nine steps with the arrow keys, space and enter:
 
-1. **Persona:** Gentleman (warm mentor, Rioplatense Spanish), Neutral (same mentor, neutral voice) or none.
-2. **Responses:** concise (no preamble, no recaps), normal or detailed.
-3. **Components:** the workflow, the themes, and each MCP server (Engram memory, CodeGraph, Context7...).
-4. **Permissions:** ask before running tools, or run them without asking.
-5. **Plugins and mods** to install.
-6. **Skills** to install.
-7. **Subagent models:** a preset (balanced, performance, economy) or a model and effort per agent.
-8. **Summary:** install now, preview what would change, or save the choices only.
+1. **Where:** globally, for every project on this machine (`~/.claude`), or for the project in the current folder only (its `.claude` folder and `.mcp.json`, which you can commit so your team gets the same setup).
+2. **Persona:** Gentleman (warm mentor, Rioplatense Spanish), Neutral (same mentor, neutral voice) or none.
+3. **Responses:** concise (no preamble, no recaps), normal or detailed.
+4. **Components:** the workflow, the themes, and each MCP server (Engram memory, CodeGraph, Context7...).
+5. **Permissions:** ask before running tools, or run them without asking.
+6. **Plugins and mods** to install.
+7. **Skills** to install.
+8. **Subagent models:** a preset (balanced, performance, economy) or a model and effort per agent. Each screen explains what the agent does, so you know where a strong model pays off.
+9. **Summary:** install now, preview what would change, or save the choices only.
 
-Your choices are saved in `float.local.json`, on your machine only. Without that file, `install` installs everything in the repository. Restart Claude Code after installing.
+Your choices are saved in `float.local.json` (for a project, in its `.claude/float.local.json`). Without that file, `install` installs everything in the repository. Restart Claude Code after installing.
+
+A project setup leaves out what Claude Code reads only from your user folder (themes and plugin options) and personal preferences such as your default model.
 
 This repository is also my own setup: fork it to change the defaults, the catalog of plugins and skills, or the workflow itself.
 
@@ -41,13 +59,16 @@ This repository is also my own setup: fork it to change the defaults, the catalo
 
 | Command | What it does |
 | --- | --- |
-| `./float.ps1` | Opens the menu: set up, change models, check, export, list. |
-| `./float.ps1 setup` | Goes straight to the eight setup steps. |
+| `float-ai` or `./float.ps1` | Opens the menu: set up, change models, update, check, list, switch between global and this project. |
+| `float-ai setup` | Goes straight to the nine setup steps. |
+| `float-ai upgrade` | Updates float-ai (`git pull`) and reinstalls it with your choices. Also in the menu as **Update float-ai**. |
 | `./float.ps1 models` | Changes the subagents' models: a preset, or a model and effort per agent. |
 | `./float.ps1 install` | Makes this machine match your choices, without the menu. Backs up every file it replaces under `~/.claude/backups/`. `-DryRun` previews it, `-Prune` also deletes managed files the repository no longer has, `-SkipPlugins` leaves plugins alone. |
 | `./float.ps1 doctor` | Reports what differs between your choices and this machine: files, settings, MCP servers, subagent models, plugins, missing tools. Changes nothing. |
 | `./float.ps1 export` | Brings this machine's changes back into the repository; your personal choices (persona, response length, permissions mode, models, deselected items) stay out of it. Review with `git diff` and commit. |
 | `./float.ps1 list` | Lists everything float-ai manages and whether it is installed here. |
+| `./float.ps1 link` | Adds the `float-ai` command to your PATH. The installer runs it for you. |
+| `-Project <folder>` | Makes `setup`, `models`, `install`, `doctor` and `list` work on one project instead of the whole machine, for example `float-ai install -Project .` |
 | `/inventory` | Inside Claude Code: browse your mods, plugins and skills, see their versions, ask Haiku what one does, and check for and apply skill updates. Keys: `m` `p` `s` switch tabs, `c` checks for updates, `u` updates, `e` explains, `b` goes back. |
 
 ## How it is laid out
@@ -56,18 +77,19 @@ This repository is also my own setup: fork it to change the defaults, the catalo
 | --- | --- |
 | `claude/` | Files copied into `~/.claude`: `CLAUDE.md`, output styles, themes, subagents and the skills maintained here |
 | `manifest/settings.json` | Permissions, hooks, output style, plugins, marketplaces and plugin options |
-| `manifest/models.json` | Model presets for the subagents; the repository's agent files use the default one |
+| `manifest/models.json` | Model presets for the subagents, and what each subagent does; the repository's agent files use the default preset |
 | `manifest/mcp.json` | MCP servers. Secrets are never stored: `env` and `headers` values are kept as `{{SECRET}}` |
 | `manifest/skills.json` | Third-party skills: repository, folder and pinned commit |
 | `manifest/clones.json` | Marketplaces kept as local git clones |
 | `manifest/tools.json` | Programs the setup expects, which `doctor` checks |
+| `install.ps1`, `install.sh`, `install.cmd` | The one-step installers |
 | `mods/` | A plugin marketplace with the mods made here, such as `inventory` |
 | `float.json` | Which files and settings float-ai manages, and the descriptions the menu shows |
 | `float.local.json` | Your choices from the menu. Not committed |
 
 Settings are merged, not replaced: float-ai only touches the keys listed in `float.json`, and keeps plugins and marketplaces the machine has beyond the repository's. Paths are stored as `{{HOME}}` and `{{WORKSPACE}}`, so the repository works under any user name and folder.
 
-float-ai does not manage credentials, logins, `settings.local.json`, project-level settings or session history.
+float-ai does not manage credentials, logins, `settings.local.json` or session history.
 
 ## License
 

@@ -21,6 +21,12 @@
            commit and whether a newer one exists), subagent models, MCP servers, tools.
   update   Moves catalog skills (manifest/skills.json) to their repository's latest commit
            and installs them. Review the new refs with git diff.
+  upgrade  Pulls the latest float-ai (git pull --ff-only) and installs it with your choices.
+  link     Adds a float-ai command to your PATH, so the menu opens from any folder.
+
+  -Project <folder> works on one project instead of the whole machine: files go to
+  <folder>/.claude, MCP servers to <folder>/.mcp.json, plugins are enabled for the
+  project only, and the choices are kept in <folder>/.claude/float.local.json.
 
   Skills in manifest/skills.json are not stored here: install fetches each from its
   repository at the pinned commit (ref) into ~/.claude/skills/<name>.
@@ -31,11 +37,12 @@
   ./float.ps1 install -DryRun
   ./float.ps1 install
   ./float.ps1 export
+  ./float.ps1 setup -Project .
 #>
 [CmdletBinding()]
 param(
   [Parameter(Position = 0)]
-  [ValidateSet('', 'setup', 'models', 'install', 'export', 'doctor', 'list', 'update')]
+  [ValidateSet('', 'setup', 'models', 'install', 'export', 'doctor', 'list', 'update', 'upgrade', 'link')]
   [string] $Command = '',
   # Show what install would change, and change nothing.
   [switch] $DryRun,
@@ -45,6 +52,9 @@ param(
   [switch] $SkipPlugins,
   # For doctor and list: do not ask the skills' repositories for newer commits.
   [switch] $Offline,
+  # Work on a project instead of the whole machine: its .claude folder and .mcp.json.
+  # '.' is the current folder.
+  [string] $Project,
   # For update: the catalog skills to update. Default: all of them.
   [Parameter(Position = 1, ValueFromRemainingArguments)]
   [string[]] $Names
@@ -61,6 +71,11 @@ $RepoClaude = Join-Path $Root 'claude'
 $Secret = '{{SECRET}}'
 $Stamp = Get-Date -Format 'yyyyMMdd-HHmmss'
 $BackupDir = Join-Path $ClaudeDir "backups/float-$Stamp"
+# Plugins and local marketplaces always live in the user's folder, whatever the scope.
+$GlobalClaudeDir = $ClaudeDir
+$PluginsDir = Join-Path $ClaudeDir 'plugins'
+# Project scope: install into <project>/.claude and <project>/.mcp.json instead. Set-Scope switches.
+$script:ProjectDir = $null
 $script:Drift = 0
 
 # ------------------------------------------------------------------ output
@@ -188,6 +203,26 @@ $SourceMarker = '.float-source.json'
 $LocalPath = Join-Path $Root 'float.local.json'
 $script:Local = Read-Json $LocalPath
 
+# Global scope installs into ~/.claude for every project. Project scope installs into
+# <project>/.claude and <project>/.mcp.json, with its own choices next to them.
+function Set-Scope([string] $Dir) {
+  if ($Dir) {
+    $script:ProjectDir = (Resolve-Path -LiteralPath $Dir).Path.TrimEnd('\', '/')
+    $script:ClaudeDir = Join-Path $script:ProjectDir '.claude'
+    $script:LocalPath = Join-Path $script:ClaudeDir 'float.local.json'
+  } else {
+    $script:ProjectDir = $null
+    $script:ClaudeDir = $GlobalClaudeDir
+    $script:LocalPath = Join-Path $Root 'float.local.json'
+  }
+  $script:Local = Read-Json $script:LocalPath
+}
+
+function Get-ScopeLabel {
+  if ($script:ProjectDir) { return "project $(Format-Home $script:ProjectDir)" }
+  return 'global (every project)'
+}
+
 function Get-Choice([string] $Key, $Default) {
   if ($script:Local.Contains($Key)) { return $script:Local[$Key] }
   return $Default
@@ -244,7 +279,8 @@ function Test-Selected([string] $Relative) {
   switch ($parts[0]) {
     'CLAUDE.md' { return (Test-Chosen 'components' 'workflow') }
     'agents' { return (Test-Chosen 'components' 'workflow') }
-    'themes' { return (Test-Chosen 'components' 'themes') }
+    # Claude Code reads themes from the user's folder only.
+    'themes' { return (-not $script:ProjectDir -and (Test-Chosen 'components' 'themes')) }
     'output-styles' {
       $persona = Get-Persona
       return ($persona -ne 'none' -and $parts.Count -gt 1 -and $parts[1] -eq "$persona.md")
@@ -313,6 +349,15 @@ function Get-WantedSettings {
     foreach ($id in @($settings['pluginConfigs'].Keys)) { if ($plugins.Contains($id)) { $configs[$id] = $settings['pluginConfigs'][$id] } }
     $settings['pluginConfigs'] = $configs
   }
+  # A project gets only what belongs to the project. Personal preferences (model, updates,
+  # notifications) stay in the user's settings, and Claude Code reads plugin options only there.
+  if ($script:ProjectDir) {
+    $project = [ordered]@{}
+    foreach ($key in @('permissions', 'hooks', 'outputStyle', 'enabledPlugins', 'extraKnownMarketplaces')) {
+      if ($settings.Contains($key)) { $project[$key] = $settings[$key] }
+    }
+    return $project
+  }
   return $settings
 }
 
@@ -357,6 +402,8 @@ function Get-Hash([string] $Path) { return (Get-FileHash -LiteralPath $Path -Alg
 function Backup([string] $Path) {
   if ($DryRun -or -not (Test-Path -LiteralPath $Path)) { return }
   $relative = [IO.Path]::GetRelativePath($HomeDir, $Path)
+  # A project outside the home folder keeps its full path, without the drive's colon.
+  if ($relative.StartsWith('..')) { $relative = $Path.Replace(':', '') }
   $target = Join-Path $BackupDir $relative
   New-Item -ItemType Directory -Path (Split-Path -Parent $target) -Force | Out-Null
   Copy-Item -LiteralPath $Path -Destination $target -Force
@@ -367,7 +414,12 @@ function Test-Tool([string] $Name) { return $null -ne (Get-Command $Name -ErrorA
 function Invoke-Claude([string[]] $Arguments, [string] $Stdin) {
   Step "claude $($Arguments -join ' ')"
   if ($DryRun) { return }
-  if ($PSBoundParameters.ContainsKey('Stdin')) { $Stdin | & claude @Arguments | Out-Host } else { & claude @Arguments | Out-Host }
+  # Project-scope commands act on the folder they run in.
+  if ($script:ProjectDir) { Push-Location -LiteralPath $script:ProjectDir }
+  try {
+    if ($PSBoundParameters.ContainsKey('Stdin')) { $Stdin | & claude @Arguments | Out-Host } else { & claude @Arguments | Out-Host }
+  }
+  finally { if ($script:ProjectDir) { Pop-Location } }
   if ($LASTEXITCODE -ne 0) { Warn "claude $($Arguments -join ' ') failed (exit $LASTEXITCODE)" }
 }
 
@@ -464,8 +516,10 @@ function Complete-McpType($Server) {
   return $out
 }
 
+function Get-McpFile { if ($script:ProjectDir) { return Join-Path $script:ProjectDir '.mcp.json' } else { return $ClaudeJson } }
+
 function Get-MachineMcp {
-  $json = Read-Json $ClaudeJson
+  $json = Read-Json (Get-McpFile)
   if ($json.Contains('mcpServers')) { return $json['mcpServers'] }
   return [ordered]@{}
 }
@@ -660,20 +714,30 @@ function Install-Mcp {
   Say 'MCP servers'
   $repo = Get-WantedMcp
   $machine = Get-MachineMcp
-  if (-not $DryRun) { Backup $ClaudeJson }
+  $file = Get-McpFile
+  if (-not $DryRun) { Backup $file }
+  $project = if ($script:ProjectDir) { Read-Json $file } else { $null }
   foreach ($name in @($repo.Keys)) {
     $current = if ($machine.Contains($name)) { $machine[$name] } else { $null }
     $wanted = Resolve-Mcp $name $repo[$name] $current
     if ($null -eq $wanted) { continue }
     if ($null -ne $current -and (Same (Complete-McpType $current) (Complete-McpType $wanted))) { Ok $name; continue }
+    if ($null -ne $project) {
+      # A project's servers are a plain file Claude Code asks about on first use.
+      Step "add $name to .mcp.json"
+      if (-not $project.Contains('mcpServers')) { $project['mcpServers'] = [ordered]@{} }
+      $project['mcpServers'][$name] = $wanted
+      continue
+    }
     if ($null -ne $current) { Invoke-Claude @('mcp', 'remove', $name, '--scope', 'user') }
     Invoke-Claude @('mcp', 'add-json', $name, (ConvertTo-JsonText $wanted -Compress), '--scope', 'user')
   }
+  if ($null -ne $project -and -not $DryRun -and -not (Same (Read-Json $file) $project)) { Write-Json $file $project }
 }
 
 function Install-Clones {
   Say 'Local marketplaces'
-  $base = Join-Path $ClaudeDir 'local-marketplaces'
+  $base = Join-Path $GlobalClaudeDir 'local-marketplaces'
   $markets = (Get-WantedSettings)['extraKnownMarketplaces']
   $paths = @(foreach ($name in @($markets.Keys)) {
       $source = $markets[$name]['source']
@@ -704,7 +768,9 @@ function Install-Clones {
 function Install-Plugins {
   Say 'Marketplaces and plugins'
   $settings = Get-WantedSettings
-  $known = Read-Json (Join-Path $ClaudeDir 'plugins/known_marketplaces.json')
+  $known = Read-Json (Join-Path $PluginsDir 'known_marketplaces.json')
+  # Project scope records the plugins in the project's settings, which install already wrote.
+  $scope = if ($script:ProjectDir) { @('--scope', 'project') } else { @() }
   foreach ($name in @($settings.extraKnownMarketplaces.Keys)) {
     if ($known.Contains($name)) { continue }
     $source = $settings.extraKnownMarketplaces[$name].source
@@ -716,19 +782,32 @@ function Install-Plugins {
       default { $null }
     }
     if ($null -eq $where) { Warn "marketplace '$name' has a source this script does not know: add it by hand"; continue }
-    Invoke-Claude @('plugin', 'marketplace', 'add', $where)
+    Invoke-Claude (@('plugin', 'marketplace', 'add', $where) + $scope)
   }
-  $installed = (Read-Json (Join-Path $ClaudeDir 'plugins/installed_plugins.json'))
-  $plugins = if ($installed.Contains('plugins')) { $installed['plugins'] } else { [ordered]@{} }
   foreach ($id in @($settings.enabledPlugins.Keys)) {
-    if ($plugins.Contains($id) -or -not $settings.enabledPlugins[$id]) { continue }
-    Invoke-Claude @('plugin', 'install', $id)
+    if ((Test-PluginInstalled $id) -or -not $settings.enabledPlugins[$id]) { continue }
+    Invoke-Claude (@('plugin', 'install', $id) + $scope)
   }
+}
+
+# Installed for every project, or for this project when the scope is one.
+function Test-PluginInstalled([string] $Id) {
+  $installed = Read-Json (Join-Path $PluginsDir 'installed_plugins.json')
+  if (-not $installed.Contains('plugins') -or -not $installed['plugins'].Contains($Id)) { return $false }
+  foreach ($entry in @($installed['plugins'][$Id])) {
+    if ($entry -isnot [System.Collections.IDictionary]) { return $true }
+    $scope = if ($entry.Contains('scope')) { $entry['scope'] } else { 'user' }
+    if ($scope -eq 'user') { return $true }
+    if ($script:ProjectDir -and $entry.Contains('projectPath') -and
+      $entry['projectPath'].TrimEnd('\', '/') -eq $script:ProjectDir) { return $true }
+  }
+  return $false
 }
 
 # ------------------------------------------------------------------ export
 
 function Export-All {
+  if ($script:ProjectDir) { Warn 'export reads the global setup only: run it without -Project'; return }
   Say 'Files'
   $machineFiles = Get-ManagedFiles $ClaudeDir
   # Every file under claude/, excluded ones too, so a newly excluded path leaves the repo.
@@ -870,11 +949,9 @@ function Update-Skills {
 
 function Show-List {
   $settings = Get-RepoSettings
-  $installed = Read-Json (Join-Path $ClaudeDir 'plugins/installed_plugins.json')
-  $plugins = if ($installed.Contains('plugins')) { $installed['plugins'] } else { [ordered]@{} }
   Say 'Plugins and mods (manifest/settings.json)'
   foreach ($id in @($settings.enabledPlugins.Keys | Sort-Object)) {
-    $state = if (-not $settings.enabledPlugins[$id]) { 'off' } elseif (-not (Test-Chosen 'plugins' $id)) { 'not selected' } elseif ($plugins.Contains($id)) { 'installed' } else { 'not installed' }
+    $state = if (-not $settings.enabledPlugins[$id]) { 'off' } elseif (-not (Test-Chosen 'plugins' $id)) { 'not selected' } elseif (Test-PluginInstalled $id) { 'installed' } else { 'not installed' }
     Say ("  {0,-48} {1}" -f $id, $state)
   }
   Say 'Skills from their repositories (manifest/skills.json)'
@@ -960,11 +1037,9 @@ function Test-All {
   }
 
   Say 'Plugins'
-  $installed = Read-Json (Join-Path $ClaudeDir 'plugins/installed_plugins.json')
-  $plugins = if ($installed.Contains('plugins')) { $installed['plugins'] } else { [ordered]@{} }
   foreach ($id in @($repo.enabledPlugins.Keys)) {
     if (-not $repo.enabledPlugins[$id]) { continue }
-    if ($plugins.Contains($id)) { Ok $id } else { Drift-Note "not installed: $id" }
+    if (Test-PluginInstalled $id) { Ok $id } else { Drift-Note "not installed: $id" }
   }
 
   Say ''
@@ -1000,35 +1075,98 @@ function Read-MenuKey {
   return ''
 }
 
-function New-Option([string] $Value, [string] $Label, [string] $Hint = '') {
-  return [pscustomobject]@{ Value = $Value; Label = $Label; Hint = $Hint }
+function New-Option([string] $Value, [string] $Label, [string] $Hint = '', [string] $Detail = '') {
+  return [pscustomobject]@{ Value = $Value; Label = $Label; Hint = $Hint; Detail = $Detail }
 }
 
-function Show-Menu([string] $Title, [string[]] $Intro, [object[]] $Options, [int] $Index, $Checked, [string] $Help) {
+# Setup's progress, shown above each of its screens: @(step, total), or $null outside setup.
+$script:Progress = $null
+
+# Splits $Text into lines of at most $Width characters.
+function Format-Wrap([string] $Text, [int] $Width = 72) {
+  $lines = [System.Collections.Generic.List[string]]::new()
+  $line = ''
+  foreach ($word in ($Text -split '\s+' | Where-Object { $_ })) {
+    if ($line -and ($line.Length + 1 + $word.Length) -gt $Width) { $lines.Add($line); $line = $word }
+    else { $line = if ($line) { "$line $word" } else { $word } }
+  }
+  if ($line) { $lines.Add($line) }
+  return , $lines.ToArray()
+}
+
+function Write-Banner {
+  $inner = 64
+  $name = 'float-ai'
+  $tag = 'Claude Code setup'
+  $scope = if ($script:ProjectDir) { "project: $(Split-Path -Leaf $script:ProjectDir)" } else { 'global' }
+  $gap = [Math]::Max(1, $inner - 4 - $name.Length - 3 - $tag.Length - $scope.Length)
+  Write-Host ''
+  Write-Host ('  ' + [char]0x256D + ([string][char]0x2500 * $inner) + [char]0x256E) -ForegroundColor DarkMagenta
+  Write-Host ('  ' + [char]0x2502 + '  ') -ForegroundColor DarkMagenta -NoNewline
+  Write-Host $name -ForegroundColor Magenta -NoNewline
+  Write-Host (' ' + [char]0x00B7 + ' ') -ForegroundColor DarkGray -NoNewline
+  Write-Host $tag -ForegroundColor White -NoNewline
+  Write-Host (' ' * $gap) -NoNewline
+  Write-Host $scope -ForegroundColor $(if ($script:ProjectDir) { 'Yellow' } else { 'DarkGray' }) -NoNewline
+  Write-Host ('  ' + [char]0x2502) -ForegroundColor DarkMagenta
+  Write-Host ('  ' + [char]0x2570 + ([string][char]0x2500 * $inner) + [char]0x256F) -ForegroundColor DarkMagenta
+}
+
+function Write-Keys([string[]] $Pairs) {
+  Write-Host '  ' -NoNewline
+  for ($i = 0; $i -lt $Pairs.Count; $i += 2) {
+    Write-Host $Pairs[$i] -ForegroundColor Cyan -NoNewline
+    Write-Host " $($Pairs[$i + 1])   " -ForegroundColor DarkGray -NoNewline
+  }
+  Write-Host ''
+}
+
+function Show-Menu([string] $Title, [string[]] $Intro, [object[]] $Options, [int] $Index, $Checked, [string[]] $Keys) {
   if (-not $script:Scripted -and -not [Console]::IsOutputRedirected) { [Console]::Clear() }
+  Write-Banner
   Write-Host ''
-  Write-Host "  float-ai  $Title" -ForegroundColor Magenta
+  if ($script:Progress) {
+    $done, $total = $script:Progress
+    Write-Host '  ' -NoNewline
+    Write-Host ([string][char]0x25CF * $done) -ForegroundColor Cyan -NoNewline
+    Write-Host ([string][char]0x25CB * ($total - $done)) -ForegroundColor DarkGray -NoNewline
+    Write-Host "  Step $done of $total" -ForegroundColor DarkGray
+  }
+  Write-Host "  $Title" -ForegroundColor White
+  foreach ($line in $Intro) {
+    # Short lines keep their spacing, so aligned summaries stay aligned.
+    $parts = if ($line.Length -le 72) { @($line) } else { Format-Wrap $line }
+    foreach ($part in $parts) { Write-Host "  $part" -ForegroundColor Gray }
+  }
   Write-Host ''
-  foreach ($line in $Intro) { Write-Host "  $line" -ForegroundColor Gray }
-  if ($Intro) { Write-Host '' }
   $width = ($Options | ForEach-Object { $_.Label.Length } | Measure-Object -Maximum).Maximum
   for ($i = 0; $i -lt $Options.Count; $i++) {
     $option = $Options[$i]
-    $cursor = if ($i -eq $Index) { '>' } else { ' ' }
-    $box = if ($null -eq $Checked) { '' } elseif ($Checked.Contains($option.Value)) { '[x] ' } else { '[ ] ' }
-    $color = if ($i -eq $Index) { 'Cyan' } else { 'White' }
-    Write-Host ("  $cursor $box{0}" -f $option.Label.PadRight($width)) -ForegroundColor $color -NoNewline
-    if ($option.Hint) { Write-Host "   $($option.Hint)" -ForegroundColor DarkGray } else { Write-Host '' }
+    $focused = $i -eq $Index
+    Write-Host $(if ($focused) { "  $([char]0x276F) " } else { '    ' }) -ForegroundColor Cyan -NoNewline
+    if ($null -ne $Checked) {
+      $on = $Checked.Contains($option.Value)
+      Write-Host $(if ($on) { "$([char]0x25C9) " } else { "$([char]0x25CB) " }) -ForegroundColor $(if ($on) { 'Green' } else { 'DarkGray' }) -NoNewline
+    }
+    $label = " $($option.Label.PadRight($width)) "
+    if ($focused) { Write-Host $label -ForegroundColor Black -BackgroundColor Cyan -NoNewline }
+    else { Write-Host $label -ForegroundColor White -NoNewline }
+    if ($option.Hint) { Write-Host "  $($option.Hint)" -ForegroundColor $(if ($focused) { 'Gray' } else { 'DarkGray' }) } else { Write-Host '' }
+  }
+  $detail = $Options[$Index].Detail
+  if ($detail) {
+    Write-Host ''
+    foreach ($part in (Format-Wrap $detail 68)) { Write-Host "  $([char]0x2502) $part" -ForegroundColor Gray }
   }
   Write-Host ''
-  Write-Host "  $Help" -ForegroundColor DarkGray
+  Write-Keys $Keys
 }
 
 # One choice. Returns the chosen option's Value, or $null on esc.
 function Select-One([string] $Title, [object[]] $Options, [string] $Current, [string[]] $Intro = @()) {
   $index = [Math]::Max(0, [array]::IndexOf([string[]] @($Options | ForEach-Object Value), $Current))
   while ($true) {
-    Show-Menu $Title $Intro $Options $index $null 'up/down: move   enter: choose   esc: back'
+    Show-Menu $Title $Intro $Options $index $null @("$([char]0x2191)$([char]0x2193)", 'move', 'enter', 'choose', 'esc', 'back')
     switch (Read-MenuKey) {
       'Up' { $index = ($index - 1 + $Options.Count) % $Options.Count }
       'Down' { $index = ($index + 1) % $Options.Count }
@@ -1043,7 +1181,7 @@ function Select-Many([string] $Title, [object[]] $Options, [string[]] $Checked, 
   $marked = [System.Collections.Generic.HashSet[string]]::new([string[]] @($Checked))
   $index = 0
   while ($true) {
-    Show-Menu $Title $Intro $Options $index $marked 'up/down: move   space: mark   a: all   n: none   enter: continue   esc: back'
+    Show-Menu $Title $Intro $Options $index $marked @("$([char]0x2191)$([char]0x2193)", 'move', 'space', 'mark', 'a', 'all', 'n', 'none', 'enter', 'continue', 'esc', 'back')
     switch (Read-MenuKey) {
       'Up' { $index = ($index - 1 + $Options.Count) % $Options.Count }
       'Down' { $index = ($index + 1) % $Options.Count }
@@ -1072,10 +1210,29 @@ function Get-SkillDescription([string] $Name) {
   return $line
 }
 
-function Get-PresetSummary([string] $Name) {
-  $preset = (Get-ModelsManifest)['presets'][$Name]
-  $parts = foreach ($agent in @($preset['agents'].Keys)) { "$($agent -replace '^(odd|jd)-', '') $($preset['agents'][$agent].model)" }
-  return "$($preset['description']): $($parts -join ', ')"
+# What each subagent does, from manifest/models.json: label, summary and detail.
+function Get-Role([string] $Name) {
+  $roles = (Get-ModelsManifest)['roles']
+  if ($roles -and $roles.Contains($Name)) { return $roles[$Name] }
+  return @{ label = $Name; summary = ''; detail = '' }
+}
+
+function Get-PresetDetail([string] $Name) {
+  $agents = (Get-ModelsManifest)['presets'][$Name]['agents']
+  $parts = foreach ($agent in @($agents.Keys)) {
+    $effort = if ($agents[$agent].effort) { " $($agents[$agent].effort)" } else { '' }
+    "$((Get-Role $agent).label): $($agents[$agent].model)$effort"
+  }
+  return $parts -join ' / '
+}
+
+function Get-AgentIntro {
+  $lines = @('Subagents are helpers Claude starts for one job and then closes:')
+  foreach ($name in @((Get-DefaultModels).Keys)) {
+    $role = Get-Role $name
+    $lines += "- $($role.label): $($role.summary)."
+  }
+  return , $lines
 }
 
 # The choices to start setup from: float.local.json, else everything in the repository.
@@ -1085,7 +1242,7 @@ function Get-CurrentChoices {
   return [ordered]@{
     persona = Get-Persona
     verbosity = Get-Verbosity
-    components = [string[]] @(@('workflow', 'themes') | Where-Object { Test-Chosen 'components' $_ }) + @(@((Get-RepoMcp).Keys) | Where-Object { Test-Chosen 'mcp' $_ } | ForEach-Object { "mcp:$_" })
+    components = [string[]] @(@('workflow', 'themes') | Where-Object { ($_ -ne 'themes' -or -not $script:ProjectDir) -and (Test-Chosen 'components' $_) }) + @(@((Get-RepoMcp).Keys) | Where-Object { Test-Chosen 'mcp' $_ } | ForEach-Object { "mcp:$_" })
     permissions = Get-PermissionMode
     allPlugins = [string[]] $plugins
     plugins = [string[]] @($plugins | Where-Object { Test-Chosen 'plugins' $_ })
@@ -1126,23 +1283,25 @@ function Select-CustomModels($Choices) {
     if ($i -lt 0) { return $false }
     $name = $names[$i]
     $current = $Choices.models[$name]
-    $model = Select-One "Models: $name" @(
+    $role = Get-Role $name
+    $intro = @("Agent $($i + 1) of $($names.Count): $name", $role.detail)
+    $model = Select-One "$($role.label): model" @(
       New-Option 'fable' 'fable' 'highest reasoning, highest cost'
       New-Option 'opus' 'opus' 'deep reasoning'
       New-Option 'sonnet' 'sonnet' 'balanced'
       New-Option 'haiku' 'haiku' 'fast and cheap'
-    ) $current.model @("Agent $($i + 1) of $($names.Count)")
+    ) $current.model $intro
     if ($null -eq $model) { $i--; continue }
     $effort = ''
     if ($model -ne 'haiku') {
-      $effort = Select-One "Effort: $name ($model)" @(
+      $effort = Select-One "$($role.label): effort on $model" @(
         New-Option 'default' 'default' "the model's own default"
-        New-Option 'low' 'low'
+        New-Option 'low' 'low' 'quickest, fewest tokens'
         New-Option 'medium' 'medium'
-        New-Option 'high' 'high'
+        New-Option 'high' 'high' 'thinks longer on hard problems'
         New-Option 'xhigh' 'xhigh'
-        New-Option 'max' 'max'
-      ) $(if ($current.effort) { $current.effort } else { 'default' })
+        New-Option 'max' 'max' 'slowest, most tokens'
+      ) $(if ($current.effort) { $current.effort } else { 'default' }) @($intro + @('Effort is how long the model thinks before answering.'))
       if ($null -eq $effort) { continue }
       if ($effort -eq 'default') { $effort = '' }
     }
@@ -1154,9 +1313,9 @@ function Select-CustomModels($Choices) {
 
 function Select-Models($Choices) {
   $presets = (Get-ModelsManifest)['presets']
-  $options = @(foreach ($name in @($presets.Keys)) { New-Option $name $name (Get-PresetSummary $name) }) +
-    @(New-Option 'custom' 'custom' 'choose the model and effort of each agent')
-  $preset = Select-One 'Subagent models' $options $Choices.modelPreset @('Which models the explorer, worker, verifier and review judges run on. Step 7 of 8 in setup.')
+  $options = @(foreach ($name in @($presets.Keys)) { New-Option $name $name $presets[$name]['description'] (Get-PresetDetail $name) }) +
+    @(New-Option 'custom' 'custom' 'choose the model and effort of each agent' 'One screen per agent, each explaining what that agent does.')
+  $preset = Select-One 'Subagent models' $options $Choices.modelPreset (Get-AgentIntro)
   if ($null -eq $preset) { return $false }
   $Choices.modelPreset = $preset
   if ($preset -ne 'custom') { $Choices.models = Copy-Dict $presets[$preset]['agents']; return $true }
@@ -1165,6 +1324,7 @@ function Select-Models($Choices) {
 
 function Get-Summary($Choices) {
   $lines = [System.Collections.Generic.List[string]]::new()
+  $lines.Add("Scope:        $(Get-ScopeLabel)")
   $lines.Add("Persona:      $($Choices.persona)")
   $lines.Add("Responses:    $($Choices.verbosity)")
   $lines.Add("Components:   $(($Choices.components | ForEach-Object { $_ -replace '^mcp:', '' }) -join ', ')")
@@ -1176,81 +1336,113 @@ function Get-Summary($Choices) {
   return , $lines.ToArray()
 }
 
+# The folder float-ai was started from, offered as the project in the scope step.
+$StartDir = (Get-Location).Path
+
+# $Path with the home folder shown as ~, to keep the menus short.
+function Format-Home([string] $Path) {
+  if ($Path.StartsWith($HomeDir, [StringComparison]::OrdinalIgnoreCase)) { return '~' + $Path.Substring($HomeDir.Length) }
+  return $Path
+}
+
+function Select-Scope {
+  $here = if ($script:ProjectDir) { $script:ProjectDir } else { $StartDir }
+  $options = @(
+    New-Option 'global' 'Global' 'every project on this machine' "Installs into $(Format-Home $GlobalClaudeDir). Claude Code uses it in every folder you open."
+    New-Option 'project' 'This project' (Format-Home $here) "Installs into .claude and .mcp.json inside this folder, so it applies to this folder only and can be committed with it. Themes and plugin options stay global, as Claude Code reads them only from your user folder."
+  )
+  $value = Select-One 'Where to install' $options $(if ($script:ProjectDir) { 'project' } else { 'global' }) @('Global sets up Claude Code for you everywhere. A project setup travels with the repository, so the whole team gets it.')
+  if ($null -eq $value) { return $null }
+  if ($value -eq 'project') { Set-Scope $here } else { Set-Scope '' }
+  return $value
+}
+
 function Invoke-Setup {
-  $choices = Get-CurrentChoices
   $descriptions = $Config.descriptions
+  $total = 9
   $step = 0
-  while ($true) {
-    switch ($step) {
-      -1 { return }
-      0 {
-        $value = Select-One 'Persona' @(
-          New-Option 'gentleman' 'Gentleman' 'warm mentor voice, Rioplatense Spanish'
-          New-Option 'neutral' 'Neutral' 'same mentor, neutral professional voice'
-          New-Option 'none' 'None' "Claude Code's own voice"
-        ) $choices.persona @('How Claude talks to you. Step 1 of 8.')
-        if ($null -eq $value) { $step--; continue }
-        $choices.persona = $value; $step++
-      }
-      1 {
-        $variants = $Config.verbosity.variants
-        $options = @(foreach ($name in @($variants.Keys)) { New-Option $name $variants[$name].label $variants[$name].hint })
-        $value = Select-One 'Responses' $options $choices.verbosity @('How long Claude''s answers are. Step 2 of 8.')
-        if ($null -eq $value) { $step--; continue }
-        $choices.verbosity = $value; $step++
-      }
-      2 {
-        $options = @(
-          New-Option 'workflow' 'Workflow' $descriptions.components.workflow
-          New-Option 'themes' 'Themes' $descriptions.components.themes
-        ) + @(foreach ($name in @((Get-RepoMcp).Keys)) {
-            $hint = if ($descriptions.mcp.Contains($name)) { "MCP server: $($descriptions.mcp[$name])" } else { 'MCP server' }
-            New-Option "mcp:$name" $name $hint
-          })
-        $value = Select-Many 'Components' $options $choices.components @('What to install. Step 3 of 8.')
-        if ($null -eq $value) { $step--; continue }
-        $choices.components = $value; $step++
-      }
-      3 {
-        $value = Select-One 'Permissions' @(
-          New-Option 'ask' 'Ask before running tools' "Claude Code's default prompts"
-          New-Option 'bypass' 'Run tools without asking' 'bypassPermissions: faster, and Claude acts without confirmation'
-        ) $choices.permissions @('Step 4 of 8.')
-        if ($null -eq $value) { $step--; continue }
-        $choices.permissions = $value; $step++
-      }
-      4 {
-        $options = @(foreach ($id in $choices.allPlugins) { New-Option $id ($id.Split('@')[0]) "from $($id.Split('@')[-1])" })
-        $value = Select-Many 'Plugins and mods' $options $choices.plugins @('Step 5 of 8.')
-        if ($null -eq $value) { $step--; continue }
-        $choices.plugins = $value; $step++
-      }
-      5 {
-        $options = @(foreach ($name in (Get-RepoSkillNames)) { New-Option $name $name (Get-SkillDescription $name) }) +
-          @(foreach ($skill in $Catalog) { New-Option $skill.name $skill.name "$($skill.description) (from its own repository)" })
-        $value = Select-Many 'Skills' $options $choices.skills @('Step 6 of 8.')
-        if ($null -eq $value) { $step--; continue }
-        $choices.skills = $value; $step++
-      }
-      6 { if (Select-Models $choices) { $step++ } else { $step-- } }
-      7 {
-        $value = Select-One 'Summary' @(
-          New-Option 'install' 'Install now' 'save these choices and apply them'
-          New-Option 'preview' 'Preview' 'save these choices and show what install would change'
-          New-Option 'save' 'Save only' 'save these choices to float.local.json'
-          New-Option 'cancel' 'Cancel' 'keep the previous choices'
-        ) 'install' ((Get-Summary $choices) + @('', 'Step 8 of 8.'))
-        if ($null -eq $value) { $step--; continue }
-        if ($value -eq 'cancel') { return }
-        Save-Choices $choices
-        Say ''
-        Say "Saved your choices to $LocalPath"
-        if ($value -eq 'install') { Invoke-Install }
-        if ($value -eq 'preview') { Invoke-Install -Preview }
-        return
+  $choices = $null
+  try {
+    while ($true) {
+      $script:Progress = @(($step + 1), $total)
+      switch ($step) {
+        -1 { return }
+        0 {
+          if ($null -eq (Select-Scope)) { $step--; continue }
+          # Each scope keeps its own choices.
+          $choices = Get-CurrentChoices
+          $step++
+        }
+        1 {
+          $value = Select-One 'Persona' @(
+            New-Option 'gentleman' 'Gentleman' 'warm mentor voice, Rioplatense Spanish'
+            New-Option 'neutral' 'Neutral' 'same mentor, neutral professional voice'
+            New-Option 'none' 'None' "Claude Code's own voice"
+          ) $choices.persona @('How Claude talks to you.')
+          if ($null -eq $value) { $step--; continue }
+          $choices.persona = $value; $step++
+        }
+        2 {
+          $variants = $Config.verbosity.variants
+          $options = @(foreach ($name in @($variants.Keys)) { New-Option $name $variants[$name].label $variants[$name].hint })
+          $value = Select-One 'Responses' $options $choices.verbosity @('How long Claude''s answers are.')
+          if ($null -eq $value) { $step--; continue }
+          $choices.verbosity = $value; $step++
+        }
+        3 {
+          $options = @(New-Option 'workflow' 'Workflow' $descriptions.components.workflow)
+          if (-not $script:ProjectDir) { $options += New-Option 'themes' 'Themes' $descriptions.components.themes }
+          $options += @(foreach ($name in @((Get-RepoMcp).Keys)) {
+              $hint = if ($descriptions.mcp.Contains($name)) { "MCP server: $($descriptions.mcp[$name])" } else { 'MCP server' }
+              New-Option "mcp:$name" $name $hint
+            })
+          $value = Select-Many 'Components' $options $choices.components @('What to install.')
+          if ($null -eq $value) { $step--; continue }
+          $choices.components = $value; $step++
+        }
+        4 {
+          $value = Select-One 'Permissions' @(
+            New-Option 'ask' 'Ask before running tools' "Claude Code's default prompts"
+            New-Option 'bypass' 'Run tools without asking' 'bypassPermissions: faster, and Claude acts without confirmation'
+          ) $choices.permissions @('Whether Claude asks before it edits files or runs commands.')
+          if ($null -eq $value) { $step--; continue }
+          $choices.permissions = $value; $step++
+        }
+        5 {
+          $options = @(foreach ($id in $choices.allPlugins) { New-Option $id ($id.Split('@')[0]) "from $($id.Split('@')[-1])" })
+          $value = Select-Many 'Plugins and mods' $options $choices.plugins @('Extensions for Claude Code. Mods change its interface, such as /inventory.')
+          if ($null -eq $value) { $step--; continue }
+          $choices.plugins = $value; $step++
+        }
+        6 {
+          $options = @(foreach ($name in (Get-RepoSkillNames)) { New-Option $name $name (Get-SkillDescription $name) }) +
+            @(foreach ($skill in $Catalog) { New-Option $skill.name $skill.name "$($skill.description) (from its own repository)" })
+          $value = Select-Many 'Skills' $options $choices.skills @('Instructions Claude loads when a task matches them.')
+          if ($null -eq $value) { $step--; continue }
+          $choices.skills = $value; $step++
+        }
+        7 { if (Select-Models $choices) { $step++ } else { $step-- } }
+        8 {
+          $value = Select-One 'Summary' @(
+            New-Option 'install' 'Install now' 'save these choices and apply them'
+            New-Option 'preview' 'Preview' 'save these choices and show what install would change'
+            New-Option 'save' 'Save only' "save these choices to $(Split-Path -Leaf $LocalPath)"
+            New-Option 'cancel' 'Cancel' 'keep the previous choices'
+          ) 'install' (Get-Summary $choices)
+          if ($null -eq $value) { $step--; continue }
+          if ($value -eq 'cancel') { return }
+          $script:Progress = $null
+          Save-Choices $choices
+          Say ''
+          Say "Saved your choices to $LocalPath"
+          if ($value -eq 'install') { Invoke-Install }
+          if ($value -eq 'preview') { Invoke-Install -Preview }
+          return
+        }
       }
     }
   }
+  finally { $script:Progress = $null }
 }
 
 function Invoke-ModelsMenu {
@@ -1267,21 +1459,30 @@ function Invoke-ModelsMenu {
 
 function Invoke-Menu {
   while ($true) {
-    $choice = Select-One 'Claude Code setup' @(
-      New-Option 'setup' 'Set up this machine' 'choose persona, components, plugins, skills and models, then install'
-      New-Option 'models' 'Change subagent models' 'a preset, or a model and effort per agent'
-      New-Option 'doctor' 'Check this machine' 'what differs from your choices'
-      New-Option 'export' "Save this machine's changes" "copy them into the repository, then review with git diff"
-      New-Option 'list' 'List everything' 'what float-ai can install and what is installed here'
-      New-Option 'quit' 'Quit'
-    ) 'setup'
+    $options = @(
+      New-Option 'setup' 'Set up' 'choose where, persona, components, plugins, skills and models, then install'
+      New-Option 'models' 'Subagent models' 'a preset, or a model and effort per agent'
+      New-Option 'upgrade' 'Update float-ai' 'get the latest version and reinstall with your choices'
+      New-Option 'doctor' 'Check' 'what differs from your choices'
+      New-Option 'list' 'List everything' 'what float-ai can install and what is installed'
+    )
+    if (-not $script:ProjectDir) { $options += New-Option 'export' "Save this machine's changes" 'copy them into the repository, then review with git diff' }
+    if ($script:ProjectDir) { $options += New-Option 'global' 'Switch to global' 'work on the setup for every project' }
+    elseif ($StartDir -ne $Root) { $options += New-Option 'project' 'Switch to this project' (Format-Home $StartDir) }
+    if (-not (Test-Tool 'float-ai')) { $options += New-Option 'link' 'Add the float-ai command' 'open this menu from any folder by typing float-ai' }
+    $options += New-Option 'quit' 'Quit'
+    $choice = Select-One 'What do you want to do?' $options 'setup'
     if ($null -eq $choice -or $choice -eq 'quit') { return }
+    if ($choice -eq 'project') { Set-Scope $StartDir; continue }
+    if ($choice -eq 'global') { Set-Scope ''; continue }
     switch ($choice) {
       'setup' { Invoke-Setup }
       'models' { Invoke-ModelsMenu }
+      'upgrade' { Invoke-Upgrade }
       'doctor' { Test-All }
       'export' { Export-All }
       'list' { Show-List }
+      'link' { Install-Link }
     }
     Wait-Menu
   }
@@ -1303,7 +1504,57 @@ function Invoke-Install([switch] $Preview) {
   finally { $script:DryRun = $was }
 }
 
+# ------------------------------------------------------------------ upgrade and link
+
+# Pulls the latest float-ai, then installs it with a fresh process, so the new script runs.
+function Invoke-Upgrade {
+  Say 'Update float-ai'
+  Step "git pull --ff-only in $Root"
+  if ($DryRun) { return }
+  git -C $Root pull --ff-only
+  if ($LASTEXITCODE -ne 0) { Warn 'could not pull: commit or stash your changes in the float-ai folder, then try again'; return }
+  $arguments = @('-NoProfile', '-File', (Join-Path $Root 'float.ps1'), 'install')
+  if ($script:ProjectDir) { $arguments += @('-Project', $script:ProjectDir) }
+  & (Get-Process -Id $PID).Path @arguments
+}
+
+# A float-ai command on the PATH that opens this checkout's menu from any folder.
+function Install-Link {
+  $script = Join-Path $Root 'float.ps1'
+  $onWindows = $IsWindows
+  $bin = if ($env:FLOAT_AI_BIN) { $env:FLOAT_AI_BIN }
+    elseif ($onWindows) { Join-Path $env:LOCALAPPDATA 'float-ai/bin' }
+    else { Join-Path $HomeDir '.local/bin' }
+  $file = Join-Path $bin $(if ($onWindows) { 'float-ai.cmd' } else { 'float-ai' })
+  $text = if ($onWindows) { "@echo off`r`npwsh -NoProfile -File `"$script`" %*`r`n" }
+    else { "#!/bin/sh`nexec pwsh -NoProfile -File '$script' `"`$@`"`n" }
+  Step "write $file"
+  if ($DryRun) { return }
+  New-Item -ItemType Directory -Path $bin -Force | Out-Null
+  [IO.File]::WriteAllText($file, $text, [Text.UTF8Encoding]::new($false))
+  if (-not $onWindows) { chmod +x $file }
+  $separator = [IO.Path]::PathSeparator
+  if ($onWindows -and -not $env:FLOAT_AI_BIN) {
+    $userPath = [Environment]::GetEnvironmentVariable('Path', 'User')
+    $parts = @($userPath -split [regex]::Escape($separator) | Where-Object { $_ })
+    if ($parts -notcontains $bin) {
+      Step "add $bin to your PATH"
+      [Environment]::SetEnvironmentVariable('Path', (@($parts) + $bin) -join $separator, 'User')
+      $env:Path = "$env:Path$separator$bin"
+    }
+  } elseif (@($env:PATH -split [regex]::Escape($separator)) -notcontains $bin) {
+    Warn "$bin is not on your PATH: add it to your shell profile"
+  }
+  Say 'Done. Open a new terminal and run float-ai from any folder (float-ai setup -Project . for one project).'
+}
+
 # ------------------------------------------------------------------ main
+
+if ($Project) { Set-Scope $Project }
+
+# The menus draw with box and bullet characters; the console is put back as it was on exit.
+$OutputEncodingWas = [Console]::OutputEncoding
+if ($Command -in @('', 'setup', 'models')) { [Console]::OutputEncoding = [Text.UTF8Encoding]::new($false) }
 
 try {
   switch ($Command) {
@@ -1318,8 +1569,11 @@ try {
     'doctor' { Test-All; exit ([int]($script:Drift -gt 0)) }
     'list' { Show-List }
     'update' { if (-not $DryRun) { Say "Backups go to $BackupDir" }; Update-Skills }
+    'upgrade' { Invoke-Upgrade }
+    'link' { Install-Link }
   }
 }
 finally {
+  [Console]::OutputEncoding = $OutputEncodingWas
   foreach ($dir in $script:Checkouts.Values) { Remove-Item -LiteralPath $dir -Recurse -Force -ErrorAction SilentlyContinue }
 }
