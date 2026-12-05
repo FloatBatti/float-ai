@@ -31,7 +31,7 @@
       "install": "npm install -g @colbymchenry/codegraph",
       "version": ["codegraph", "--version"],
       "latest": { "npm": "@colbymchenry/codegraph" },
-      "update": { "windows": ["codegraph", "upgrade"], "other": ["codegraph", "upgrade"] }
+      "update": { "windows": ["npm", "install", "-g", "@colbymchenry/codegraph@latest"], "other": ["npm", "install", "-g", "@colbymchenry/codegraph@latest"] }
     },
     {
       "name": "node",
