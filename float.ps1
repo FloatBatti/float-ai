@@ -599,14 +599,19 @@ function Get-ManagedFiles([string] $Base) {
 
 function Get-Hash([string] $Path) { return (Get-FileHash -LiteralPath $Path -Algorithm SHA256).Hash }
 
-function Backup([string] $Path) {
-  if ($DryRun -or -not (Test-Path -LiteralPath $Path)) { return }
+# Where $Path's backup goes: its path under the home folder, inside this run's backups folder.
+function Get-BackupPath([string] $Path) {
   $relative = [IO.Path]::GetRelativePath($HomeDir, $Path)
   # A project outside the home folder (or on another drive) keeps its full path, without the drive's colon.
   if ([IO.Path]::IsPathRooted($relative) -or $relative.StartsWith('..')) {
     $relative = 'outside-home/' + ([IO.Path]::GetFullPath($Path).Replace(':', '').TrimStart('\', '/'))
   }
-  $target = Join-Path $BackupDir $relative
+  return Join-Path $BackupDir $relative
+}
+
+function Backup([string] $Path) {
+  if ($DryRun -or -not (Test-Path -LiteralPath $Path)) { return }
+  $target = Get-BackupPath $Path
   New-Item -ItemType Directory -Path (Split-Path -Parent $target) -Force | Out-Null
   Copy-Item -LiteralPath $Path -Destination $target -Force
 }
@@ -1326,7 +1331,8 @@ function Get-Extras {
     foreach ($dir in @(Get-ChildItem -LiteralPath $skills -Directory -Force | Sort-Object Name)) {
       # Only a folder with its own SKILL.md is a skill; float.json's exclude list keeps one out on purpose.
       if ($managed -contains $dir.Name -or -not (Test-Path -LiteralPath (Join-Path $dir.FullName 'SKILL.md'))) { continue }
-      if (Test-Excluded "skills/$($dir.Name)/SKILL.md") { continue }
+      $relative = "skills/$($dir.Name)/"
+      if (@($Config.exclude | Where-Object { $relative.StartsWith("$_/", [StringComparison]::OrdinalIgnoreCase) }).Count -gt 0) { continue }
       $extras.Add([pscustomobject]@{ Kind = 'skill'; Name = $dir.Name; Scope = '' })
     }
   }
@@ -1352,16 +1358,21 @@ function Remove-Extras([string[]] $Only) {
   $extras = Get-Extras
   $failed = 0
   $backups = $false
+  $done = [System.Collections.Generic.HashSet[string]]::new([StringComparer]::OrdinalIgnoreCase)
   foreach ($name in $Only) {
     $kind, $bare = if ($name -match '^(plugin|mcp|skill):(.+)$') { $Matches[1], $Matches[2] } else { '', $name }
     $found = @($extras | Where-Object { $_.Name -eq $bare -and (-not $kind -or $_.Kind -eq $kind) })
     if ($found.Count -eq 0) { Warn "$name is not something float-ai leaves unmanaged here (see float-ai extras)"; $failed++; continue }
-    if ($found.Count -gt 1) { Warn "$name is both a $(@($found.Kind) -join ' and a '): name one, such as skill:$bare"; $failed++; continue }
+    if ($found.Count -gt 1) { Warn "$name names more than one thing here ($(@($found.Kind) -join ', ')): add the kind, such as $($found[0].Kind):$bare"; $failed++; continue }
     $extra = $found[0]
+    # A name given twice is removed once.
+    if (-not $done.Add("$($extra.Kind):$($extra.Name)")) { continue }
     if (-not $DryRun -and -not $backups) { Say "Backups go to $BackupDir"; $backups = $true }
     switch ($extra.Kind) {
       'plugin' {
-        Backup (Join-Path $ClaudeDir 'settings.json')
+        # Every file the uninstall may change: the scope's settings and the list of installed plugins.
+        foreach ($file in 'settings.json', 'settings.local.json') { Backup (Join-Path $ClaudeDir $file) }
+        Backup (Join-Path $PluginsDir 'installed_plugins.json')
         Invoke-Claude @('plugin', 'uninstall', $extra.Name, '--scope', $extra.Scope, '--keep-data')
       }
       'mcp' {
@@ -1375,9 +1386,11 @@ function Remove-Extras([string[]] $Only) {
       'skill' {
         Step "move skill $($extra.Name) to the backups"
         if (-not $DryRun) {
-          $target = Join-Path $BackupDir ".claude/skills/$($extra.Name)"
+          # Kept under its own path, so a project's skill shows which project it came from.
+          $source = Join-Path $ClaudeDir "skills/$($extra.Name)"
+          $target = Get-BackupPath $source
           New-Item -ItemType Directory -Path (Split-Path -Parent $target) -Force | Out-Null
-          Move-Item -LiteralPath (Join-Path $ClaudeDir "skills/$($extra.Name)") -Destination $target -Force
+          Move-Item -LiteralPath $source -Destination $target -Force
         }
       }
     }

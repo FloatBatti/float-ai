@@ -281,7 +281,8 @@ Describe 'extras: what float-ai does not manage' {
 
   It 'lists the plugins, MCP servers and skills outside the catalog, and nothing else' {
     # The app's synced skills, an excluded skill (float.json) and a folder without SKILL.md are left out.
-    foreach ($dir in 'skills/mine', 'skills/synced/account/kept', 'skills/unity-mcp-skill') {
+    # Unity-MCP-Skill: float.json excludes skills/unity-mcp-skill, whatever the case.
+    foreach ($dir in 'skills/mine', 'skills/synced/account/kept', 'skills/Unity-MCP-Skill') {
       New-Item -ItemType Directory -Force -Path (Join-Path $sb.Home $dir) | Out-Null
       Set-Content -LiteralPath (Join-Path $sb.Home "$dir/SKILL.md") -Value "---`nname: x`n---"
     }
@@ -312,8 +313,18 @@ Describe 'extras: what float-ai does not manage' {
     (Invoke-Float $sb @('extras')).Text | Should -Match 'nothing: everything here comes from float-ai'
   }
 
-  It 'fails for a name that is not an extra' {
+  It 'refuses what float-ai manages' {
     (Invoke-Float $sb @('extras', 'demo')).ExitCode | Should -Be 1
+    (Invoke-Float $sb @('extras', 'mcp:engram')).ExitCode | Should -Be 1
+    (Read-TestJson $claudeJson)['mcpServers'].Keys | Should -Contain 'engram'
+  }
+
+  It 'removes a name given twice once' {
+    $json = Read-TestJson $claudeJson
+    $json['mcpServers']['twice'] = [ordered]@{ type = 'http'; url = 'https://example.com/twice' }
+    Write-TestJson $claudeJson $json
+    (Invoke-Float $sb @('extras', 'twice', 'mcp:TWICE')).ExitCode | Should -Be 0
+    @(Get-Content $sb.Log | Where-Object { $_ -eq 'mcp remove twice --scope user' }).Count | Should -Be 1
   }
 
   It 'removes only what is marked in the menu' {
@@ -328,6 +339,52 @@ Describe 'extras: what float-ai does not manage' {
     $run.Text | Should -Match 'Remove extras'
     Join-Path $sb.Home 'skills/first' | Should -Not -Exist
     Join-Path $sb.Home 'skills/second/SKILL.md' | Should -Exist
+  }
+}
+
+Describe 'extras in a project' {
+  BeforeAll {
+    $sb = New-FloatSandbox (Join-Path $TestDrive 'extras-project')
+    $project = Join-Path $TestDrive 'extras-project/app'
+    New-Item -ItemType Directory -Force -Path (Join-Path $project '.claude/skills/loose') | Out-Null
+    Invoke-TestGit $project @('init', '-q') | Out-Null
+    Set-Content -LiteralPath (Join-Path $project '.claude/skills/loose/SKILL.md') -Value "---`nname: loose`n---"
+    Write-TestJson (Join-Path $project '.claude/settings.local.json') ([ordered]@{ enabledPlugins = [ordered]@{ 'loc@m' = $true } })
+    Write-TestJson (Join-Path $project '.mcp.json') ([ordered]@{ mcpServers = [ordered]@{ 'proj-extra' = [ordered]@{ type = 'http'; url = 'https://example.com' } } })
+    Write-TestJson (Join-Path $sb.Home 'plugins/installed_plugins.json') ([ordered]@{
+        version = 2
+        plugins = [ordered]@{
+          'loc@m' = @([ordered]@{ scope = 'local'; projectPath = $project })
+          'elsewhere@m' = @([ordered]@{ scope = 'local'; projectPath = (Join-Path $TestDrive 'other') })
+          'mine@m' = @([ordered]@{ scope = 'user' })
+        }
+      })
+    # A skill of the global setup with the same name, which must stay.
+    New-Item -ItemType Directory -Force -Path (Join-Path $sb.Home 'skills/loose') | Out-Null
+    Set-Content -LiteralPath (Join-Path $sb.Home 'skills/loose/SKILL.md') -Value 'global'
+  }
+
+  It 'lists only what belongs to the project' {
+    $run = Invoke-Float $sb @('extras', '-Project', $project)
+    $run.ExitCode | Should -Be 0
+    $run.Text | Should -Match 'plugin\s+loc@m'
+    $run.Text | Should -Match 'mcp\s+proj-extra'
+    $run.Text | Should -Match 'skill\s+loose'
+    $run.Text | Should -Not -Match 'elsewhere@m'
+    $run.Text | Should -Not -Match 'mine@m'
+  }
+
+  It 'removes them in the project scope and backs up every file it changes' {
+    $run = Invoke-Float $sb @('extras', 'loc@m', 'proj-extra', 'loose', '-Project', $project)
+    $run.ExitCode | Should -Be 0 -Because $run.Text
+    Get-Content $sb.Log | Should -Contain 'plugin uninstall loc@m --scope local --keep-data'
+    (Read-TestJson (Join-Path $project '.mcp.json'))['mcpServers'].Keys | Should -Not -Contain 'proj-extra'
+    Join-Path $project '.claude/skills/loose' | Should -Not -Exist
+    Join-Path $sb.Home 'skills/loose/SKILL.md' | Should -Exist
+    $backups = @(Get-ChildItem -Recurse -Force -File (Join-Path $sb.Home 'backups') | ForEach-Object { $_.FullName.Replace('\', '/') })
+    foreach ($file in 'app/.claude/settings.local.json', 'plugins/installed_plugins.json', 'app/.mcp.json', 'app/.claude/skills/loose/SKILL.md') {
+      @($backups | Where-Object { $_.EndsWith($file) }).Count | Should -BeGreaterThan 0 -Because "$file must be backed up"
+    }
   }
 }
 
