@@ -1244,12 +1244,15 @@ function Format-SkillUpdateState($State) {
 }
 
 # The -Project argument that keeps a command printed as a hint in this scope ('' in global scope).
-# $Text as one argument to type in a shell: in double quotes, as -Project is, when it holds
-# anything beyond letters, digits and the punctuation names use. Double quotes work the same
-# in PowerShell, cmd and POSIX shells.
+# $Text as one argument to type in a shell, left bare when it holds only letters, digits and
+# the punctuation names use. Double quotes, as -Project has, work in PowerShell, cmd and POSIX
+# shells while the text holds nothing they expand ($, `, ", \); otherwise single quotes keep
+# it literal in PowerShell and POSIX shells, a quote inside written as each of them expects.
 function Format-Argument([string] $Text) {
   if ($Text -match '^[\w@./:+-]+$') { return $Text }
-  return "`"$Text`""
+  if ($Text -notmatch '[$`"\\]') { return "`"$Text`"" }
+  $quote = if ($IsWindows) { "''" } else { "'\''" }
+  return "'" + $Text.Replace("'", $quote) + "'"
 }
 
 function Get-ProjectArgument {
@@ -1396,7 +1399,7 @@ function Remove-Extras([string[]] $Only) {
     if ($found.Count -gt 1) { $exact = @($found | Where-Object { $_.Name -ceq $bare }); if ($exact.Count -gt 0) { $found = $exact } }
     if ($found.Count -eq 0) { Warn "$name is not something float-ai leaves unmanaged here (see float-ai extras)"; $failed++; continue }
     if ($found.Count -gt 1) {
-      $how = if (@($found.Kind | Sort-Object -Unique).Count -eq 1) { "type one exactly: $(@($found.Name) -join ', ')" } else { "add the kind, such as $($found[0].Kind):$bare" }
+      $how = if (@($found.Kind | Sort-Object -Unique).Count -eq 1) { "type one exactly: $(@($found | ForEach-Object { Format-Argument $_.Name }) -join ', ')" } else { "add the kind, such as $(Format-Argument "$($found[0].Kind):$bare")" }
       Warn "$name names more than one thing here ($(@($found | ForEach-Object { "$($_.Kind) $($_.Name)" }) -join ', ')): $how"; $failed++; continue
     }
     $extra = $found[0]
