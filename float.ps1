@@ -1243,18 +1243,21 @@ function Format-SkillUpdateState($State) {
   return $text
 }
 
-# The -Project argument that keeps a command printed as a hint in this scope ('' in global scope).
 # $Text as one argument to type in a shell, left bare when it holds only letters, digits and
 # the punctuation names use. Double quotes, as -Project has, work in PowerShell, cmd and POSIX
-# shells while the text holds nothing they expand ($, `, ", \); otherwise single quotes keep
-# it literal in PowerShell and POSIX shells, a quote inside written as each of them expects.
+# shells while the text holds nothing they expand or end on: $, `, ", \, ! (bash and zsh
+# history) and the curly double quotes PowerShell reads as straight ones. Otherwise single
+# quotes keep it literal in the shell float-ai runs from on this system (PowerShell on Windows,
+# a POSIX shell elsewhere), with a quote inside written as that shell expects.
 function Format-Argument([string] $Text) {
-  if ($Text -match '^[\w@./:+-]+$') { return $Text }
-  if ($Text -notmatch '[$`"\\]') { return "`"$Text`"" }
-  $quote = if ($IsWindows) { "''" } else { "'\''" }
-  return "'" + $Text.Replace("'", $quote) + "'"
+  if ($Text -match '^[\w.][\w@./:+-]*$') { return $Text }
+  if ($Text -notmatch '[$`"\\!\u201C-\u201E]') { return "`"$Text`"" }
+  # PowerShell ends a single-quoted string on the curly single quotes too; doubling escapes each.
+  if ($IsWindows) { return "'" + ($Text -replace "(['\u2018-\u201B])", '$1$1') + "'" }
+  return "'" + $Text.Replace("'", "'\''") + "'"
 }
 
+# The -Project argument that keeps a command printed as a hint in this scope ('' in global scope).
 function Get-ProjectArgument {
   if (-not $script:ProjectDir) { return '' }
   return " -Project `"$($script:ProjectDir)`""
@@ -1342,27 +1345,34 @@ function Get-InstalledPlugins {
   return $out
 }
 
+# The names float-ai manages, by kind: never extras, and never removed as one.
+function Get-ManagedNames {
+  return @{
+    plugin = @((Get-RepoSettings)['enabledPlugins'].Keys)
+    mcp = @((Get-RepoMcp).Keys)
+    # skills/synced holds the Claude app's account skills: never one of these.
+    skill = @(Get-RepoSkillNames) + @($Catalog | ForEach-Object name) + @('_shared', 'synced')
+  }
+}
+
 function Get-Extras {
   $extras = [System.Collections.Generic.List[object]]::new()
-  $repoPlugins = (Get-RepoSettings)['enabledPlugins']
+  $managed = Get-ManagedNames
   $plugins = Get-InstalledPlugins
   foreach ($id in @($plugins.Keys | Sort-Object)) {
-    if ($repoPlugins.Contains($id)) { continue }
+    if ($managed.plugin -ccontains $id) { continue }
     $extras.Add([pscustomobject]@{ Kind = 'plugin'; Name = $id; Scope = $plugins[$id] })
   }
-  $repoMcp = Get-RepoMcp
   foreach ($name in @((Get-MachineMcp).Keys | Sort-Object)) {
-    if ($repoMcp.Contains($name)) { continue }
+    if ($managed.mcp -ccontains $name) { continue }
     $extras.Add([pscustomobject]@{ Kind = 'mcp'; Name = $name; Scope = '' })
   }
-  # skills/synced holds the Claude app's account skills: never one of these.
-  $managed = @(Get-RepoSkillNames) + @($Catalog | ForEach-Object name) + @('_shared', 'synced')
   $skills = Join-Path $ClaudeDir 'skills'
   if (Test-Path -LiteralPath $skills) {
     foreach ($dir in @(Get-ChildItem -LiteralPath $skills -Directory -Force | Sort-Object Name)) {
       # Only a folder with its own SKILL.md is a skill; float.json's exclude list keeps one out on purpose.
       # Linux tells folders apart by case, so a Demo folder there is not the managed demo.
-      $isManaged = if ($IsLinux) { $managed -ccontains $dir.Name } else { $managed -contains $dir.Name }
+      $isManaged = if ($IsLinux) { $managed.skill -ccontains $dir.Name } else { $managed.skill -contains $dir.Name }
       if ($isManaged -or -not (Test-Path -LiteralPath (Join-Path $dir.FullName 'SKILL.md'))) { continue }
       $relative = "skills/$($dir.Name)/"
       if (@($Config.exclude | Where-Object { $relative.StartsWith("$_/", [StringComparison]::OrdinalIgnoreCase) }).Count -gt 0) { continue }
@@ -1389,20 +1399,29 @@ function Show-Extras {
 # Returns how many could not be removed.
 function Remove-Extras([string[]] $Only) {
   $extras = Get-Extras
+  $managed = Get-ManagedNames
   $failed = 0
   $backups = $false
   $done = [System.Collections.Generic.HashSet[string]]::new([StringComparer]::Ordinal)
   foreach ($name in $Only) {
     $kind, $bare = if ($name -match '^(plugin|mcp|skill):(.+)$') { $Matches[1], $Matches[2] } else { '', $name }
     $found = @($extras | Where-Object { $_.Name -eq $bare -and (-not $kind -or $_.Kind -eq $kind) })
-    # Names may differ only in case (keys in a JSON file, folders on Linux): the one typed exactly wins.
+    $list = @($found | ForEach-Object { "$($_.Kind) $($_.Name)" }) -join ', '
+    # A name in two kinds needs its kind, whatever the case it was typed in.
+    if (@($found | ForEach-Object Kind | Sort-Object -Unique).Count -gt 1) {
+      Warn "$name names more than one thing here ($list): add the kind, such as $(Format-Argument "$($found[0].Kind):$bare")"; $failed++; continue
+    }
+    # Within one kind, names may differ only in case (keys in a JSON file, folders on Linux): the one typed exactly wins.
     if ($found.Count -gt 1) { $exact = @($found | Where-Object { $_.Name -ceq $bare }); if ($exact.Count -gt 0) { $found = $exact } }
     if ($found.Count -eq 0) { Warn "$name is not something float-ai leaves unmanaged here (see float-ai extras)"; $failed++; continue }
     if ($found.Count -gt 1) {
-      $how = if (@($found.Kind | Sort-Object -Unique).Count -eq 1) { "type one exactly: $(@($found | ForEach-Object { Format-Argument $_.Name }) -join ', ')" } else { "add the kind, such as $(Format-Argument "$($found[0].Kind):$bare")" }
-      Warn "$name names more than one thing here ($(@($found | ForEach-Object { "$($_.Kind) $($_.Name)" }) -join ', ')): $how"; $failed++; continue
+      Warn "$name names more than one thing here ($list): type one exactly: $(@($found | ForEach-Object { Format-Argument "$($_.Kind):$($_.Name)" }) -join ', ')"; $failed++; continue
     }
     $extra = $found[0]
+    # A name typed exactly as something float-ai manages never removes another spelled in another case.
+    if ($extra.Name -cne $bare -and $managed[$extra.Kind] -ccontains $bare) {
+      Warn "$name is managed by float-ai; to remove $($extra.Kind) $($extra.Name), type $(Format-Argument "$($extra.Kind):$($extra.Name)")"; $failed++; continue
+    }
     # A name given twice is removed once.
     if (-not $done.Add("$($extra.Kind):$($extra.Name)")) { continue }
     if (-not $DryRun -and -not $backups) { Say "Backups go to $BackupDir"; $backups = $true }

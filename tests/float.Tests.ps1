@@ -345,6 +345,12 @@ Describe 'extras: what float-ai does not manage' {
     (Invoke-Float $sb @('extras')).Text | Should -Match 'nothing: everything here comes from float-ai'
   }
 
+  It 'refuses a name it does not find' {
+    $run = Invoke-Float $sb @('extras', 'nope')
+    $run.ExitCode | Should -Be 1
+    $run.Text | Should -Match 'nope is not something float-ai leaves unmanaged here'
+  }
+
   It 'refuses what float-ai manages' {
     (Invoke-Float $sb @('extras', 'demo')).ExitCode | Should -Be 1
     (Invoke-Float $sb @('extras', 'mcp:engram')).ExitCode | Should -Be 1
@@ -370,10 +376,51 @@ Describe 'extras: what float-ai does not manage' {
 
   It 'puts a name a shell would expand in single quotes' {
     $json = Read-TestJson $claudeJson
-    $json['mcpServers']['a$b'] = [ordered]@{ type = 'http'; url = 'https://example.com/dollar' }
+    # $ expands in PowerShell and POSIX shells, ! in interactive bash and zsh, a curly double
+    # quote closes a double-quoted string in PowerShell.
+    $curly = "say$([char] 0x201C)hi$([char] 0x201D)"
+    foreach ($name in 'a$b', 'a!b', $curly) { $json['mcpServers'][$name] = [ordered]@{ type = 'http'; url = 'https://example.com/odd' } }
     Write-TestJson $claudeJson $json
-    (Invoke-Float $sb @('doctor', '-Offline')).Text | Should -Match ([regex]::Escape("float-ai extras 'mcp:a`$b'"))
-    (Invoke-Float $sb @('extras', 'mcp:a$b')).ExitCode | Should -Be 0
+    $doctor = (Invoke-Float $sb @('doctor', '-Offline')).Text
+    foreach ($name in 'a$b', 'a!b', $curly) { $doctor | Should -Match ([regex]::Escape("float-ai extras 'mcp:$name'")) }
+    (Invoke-Float $sb @('extras', 'mcp:a$b', 'mcp:a!b', "mcp:$curly")).ExitCode | Should -Be 0
+  }
+
+  It 'writes a single quote in a name as the shell reads it' {
+    $json = Read-TestJson $claudeJson
+    $json['mcpServers']["it's`$x"] = [ordered]@{ type = 'http'; url = 'https://example.com/quote' }
+    Write-TestJson $claudeJson $json
+    $expected = if ($IsWindows) { "'mcp:it''s`$x'" } else { "'mcp:it'\''s`$x'" }
+    (Invoke-Float $sb @('doctor', '-Offline')).Text | Should -Match ([regex]::Escape("float-ai extras $expected"))
+    (Invoke-Float $sb @('extras', "mcp:it's`$x")).ExitCode | Should -Be 0
+  }
+
+  It 'refuses a name typed exactly as a managed one, even when an extra differs from it only in case' {
+    $json = Read-TestJson $claudeJson
+    $json['mcpServers']['Engram'] = [ordered]@{ type = 'http'; url = 'https://example.com/Engram' }
+    Write-TestJson $claudeJson $json
+    $run = Invoke-Float $sb @('extras', 'engram')
+    $run.ExitCode | Should -Be 1
+    $run.Text | Should -Match 'engram is managed by float-ai'
+    $run.Text | Should -Match 'type mcp:Engram'
+    $servers = @((Read-TestJson $claudeJson)['mcpServers'].Keys)
+    $servers -ccontains 'Engram' | Should -BeTrue
+    $servers -ccontains 'engram' | Should -BeTrue
+    (Invoke-Float $sb @('extras', 'Engram')).ExitCode | Should -Be 0
+    @((Read-TestJson $claudeJson)['mcpServers'].Keys) -ccontains 'Engram' | Should -BeFalse
+  }
+
+  It 'asks for the kind even when only one of the two kinds matches the case typed' {
+    $json = Read-TestJson $claudeJson
+    $json['mcpServers']['Delta'] = [ordered]@{ type = 'http'; url = 'https://example.com/Delta' }
+    Write-TestJson $claudeJson $json
+    New-Item -ItemType Directory -Force -Path (Join-Path $sb.Home 'skills/delta') | Out-Null
+    Set-Content -LiteralPath (Join-Path $sb.Home 'skills/delta/SKILL.md') -Value "---`nname: delta`n---"
+    $run = Invoke-Float $sb @('extras', 'delta')
+    $run.ExitCode | Should -Be 1
+    $run.Text | Should -Match 'add the kind'
+    Join-Path $sb.Home 'skills/delta/SKILL.md' | Should -Exist
+    (Invoke-Float $sb @('extras', 'mcp:Delta', 'skill:delta')).ExitCode | Should -Be 0
   }
 
   It 'quotes the name in the hint that asks for the kind' {
@@ -395,7 +442,7 @@ Describe 'extras: what float-ai does not manage' {
     Write-TestJson $claudeJson $json
     $neither = Invoke-Float $sb @('extras', 'GAMMA')
     $neither.ExitCode | Should -Be 1
-    $neither.Text | Should -Match 'type one exactly: Gamma, gamma'
+    $neither.Text | Should -Match 'type one exactly: mcp:Gamma, mcp:gamma'
     $run = Invoke-Float $sb @('extras', 'gamma')
     $run.ExitCode | Should -Be 0 -Because $run.Text
     $servers = @((Read-TestJson $claudeJson)['mcpServers'].Keys)
@@ -421,6 +468,9 @@ Describe 'extras: what float-ai does not manage' {
     New-Item -ItemType Directory -Force -Path (Join-Path $sb.Home 'skills/Demo') | Out-Null
     Set-Content -LiteralPath (Join-Path $sb.Home 'skills/Demo/SKILL.md') -Value "---`nname: Demo`n---"
     (Invoke-Float $sb @('extras')).Text | Should -Match 'skill\s+Demo'
+    # demo, typed exactly, is the managed skill: Demo stays.
+    (Invoke-Float $sb @('extras', 'demo')).ExitCode | Should -Be 1
+    Join-Path $sb.Home 'skills/Demo/SKILL.md' | Should -Exist
     (Invoke-Float $sb @('extras', 'Demo')).ExitCode | Should -Be 0
     Join-Path $sb.Home 'skills/Demo' | Should -Not -Exist
     Join-Path $sb.Home 'skills/demo/SKILL.md' | Should -Exist
