@@ -31,6 +31,13 @@ if ($args.Count -ge 3 -and $args[0] -eq 'plugin' -and $args[1] -eq 'install') {
 }
 # A plugin whose id starts with "stuck" cannot be uninstalled, as when the real CLI fails.
 if ($args.Count -ge 3 -and $args[0] -eq 'plugin' -and $args[1] -in @('uninstall', 'remove') -and $args[2] -like 'stuck*') { exit 1 }
+# claude -p: keeps the prompt it read from stdin and answers FLOAT_TEST_CLAUDE_REPLY.
+if ($args.Count -ge 1 -and $args[0] -eq '-p') {
+  if ($env:FLOAT_TEST_CLAUDE_PROMPT) { Set-Content -LiteralPath $env:FLOAT_TEST_CLAUDE_PROMPT -Value (@($input) -join "`n") }
+  if ($env:FLOAT_TEST_CLAUDE_FAIL) { exit 1 }
+  Write-Output $env:FLOAT_TEST_CLAUDE_REPLY
+  exit 0
+}
 if ($args.Count -ge 3 -and $args[0] -eq 'plugin' -and $args[1] -in @('uninstall', 'remove')) {
   $file = Join-Path $env:CLAUDE_CONFIG_DIR 'plugins/installed_plugins.json'
   if (Test-Path -LiteralPath $file) {

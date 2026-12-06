@@ -983,6 +983,82 @@ Describe 'backups: the .md files float-ai saved' {
   }
 }
 
+Describe 'optimize: your part of CLAUDE.md, with Claude' {
+  BeforeAll {
+    $sb = New-FloatSandbox (Join-Path $TestDrive 'optimize')
+    $file = Join-Path $sb.Home 'CLAUDE.md'
+    $prompt = Join-Path $sb.Root 'prompt.txt'
+    Invoke-Float $sb @('install', '-SkipPlugins') | Out-Null
+    $reply = '{"text":"# My rules\n- Use tabs.","conflicts":["Always commit after each change vs Never commit unless the user asks: they disagree on committing."]}'
+    function Invoke-Optimize([string] $Keys, [hashtable] $More = @{}) {
+      $environment = @{ FLOAT_TEST_CLAUDE_REPLY = $reply; FLOAT_TEST_CLAUDE_PROMPT = $prompt; FLOAT_KEYS = $Keys }
+      foreach ($key in $More.Keys) { $environment[$key] = $More[$key] }
+      return Invoke-Float $sb @('optimize') -Environment $environment
+    }
+  }
+
+  It 'has nothing to do while your part is empty, and calls no Claude' {
+    $run = Invoke-Optimize ''
+    $run.ExitCode | Should -Be 0
+    $run.Text | Should -Match 'nothing of yours to optimize'
+    Get-Content $sb.Log | Should -Not -Contain '-p --model sonnet'
+  }
+
+  It "says it uses your Claude account's usage, and -DryRun calls no Claude and changes nothing" {
+    Add-Content -LiteralPath $file -Value "# My rules`nAlways use tabs.`nPlease, always use tabs.`nAlways commit after each change."
+    $before = Get-Content -Raw $file
+    $run = Invoke-Float $sb @('optimize', '-DryRun')
+    $run.ExitCode | Should -Be 0
+    $run.Text | Should -Match "uses your Claude account's usage"
+    Get-Content $sb.Log | Should -Not -Contain '-p --model sonnet'
+    Get-Content -Raw $file | Should -BeExactly $before
+  }
+
+  It 'shows the changes and the clashes with float-ai, and keeps your file when you say no' {
+    $before = Get-Content -Raw $file
+    $run = Invoke-Optimize 'Enter'
+    $run.ExitCode | Should -Be 0 -Because $run.Text
+    $run.Text | Should -Match "uses your Claude account's usage"
+    Get-Content $sb.Log | Should -Contain '-p --model sonnet'
+    $sent = Get-Content -Raw $prompt
+    $sent | Should -Match 'Please, always use tabs\.'
+    $sent | Should -Match '## Organic Driven Development'
+    $run.Text | Should -Match '- Please, always use tabs\.'
+    $run.Text | Should -Match '\+ - Use tabs\.'
+    $run.Text | Should -Match 'Always commit after each change vs Never commit unless the user asks'
+    Get-Content -Raw $file | Should -BeExactly $before
+  }
+
+  It "writes Claude's version of your part when you say yes, after a backup, and leaves float-ai's section" {
+    $run = Invoke-Optimize 'Up,Enter'
+    $run.ExitCode | Should -Be 0 -Because $run.Text
+    $text = Get-Content -Raw $file
+    $text | Should -Match '- Use tabs\.'
+    $text | Should -Not -Match 'Please, always use tabs'
+    $text | Should -Match '^<!-- float:start -->'
+    @(Get-ChildItem -Recurse -Force -Filter 'CLAUDE.md' (Join-Path $sb.Home 'backups') | Where-Object { (Get-Content -Raw $_.FullName) -match 'Please, always use tabs' }) | Should -Not -BeNullOrEmpty
+    (Invoke-Float $sb @('doctor', '-Offline')).ExitCode | Should -Be 0
+  }
+
+  It 'changes nothing when Claude fails or answers something else' {
+    Add-Content -LiteralPath $file -Value 'One more rule.'
+    $before = Get-Content -Raw $file
+    (Invoke-Optimize 'Up,Enter' @{ FLOAT_TEST_CLAUDE_FAIL = '1' }).ExitCode | Should -Be 1
+    $run = Invoke-Optimize 'Up,Enter' @{ FLOAT_TEST_CLAUDE_REPLY = 'Sorry, I cannot help with that.' }
+    $run.ExitCode | Should -Be 1
+    $run.Text | Should -Match 'not the answer float-ai asked for'
+    Get-Content -Raw $file | Should -BeExactly $before
+  }
+
+  It 'only shows the proposal without a terminal to answer in' {
+    $before = Get-Content -Raw $file
+    $run = Invoke-Float $sb @('optimize') -Environment @{ FLOAT_TEST_CLAUDE_REPLY = $reply } -PipedInput
+    $run.ExitCode | Should -Be 0 -Because $run.Text
+    $run.Text | Should -Match 'Run float-ai optimize in a terminal to apply it'
+    Get-Content -Raw $file | Should -BeExactly $before
+  }
+}
+
 Describe 'other commands' {
   BeforeAll { $sb = New-FloatSandbox (Join-Path $TestDrive 'commands') }
 
