@@ -8,6 +8,11 @@
       "name": "inventory",
       "source": "./inventory",
       "description": "Browse your mods, plugins and skills, and ask Haiku to explain one"
+    },
+    {
+      "name": "prompt-polish",
+      "source": "./prompt-polish",
+      "description": "Rewrite a rough prompt into a clear, structured one before you send it"
     }
   ]
 }
