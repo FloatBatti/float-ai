@@ -2089,12 +2089,16 @@ function Invoke-Setup {
   $descriptions = $Config.descriptions
   $total = 9
   $step = 0
+  $last = 0
   $choices = $null
   $script:Crumbs = @(T 'Set up')
   $script:StepNames = @(foreach ($name in 'Where', 'Persona', 'Responses', 'Components', 'Permissions', 'Plugins', 'Skills', 'Models', 'Summary') { T $name })
   try {
     while ($true) {
       $script:Progress = @(($step + 1), $total)
+      # A step with nothing to choose is passed over, the way the user was going.
+      $back = $step -lt $last
+      $last = $step
       switch ($step) {
         -1 { return }
         0 {
@@ -2140,6 +2144,7 @@ function Invoke-Setup {
         }
         5 {
           $options = @(foreach ($id in $choices.allPlugins) { New-Option $id ($id.Split('@')[0]) (T 'from {0}' @($id.Split('@')[-1])) })
+          if ($options.Count -eq 0) { $choices.plugins = [string[]] @(); if ($back) { $step-- } else { $step++ }; continue }
           $value = Select-Many (T 'Plugins and mods') $options $choices.plugins @(T 'Extensions for Claude Code. Mods change its interface, such as /inventory.')
           if ($null -eq $value) { $step--; continue }
           $choices.plugins = $value; $step++
