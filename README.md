@@ -10,6 +10,7 @@ It is plain files and one PowerShell script, for Claude Code only: no binary to 
 - **Subagents with the model you choose.** An explorer, a worker and a verifier for ODD, and two judges and a fixer for the review. Pick a preset (balanced, performance, economy) or a model and effort per agent from the menu.
 - **Your skills, plugins and mods, reproducible.** Skills written here are kept in the repository. Third-party skills install from their own repositories at a pinned commit, so they only change when you update them. Plugins and marketplaces are listed in a manifest.
 - **`/inventory`**, a mod that lists every mod, plugin and skill you have, explains any of them with Haiku, shows versions, and checks for and applies skill updates.
+- **prompt-polish**, a mod with a **✦ Refine prompt** button above the prompt box (and `/refine`) that rewrites a rough draft into a clear, structured prompt before you send it, with Undo.
 - **Backups and a dry run.** Nothing is overwritten without a copy first, and every change can be previewed.
 
 ## Get started
@@ -74,6 +75,7 @@ This repository is also my own setup: fork it to change the defaults, the catalo
 | `./float.ps1 link` | Adds the `float-ai` command to your PATH. Every install already does it when the command is missing. Exits with 3 when the command was written but its folder is not on your PATH, and prints the line to add. |
 | `-Project <folder>` | Makes `setup`, `models`, `install`, `doctor`, `list` and `skills` work on one project instead of the whole machine, for example `float-ai install -Project .` |
 | `/inventory` | Inside Claude Code: browse your mods, plugins and skills, see their versions, ask Haiku what one does, and check for and apply skill updates. Keys: `m` `p` `s` switch tabs, `c` checks for updates, `u` updates, `e` explains, `b` goes back. |
+| `/refine <draft>` | Inside Claude Code: rewrites a rough draft into a clear, structured prompt and puts it in the prompt box for you to review. The **✦ Refine prompt** button above the box does the same with what you typed; **Undo** puts your draft back. |
 
 ## How it is laid out
 
@@ -87,7 +89,7 @@ This repository is also my own setup: fork it to change the defaults, the catalo
 | `manifest/clones.json` | Marketplaces kept as local git clones |
 | `manifest/tools.json` | Programs the setup expects: how to read their version, where the newest one is published and how to update them |
 | `install.ps1`, `install.sh`, `install.cmd` | The one-step installers |
-| `mods/` | A plugin marketplace with the mods made here, such as `inventory` |
+| `mods/` | A plugin marketplace with the mods made here: `inventory` and `prompt-polish` |
 | `locales/` | Menu translations: `es.json` maps each English text to Spanish |
 | `tests/` | The Pester tests for `float.ps1`, and `Compare-Output.ps1` |
 | `float.json` | Which files and settings float-ai manages, and the descriptions the menu shows |
