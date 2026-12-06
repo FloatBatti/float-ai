@@ -152,7 +152,7 @@ for (const surface of ['terminal', 'desktop'] as const) {
     await ui.unmount()
   })
 
-  test(`checks float-ai skills for updates and runs float.ps1 update (${surface})`, async ($, on) => {
+  test(`checks float-ai skills for updates and runs float.ps1 skills (${surface})`, async ($, on) => {
     const runs: Run[] = []
     engine(on, [], new Map(), runs)
     await $.command.run(RUN)
@@ -174,7 +174,7 @@ for (const surface of ['terminal', 'desktop'] as const) {
     await ui.press({ key: 'update-one' })
     const call = runs.find(one => one.argv[0] === 'pwsh')
     expect(call?.argv).toEqual([
-      'pwsh', '-NoProfile', '-NonInteractive', '-File', 'C:/Users/me/Documents/float-ai/float.ps1', 'update', 'anatomy',
+      'pwsh', '-NoProfile', '-NonInteractive', '-File', 'C:/Users/me/Documents/float-ai/float.ps1', 'skills', 'anatomy',
     ])
     expect(call?.cwd).toBe('C:/Users/me/Documents/float-ai')
     expect(await ui.find({ type: 'Text', text: /Up to date/ })).toBeDefined()

@@ -248,7 +248,8 @@ async function checkUpdates($: EngineInterface, tracked: Item[]) {
   )
 }
 
-/** Runs `float.ps1 update <names>` in the checkout that installed them, then reads the setup again. */
+/** Runs `float.ps1 skills <names>` in the checkout that installed them (the new commit is kept
+ * for this machine in float.local.json), then reads the setup again. */
 async function runUpdate($: EngineInterface, chosen: Item[]) {
   const byWorkspace = new Map<string, Item[]>()
   for (const one of chosen) {
@@ -260,7 +261,7 @@ async function runUpdate($: EngineInterface, chosen: Item[]) {
     await setUpdate($, ids, { status: 'updating' })
     const run = await $.process
       .run(
-        ['pwsh', '-NoProfile', '-NonInteractive', '-File', `${workspace}/float.ps1`, 'update', ...group.map(one => one.name)],
+        ['pwsh', '-NoProfile', '-NonInteractive', '-File', `${workspace}/float.ps1`, 'skills', ...group.map(one => one.name)],
         { cwd: workspace, timeoutMs: UPDATE_MS },
       )
       .catch((error: unknown) => ({ exitCode: 1, stdout: '', stderr: String(error) }))
@@ -268,11 +269,11 @@ async function runUpdate($: EngineInterface, chosen: Item[]) {
       await setUpdate($, ids, { status: 'current' })
     } else {
       const last = `${run.stderr}\n${run.stdout}`.trim().split(/\r?\n/).filter(Boolean).pop() ?? 'unknown error'
-      await setUpdate($, ids, { status: 'error', text: `float.ps1 update failed: ${last}` })
+      await setUpdate($, ids, { status: 'error', text: `float.ps1 skills failed: ${last}` })
     }
   }
   await refresh($)
-  $.ui.toast('Skills updated. Review manifest/skills.json with git diff in float-ai.')
+  $.ui.toast('Skills updated. Restart Claude Code so it loads them.')
 }
 
 const badge = (state: Update | undefined) =>
