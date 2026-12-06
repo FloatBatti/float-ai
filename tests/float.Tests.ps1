@@ -258,6 +258,79 @@ Describe 'setup with no plugins listed' {
   }
 }
 
+Describe 'extras: what float-ai does not manage' {
+  BeforeAll {
+    $sb = New-FloatSandbox (Join-Path $TestDrive 'extras')
+    Invoke-Float $sb @('install', '-SkipPlugins') | Out-Null
+    Write-TestJson (Join-Path $sb.Home 'plugins/installed_plugins.json') ([ordered]@{
+        version = 2
+        plugins = [ordered]@{ 'extra@market' = @([ordered]@{ scope = 'user'; installPath = 'x' }) }
+      })
+    $claudeJson = Join-Path $sb.Home '.claude.json'
+    $json = Read-TestJson $claudeJson
+    $json['mcpServers']['higgsfield'] = [ordered]@{ type = 'http'; url = 'https://example.com/mcp' }
+    Write-TestJson $claudeJson $json
+  }
+
+  It 'shows a plugin and an MCP server in doctor without counting them as differences' {
+    $doctor = Invoke-Float $sb @('doctor', '-Offline')
+    $doctor.ExitCode | Should -Be 0 -Because $doctor.Text
+    $doctor.Text | Should -Match 'Not managed by float-ai'
+    $doctor.Text | Should -Match 'float-ai extras mcp:higgsfield'
+  }
+
+  It 'lists the plugins, MCP servers and skills outside the catalog, and nothing else' {
+    # The app's synced skills, an excluded skill (float.json) and a folder without SKILL.md are left out.
+    foreach ($dir in 'skills/mine', 'skills/synced/account/kept', 'skills/unity-mcp-skill') {
+      New-Item -ItemType Directory -Force -Path (Join-Path $sb.Home $dir) | Out-Null
+      Set-Content -LiteralPath (Join-Path $sb.Home "$dir/SKILL.md") -Value "---`nname: x`n---"
+    }
+    New-Item -ItemType Directory -Force -Path (Join-Path $sb.Home 'skills/not-a-skill') | Out-Null
+    $run = Invoke-Float $sb @('extras')
+    $run.ExitCode | Should -Be 0
+    $run.Text | Should -Match 'plugin\s+extra@market'
+    $run.Text | Should -Match 'mcp\s+higgsfield'
+    $run.Text | Should -Match 'skill\s+mine'
+    foreach ($kept in 'synced', 'unity-mcp-skill', 'not-a-skill', 'demo', 'judgment-day', 'codegraph') { $run.Text | Should -Not -Match "\s$kept\b" }
+  }
+
+  It 'removes nothing with -DryRun' {
+    (Invoke-Float $sb @('extras', 'skill:mine', 'higgsfield', '-DryRun')).ExitCode | Should -Be 0
+    Join-Path $sb.Home 'skills/mine/SKILL.md' | Should -Exist
+    (Read-TestJson $claudeJson)['mcpServers'].Keys | Should -Contain 'higgsfield'
+  }
+
+  It 'removes the ones named, with backups, and leaves the rest' {
+    $run = Invoke-Float $sb @('extras', 'mine', 'higgsfield', 'extra@market')
+    $run.ExitCode | Should -Be 0 -Because $run.Text
+    Join-Path $sb.Home 'skills/mine' | Should -Not -Exist
+    @(Get-ChildItem -Recurse -Force -Filter 'SKILL.md' (Join-Path $sb.Home 'backups') | Where-Object { $_.Directory.Name -eq 'mine' }) | Should -Not -BeNullOrEmpty
+    (Read-TestJson $claudeJson)['mcpServers'].Keys | Should -Not -Contain 'higgsfield'
+    (Read-TestJson $claudeJson)['mcpServers'].Keys | Should -Contain 'engram'
+    Get-Content $sb.Log | Should -Contain 'plugin uninstall extra@market --scope user --keep-data'
+    Join-Path $sb.Home 'skills/synced/account/kept/SKILL.md' | Should -Exist
+    (Invoke-Float $sb @('extras')).Text | Should -Match 'nothing: everything here comes from float-ai'
+  }
+
+  It 'fails for a name that is not an extra' {
+    (Invoke-Float $sb @('extras', 'demo')).ExitCode | Should -Be 1
+  }
+
+  It 'removes only what is marked in the menu' {
+    foreach ($name in 'first', 'second') {
+      New-Item -ItemType Directory -Force -Path (Join-Path $sb.Home "skills/$name") | Out-Null
+      Set-Content -LiteralPath (Join-Path $sb.Home "skills/$name/SKILL.md") -Value "---`nname: $name`n---"
+    }
+    # Main menu: down to "Remove extras"; mark the first; continue; back to the menu; quit.
+    $keys = Join-Keys @('Down', 5, 'Enter', 'Space', 'Enter', 'Enter', 'Escape')
+    $run = Invoke-Float $sb -Environment @{ FLOAT_KEYS = $keys; FLOAT_LINES = '40'; FLOAT_COLUMNS = '100' }
+    $run.ExitCode | Should -Be 0 -Because $run.Text
+    $run.Text | Should -Match 'Remove extras'
+    Join-Path $sb.Home 'skills/first' | Should -Not -Exist
+    Join-Path $sb.Home 'skills/second/SKILL.md' | Should -Exist
+  }
+}
+
 Describe 'other commands' {
   BeforeAll { $sb = New-FloatSandbox (Join-Path $TestDrive 'commands') }
 
