@@ -342,12 +342,14 @@ Describe 'menus fit the window' {
   }
 }
 
-Describe 'the console: header and update stars' {
+Describe 'the console: header, update stars, live install and its summary' {
   BeforeAll {
     $sb = New-FloatSandbox (Join-Path $TestDrive 'look')
     $cache = Join-Path $sb.Repo 'float.cache.json'
     $star = [string] [char] 0x2605
     function Get-MainFrame { return (Get-MenuFrames (Invoke-Float $sb -Environment @{ FLOAT_KEYS = 'Escape'; FLOAT_LINES = '31'; FLOAT_COLUMNS = '100' }).Text)[0] -join "`n" }
+    # The part of a live install's output from its summary box on.
+    function Get-Summary([string] $Text) { return $Text.Substring($Text.LastIndexOf("$([char] 0x256D)")) }
   }
 
   It 'frames the logo with the version and the scope' {
@@ -385,6 +387,50 @@ Describe 'the console: header and update stars' {
     $saved = Read-TestJson $cache
     $saved.Contains('checked') | Should -BeTrue
     @($saved['skills']) | Should -Contain 'demo'
+  }
+
+  It 'shows install as a live screen with a bar, each section and the last lines, then a summary box' {
+    $live = New-FloatSandbox (Join-Path $TestDrive 'look-live')
+    $run = Invoke-Float $live @('install', '-SkipPlugins') -Environment @{ FLOAT_LIVE = '1'; FLOAT_COLUMNS = '100'; FLOAT_LINES = '40' }
+    $run.ExitCode | Should -Be 0 -Because $run.Text
+    $run.Text | Should -Match 'Installing'
+    $run.Text | Should -Match ([regex]::Escape([string] [char] 0x2501))
+    $run.Text | Should -Match '100%'
+    $run.Text | Should -Match "$([char] 0x2713) Files"
+    $summary = Get-Summary $run.Text
+    $summary | Should -Match "$([char] 0x2714) Done"
+    $summary | Should -Match 'Files \d+'
+    $summary | Should -Match 'Restart Claude Code'
+    $summary | Should -Match 'Full log: .+\.log'
+  }
+
+  It 'lists every warning in the summary box, and runs the plugin commands under the live screen' {
+    $live = New-FloatSandbox (Join-Path $TestDrive 'look-warn')
+    (Invoke-Float $live @('install', '-SkipPlugins')).ExitCode | Should -Be 0
+    Set-Content -LiteralPath (Join-Path $live.Home 'agents/stray.md') -Value 'stray'
+    # A file install replaces (so a backup is made), and a plugin to install through claude.
+    Set-Content -LiteralPath (Join-Path $live.Home 'agents/jd-judge-a.md') -Value 'changed here'
+    $settingsFile = Join-Path $live.Repo 'manifest/settings.json'
+    $settings = Read-TestJson $settingsFile
+    $settings['enabledPlugins']['new@m'] = $true
+    Write-TestJson $settingsFile $settings
+    Set-Content -LiteralPath $live.Log -Value $null
+    $run = Invoke-Float $live @('install') -Environment @{ FLOAT_LIVE = '1'; FLOAT_COLUMNS = '100'; FLOAT_LINES = '40' }
+    $run.ExitCode | Should -Be 0 -Because $run.Text
+    $summary = Get-Summary $run.Text
+    $summary | Should -Match '1 warning'
+    $summary | Should -Match 'only on this machine: agents/stray.md'
+    $summary | Should -Match 'Backups:'
+    $summary | Should -Match 'float-\d{8}-\d{6}'
+    Get-Content $live.Log | Should -Contain 'plugin install new@m'
+  }
+
+  It 'keeps the plain listing when the output is not a terminal' {
+    $run = Invoke-Float $sb @('install', '-SkipPlugins')
+    $run.ExitCode | Should -Be 0 -Because $run.Text
+    $run.Text | Should -Match "$([char] 0x25C6) Files"
+    $run.Text | Should -Not -Match '100%'
+    $run.Text | Should -Not -Match ([regex]::Escape([string] [char] 0x256D))
   }
 }
 

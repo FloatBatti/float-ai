@@ -20,7 +20,10 @@
            ones the repository no longer lists; -Prune removes them. Skill folders it did
            not install (your own) are left to extras. In CLAUDE.md it only replaces
            float-ai's section, from <!-- float:start --> to <!-- float:end -->: your own
-           text around it stays as it is.
+           text around it stays as it is. In a terminal it draws one live screen (a bar,
+           each section, the last lines) and ends with a summary box; the whole listing
+           goes to a log file. Output that is not a terminal keeps the plain listing.
+           FLOAT_PLAIN=1 always keeps it.
   export   Copies this machine's state back into the repository (the reverse of install);
            from CLAUDE.md, only float-ai's section.
   doctor   Reports what differs between the repository and this machine. Changes nothing.
@@ -178,13 +181,201 @@ function Limit-Text([string] $Text, [int] $Width) {
 
 # ------------------------------------------------------------------ output
 
-function Say([string] $Text) { if ($Text) { Write-Host "  $Text" } else { Write-Host '' } }
-function Section([string] $Text) { Write-Host ''; Write-Host ('  ' + (Paint accent ([string] [char] 0x25C6)) + ' ' + (Paint text $Text -Bold)) }
-function Step([string] $Text) { Write-Host ('    ' + (Paint accent2 ([string] [char] 0x2192)) + ' ' + (Paint text "$(if ($DryRun) { 'would ' } else { '' })$Text")) }
-function Warn([string] $Text) { Write-Host ('    ' + (Paint warn "$([char] 0x26A0) $Text")) }
+# While install draws its live screen ($script:Live), these feed it instead of printing.
+function Say([string] $Text) { if ($script:Live) { Add-LiveLog (Paint muted $Text) $Text; return }; if ($Text) { Write-Host "  $Text" } else { Write-Host '' } }
+function Section([string] $Text) { if ($script:Live) { Enter-LiveSection $Text; return }; Write-Host ''; Write-Host ('  ' + (Paint accent ([string] [char] 0x25C6)) + ' ' + (Paint text $Text -Bold)) }
+function Step([string] $Text) {
+  $text = "$(if ($DryRun) { 'would ' } else { '' })$Text"
+  if ($script:Live) { Add-LiveLog ((Paint accent2 ([string] [char] 0x2192)) + ' ' + (Paint text $text)) "-> $text" -Step; return }
+  Write-Host ('    ' + (Paint accent2 ([string] [char] 0x2192)) + ' ' + (Paint text $text))
+}
+function Warn([string] $Text) { if ($script:Live) { Add-LiveLog (Paint warn "$([char] 0x26A0) $Text") "! $Text" -Warning $Text; return }; Write-Host ('    ' + (Paint warn "$([char] 0x26A0) $Text")) }
 function Drift-Note([string] $Text) { $script:Drift++; Write-Host ('    ' + (Paint warn '~') + ' ' + (Paint text $Text)) }
-function Ok([string] $Text) { Write-Host ('    ' + (Paint ok ([string] [char] 0x2713)) + ' ' + (Paint muted $Text)) }
-function Done([string] $Text) { Write-Host ''; Write-Host ('  ' + (Paint ok "$([char] 0x2714) $Text" -Bold)) }
+function Ok([string] $Text) { if ($script:Live) { Add-LiveLog ((Paint ok ([string] [char] 0x2713)) + ' ' + (Paint muted $Text)) "ok $Text"; return }; Write-Host ('    ' + (Paint ok ([string] [char] 0x2713)) + ' ' + (Paint muted $Text)) }
+function Done([string] $Text) { if ($script:Live) { Stop-Live $Text; return }; Write-Host ''; Write-Host ('  ' + (Paint ok "$([char] 0x2714) $Text" -Bold)) }
+
+# ------------------------------------------------------------------ live install
+# In a terminal, install draws one screen that it keeps redrawing: a bar, each section with
+# its state, and the last lines of what it did; at the end, a box with what changed, every
+# warning, the backups and what to do next. Output that is not a terminal (a file, another
+# program, the tests) keeps the plain listing. FLOAT_LIVE=1 forces the screen, FLOAT_PLAIN=1
+# turns it off. The whole listing is also written to a log file.
+
+$script:Live = $null
+$Spinner = [char[]] @(0x280B, 0x2819, 0x2839, 0x2838, 0x283C, 0x2834, 0x2826, 0x2827, 0x2807, 0x280F)
+
+function Test-LiveWanted {
+  if ($env:FLOAT_PLAIN -eq '1') { return $false }
+  if ($env:FLOAT_LIVE -eq '1') { return $true }
+  return -not $script:Scripted -and -not [Console]::IsOutputRedirected
+}
+
+# Starts the live screen with the sections install expects; others join as they start.
+function Start-Live([string] $Title, [string[]] $Sections) {
+  $items = [System.Collections.Generic.List[object]]::new()
+  foreach ($name in $Sections) { $items.Add([pscustomobject]@{ Label = $name; Status = 'pending'; Steps = 0; Warned = $false }) }
+  $script:Live = [pscustomobject]@{
+    Title = $Title; Items = $items; Current = $null; Spin = 0
+    Lines = [System.Collections.Generic.List[string]]::new()
+    Plain = [System.Collections.Generic.List[string]]::new()
+    Warnings = [System.Collections.Generic.List[string]]::new()
+    # Redrawn on every line only on a real terminal; elsewhere once per section.
+    Terminal = -not [Console]::IsOutputRedirected
+    LogPath = Join-Path ([IO.Path]::GetTempPath()) 'float-ai-install.log'
+  }
+  Clear-Screen
+  Show-Live
+}
+
+function Enter-LiveSection([string] $Text) {
+  $live = $script:Live
+  if ($live.Current) { $live.Current.Status = if ($live.Current.Warned) { 'warned' } else { 'done' } }
+  $item = $live.Items | Where-Object { $_.Label -eq $Text -and $_.Status -eq 'pending' } | Select-Object -First 1
+  if (-not $item) { $item = [pscustomobject]@{ Label = $Text; Status = 'pending'; Steps = 0; Warned = $false }; $live.Items.Add($item) }
+  $item.Status = 'running'
+  $live.Current = $item
+  $live.Plain.Add('')
+  $live.Plain.Add("== $Text")
+  Show-Live
+}
+
+# One line of what install did: $Line for the screen, $Plain for the log file. -Step counts
+# a change in the current section; -Warning keeps the text for the summary.
+function Add-LiveLog([string] $Line, [string] $Plain, [switch] $Step, [string] $Warning = '') {
+  $live = $script:Live
+  $live.Lines.Add($Line)
+  $live.Plain.Add($Plain)
+  if ($Step -and $live.Current) { $live.Current.Steps++ }
+  if ($Warning) { $live.Warnings.Add($Warning); if ($live.Current) { $live.Current.Warned = $true } }
+  if ($live.Terminal) { Show-Live }
+}
+
+function Show-Live([switch] $Final) {
+  $live = $script:Live
+  $width = Get-ScreenWidth
+  $live.Spin++
+  $total = [Math]::Max(1, $live.Items.Count)
+  $finished = @($live.Items | Where-Object { $_.Status -in @('done', 'warned', 'skipped') }).Count
+  $percent = if ($Final) { 100 } else { [int] [Math]::Floor(100 * $finished / $total) }
+  Add-Line ''
+  Add-Line ('  ' + (Join-Row (Paint accent $live.Title -Bold) (Get-ScopeBadge 30) ($width - 2)))
+  Add-Line ''
+  $bar = [Math]::Max(10, [Math]::Min(44, $width - 12))
+  $filled = [int] [Math]::Round($bar * $percent / 100)
+  Add-Line ('  ' + (Paint ok ([string] [char] 0x2501 * $filled)) + (Paint faint ([string] [char] 0x2501 * ($bar - $filled))) + '  ' + (Paint warn "$percent%" -Bold))
+  $current = if (-not $Final -and $live.Current) { T 'Current: {0}' @($live.Current.Label) } else { '' }
+  Add-Line ('  ' + (Paint muted (Limit-Text $current ($width - 2))))
+  Add-Line ''
+  $labelWidth = [Math]::Min(32, [Math]::Max(12, ($live.Items | ForEach-Object { $_.Label.Length } | Measure-Object -Maximum).Maximum + 2))
+  foreach ($item in $live.Items) {
+    $status = if ($Final -and $item.Status -eq 'running') { 'done' } else { $item.Status }
+    $icon, $label = switch ($status) {
+      'done' { (Paint ok ([string] [char] 0x2713)), (Paint text $item.Label) }
+      'warned' { (Paint warn ([string] [char] 0x26A0)), (Paint text $item.Label) }
+      'running' { (Paint warn ([string] $Spinner[$live.Spin % $Spinner.Count])), (Paint text $item.Label -Bold) }
+      'skipped' { (Paint faint '-'), (Paint faint $item.Label) }
+      default { (Paint faint ([string] [char] 0x00B7)), (Paint muted $item.Label) }
+    }
+    $note = if ($item.Steps -gt 0) { Paint faint $(if ($item.Steps -eq 1) { T '1 change' } else { T '{0} changes' @($item.Steps) }) } else { '' }
+    $pad = ' ' * [Math]::Max(1, $labelWidth - $item.Label.Length)
+    Add-Line (Join-Row "  $icon $label$pad$note" '' ($width))
+  }
+  # The log: as many of its last lines as the window leaves, at most 8.
+  $used = 7 + $live.Items.Count + 2
+  $room = [Math]::Min(8, (Get-ScreenHeight) - 1 - $used)
+  if ($room -gt 0 -and $live.Lines.Count -gt 0) {
+    Add-Line ''
+    Add-Line ('  ' + (Paint accent2 (T 'LOG')) + ' ' + (Paint faint ([string] [char] 0x2500 * [Math]::Max(1, [Math]::Min(40, $width - 6)))))
+    $first = [Math]::Max(0, $live.Lines.Count - $room)
+    for ($i = $first; $i -lt $live.Lines.Count; $i++) {
+      $line = $live.Lines[$i]
+      if ((Get-VisibleLength $line) -gt $width - 4) { $line = Paint faint (Limit-Text ($line -replace "$Esc\[[0-9;]*m", '') ($width - 4)) }
+      Add-Line "  $line"
+    }
+  }
+  Show-Frame
+}
+
+# A program's output and exit code, run while the live screen spins: its lines go to the
+# log instead of over the screen. Falls back to a plain run when thread jobs are missing.
+function Invoke-LiveNative([string] $File, [string[]] $Arguments, [string] $Stdin = $null, [string] $Folder = '') {
+  $run = {
+    param($File, $Arguments, $Stdin, $Folder)
+    if ($Folder) { Set-Location -LiteralPath $Folder }
+    if ($null -ne $Stdin) { $Stdin | & $File @Arguments 2>&1 } else { & $File @Arguments 2>&1 }
+    "float-ai-exit:$LASTEXITCODE"
+  }
+  $where = if ($Folder) { $Folder } else { (Get-Location).Path }
+  $lines = if (Get-Command Start-ThreadJob -ErrorAction SilentlyContinue) {
+    $job = Start-ThreadJob -ScriptBlock $run -ArgumentList $File, $Arguments, $Stdin, $where
+    while ($job.State -in @('NotStarted', 'Running')) {
+      [void] ($job | Wait-Job -Timeout 0)
+      if ($script:Live.Terminal) { Show-Live }
+      Start-Sleep -Milliseconds 120
+    }
+    @($job | Receive-Job -ErrorAction SilentlyContinue)
+    $job | Remove-Job -Force
+  } else { @(& $run $File $Arguments $Stdin $where) }
+  $code = 1
+  foreach ($line in $lines) {
+    $text = "$line"
+    if ($text -match '^float-ai-exit:(-?\d+)$') { $code = [int] $Matches[1]; continue }
+    if ($text.Trim()) { Add-LiveLog (Paint faint $text) "   $text" }
+  }
+  return $code
+}
+
+# The end of the live screen: the last frame at 100%, then the summary box. $Text is install's
+# closing line ("Done. Restart Claude Code..."): its first sentence heads the box, the rest
+# is what to do next.
+function Stop-Live([string] $Text) {
+  $live = $script:Live
+  foreach ($item in $live.Items) { if ($item.Status -eq 'pending') { $item.Status = 'skipped' } elseif ($item.Status -eq 'running') { $item.Status = if ($item.Warned) { 'warned' } else { 'done' } } }
+  Show-Live -Final
+  $width = [Math]::Min((Get-ScreenWidth) - 4, 84)
+  $inner = $width - 4
+  $head, $next = $Text -split '(?<=\.)\s+', 2
+  $rows = [System.Collections.Generic.List[string]]::new()
+  $rows.Add((Paint ok "$([char] 0x2714) $head" -Bold))
+  $counts = @($live.Items | Where-Object { $_.Steps -gt 0 } | ForEach-Object { "$($_.Label) $($_.Steps)" })
+  $warnings = $live.Warnings.Count
+  $tally = @($counts) + @(if ($warnings -gt 0) { if ($warnings -eq 1) { T '1 warning' } else { T '{0} warnings' @($warnings) } })
+  if ($tally.Count -eq 0) { $tally = @(T 'nothing to change') }
+  # The tallies wrap whole: "Files 26", "1 warning" never break across lines.
+  $line = ''
+  foreach ($part in $tally) {
+    if ($line -and $line.Length + 5 + $part.Length -gt $inner) { $rows.Add((Paint text $line)); $line = $part }
+    else { $line = if ($line) { "$line  $([char] 0x00B7)  $part" } else { $part } }
+  }
+  if ($line) { $rows.Add((Paint text $line)) }
+  foreach ($warning in $live.Warnings) {
+    $parts = @(Format-Wrap "$([char] 0x26A0) $warning" $inner)
+    foreach ($part in $parts) { $rows.Add((Paint warn $part)) }
+  }
+  # A path keeps its end (the folder's date, the file's name) when it has to be cut.
+  $addPath = {
+    param($Label, $Path, $Color)
+    $line = T $Label @($Path)
+    if ($line.Length -le $inner) { $rows.Add((Paint $Color $line)); return }
+    $rows.Add((Paint $Color (T $Label @('')).TrimEnd()))
+    $rows.Add((Paint $Color "  $(if ($Path.Length -gt $inner - 2) { [string] [char] 0x2026 + $Path.Substring($Path.Length - ($inner - 3)) } else { $Path })"))
+  }
+  if (-not $DryRun -and (Test-Path -LiteralPath $BackupDir)) { & $addPath 'Backups: {0}' (Format-Home $BackupDir) 'muted' }
+  if ($next) { foreach ($part in (Format-Wrap $next $inner)) { $rows.Add((Paint muted $part)) } }
+  & $addPath 'Full log: {0}' (Format-Home $live.LogPath) 'faint'
+  Exit-Live
+  Write-Host ''
+  foreach ($line in (Format-BoxLines $rows.ToArray() $width $(if ($warnings -gt 0) { 'warn' } else { 'ok' }))) { Write-Host "  $line" }
+}
+
+# Leaves the live screen: writes the log file and gives the terminal back.
+function Exit-Live {
+  $live = $script:Live
+  if (-not $live) { return }
+  $script:Live = $null
+  try { [IO.File]::WriteAllLines($live.LogPath, $live.Plain, [Text.UTF8Encoding]::new($false)) } catch { }
+  Show-Cursor
+}
 
 # ------------------------------------------------------------------ json
 
@@ -910,10 +1101,14 @@ function Invoke-Claude([string[]] $Arguments, [string] $Stdin) {
   # Project-scope commands act on the folder they run in.
   if ($script:ProjectDir) { Push-Location -LiteralPath $script:ProjectDir }
   try {
-    if ($PSBoundParameters.ContainsKey('Stdin')) { $Stdin | & claude @Arguments | Out-Host } else { & claude @Arguments | Out-Host }
+    if ($script:Live) { $code = Invoke-LiveNative 'claude' $Arguments $(if ($PSBoundParameters.ContainsKey('Stdin')) { $Stdin } else { $null }) $(if ($script:ProjectDir) { $script:ProjectDir } else { '' }) }
+    else {
+      if ($PSBoundParameters.ContainsKey('Stdin')) { $Stdin | & claude @Arguments | Out-Host } else { & claude @Arguments | Out-Host }
+      $code = $LASTEXITCODE
+    }
   }
   finally { if ($script:ProjectDir) { Pop-Location } }
-  if ($LASTEXITCODE -ne 0) { Warn "claude $($Arguments -join ' ') failed (exit $LASTEXITCODE)" }
+  if ($code -ne 0) { Warn "claude $($Arguments -join ' ') failed (exit $code)" }
 }
 
 # ------------------------------------------------------------------ settings
@@ -1290,8 +1485,8 @@ function Install-Clones {
     if (-not (Test-Path -LiteralPath $dir)) {
       Step "clone $($clone.repo)"
       if (-not $DryRun) {
-        git clone --depth 1 $clone.repo $dir
-        if ($LASTEXITCODE -ne 0) { Warn "could not clone $($clone.repo)"; continue }
+        $code = if ($script:Live) { Invoke-LiveNative 'git' @('clone', '--depth', '1', $clone.repo, $dir) } else { git clone --depth 1 $clone.repo $dir; $LASTEXITCODE }
+        if ($code -ne 0) { Warn "could not clone $($clone.repo)"; continue }
       }
     }
     if (-not $clone.Contains('marketplacePatch')) { Ok $clone.dir; continue }
@@ -1425,8 +1620,8 @@ function Get-Checkout([string] $Repo, [string] $Ref) {
   if ($script:Checkouts.ContainsKey($key)) { return $script:Checkouts[$key] }
   $dir = Join-Path ([IO.Path]::GetTempPath()) "float-ai-$([guid]::NewGuid().ToString('N').Substring(0, 8))"
   git init -q $dir
-  git -C $dir fetch -q --depth 1 $Repo $Ref
-  if ($LASTEXITCODE -ne 0) { Warn "could not fetch $Repo at $Ref"; return $null }
+  $code = if ($script:Live) { Invoke-LiveNative 'git' @('-C', $dir, 'fetch', '-q', '--depth', '1', $Repo, $Ref) } else { git -C $dir fetch -q --depth 1 $Repo $Ref; $LASTEXITCODE }
+  if ($code -ne 0) { Warn "could not fetch $Repo at $Ref"; return $null }
   git -C $dir -c advice.detachedHead=false checkout -q FETCH_HEAD
   $script:Checkouts[$key] = $dir
   return $dir
@@ -2425,13 +2620,14 @@ function Add-Progress {
     (Paint muted $step) + (Paint faint $sep) + (Paint text $current -Bold))
 }
 
-# Lines inside a rounded box, $Width wide. Lines may carry color; each is padded by its visible length.
-function Format-BoxLines([string[]] $Lines, [int] $Width) {
+# Lines inside a rounded box, $Width wide, its border in palette color $Border. Lines may
+# carry color; each is padded by its visible length.
+function Format-BoxLines([string[]] $Lines, [int] $Width, [string] $Border = 'faint') {
   $inner = $Width - 4
   $h = [string] [char] 0x2500
-  $side = Paint faint ([string] [char] 0x2502)
+  $side = Paint $Border ([string] [char] 0x2502)
   $out = [System.Collections.Generic.List[string]]::new()
-  $out.Add((Paint faint ([string] [char] 0x256D + $h * ($Width - 2) + [char] 0x256E)))
+  $out.Add((Paint $Border ([string] [char] 0x256D + $h * ($Width - 2) + [char] 0x256E)))
   foreach ($line in $Lines) {
     # A row wider than the box is cut (a colored one loses its colors), so the border stays in place.
     if ((Get-VisibleLength $line) -gt $inner) {
@@ -2439,7 +2635,7 @@ function Format-BoxLines([string[]] $Lines, [int] $Width) {
     }
     $out.Add("$side $line$(' ' * [Math]::Max(0, $inner - (Get-VisibleLength $line))) $side")
   }
-  $out.Add((Paint faint ([string] [char] 0x2570 + $h * ($Width - 2) + [char] 0x256F)))
+  $out.Add((Paint $Border ([string] [char] 0x2570 + $h * ($Width - 2) + [char] 0x256F)))
   return , $out.ToArray()
 }
 
@@ -3129,6 +3325,12 @@ function Invoke-Install([switch] $Preview) {
   $was = $DryRun
   if ($Preview) { $script:DryRun = [switch] $true }
   try {
+    if (Test-LiveWanted) {
+      $sections = @('Models', 'Files', 'Settings')
+      if (-not $SkipPlugins) { $sections += @('Local marketplaces', 'Marketplaces and plugins') }
+      $sections += @('Skills from their repositories', 'MCP servers')
+      Start-Live $(if ($DryRun) { T 'Previewing the install' } else { T 'Installing' }) $sections
+    }
     if (-not $DryRun) { Say "Backups go to $BackupDir" }
     Sync-Models
     Install-Files
@@ -3142,7 +3344,11 @@ function Invoke-Install([switch] $Preview) {
     Install-LinkIfMissing
     Done $(if ($DryRun) { 'Preview done: nothing was changed.' } else { 'Done. Restart Claude Code so it reads the new settings.' })
   }
-  finally { $script:DryRun = $was }
+  finally {
+    # A run that stopped early leaves the live screen as it was, with its log written.
+    if ($script:Live) { Exit-Live; Write-Host ''; Say "Full log: $(Join-Path ([IO.Path]::GetTempPath()) 'float-ai-install.log')" }
+    $script:DryRun = $was
+  }
 }
 
 # ------------------------------------------------------------------ upgrade and link
@@ -3161,8 +3367,18 @@ function Invoke-Upgrade {
   if ($Prune) { $arguments += '-Prune' }
   if ($SkipPlugins) { $arguments += '-SkipPlugins' }
   if ($DryRun) { $arguments += '-DryRun' }
-  & (Get-Process -Id $PID).Path @arguments | Out-Host
-  $code = [int] $LASTEXITCODE
+  if ($script:Scripted -or [Console]::IsOutputRedirected) {
+    & (Get-Process -Id $PID).Path @arguments | Out-Host
+    $code = [int] $LASTEXITCODE
+  } else {
+    # On the terminal itself, so the install draws its live screen.
+    $start = [Diagnostics.ProcessStartInfo]::new((Get-Process -Id $PID).Path)
+    foreach ($argument in $arguments) { $start.ArgumentList.Add($argument) }
+    $start.UseShellExecute = $false
+    $process = [Diagnostics.Process]::Start($start)
+    $process.WaitForExit()
+    $code = $process.ExitCode
+  }
   # The install wrote float.local.json (its record of what it installed): a menu that stays
   # open must save its next choices over that file, not over what it read before.
   $script:Local = Read-Json $script:LocalPath

@@ -223,7 +223,18 @@
     "up to date": "al día",
     "new version": "versión nueva",
     "{0} update": "{0} actualización",
-    "{0} updates": "{0} actualizaciones"
+    "{0} updates": "{0} actualizaciones",
+    "Installing": "Instalando",
+    "Previewing the install": "Vista previa de la instalación",
+    "Current: {0}": "Ahora: {0}",
+    "1 change": "1 cambio",
+    "{0} changes": "{0} cambios",
+    "LOG": "REGISTRO",
+    "1 warning": "1 aviso",
+    "{0} warnings": "{0} avisos",
+    "nothing to change": "nada que cambiar",
+    "Backups: {0}": "Copias de seguridad: {0}",
+    "Full log: {0}": "Registro completo: {0}"
   },
   "skills": {
     "anatomy": "Figuras SVG isométricas e interactivas que explican ideas técnicas",
