@@ -804,7 +804,7 @@ Describe 'old backups' {
     @($left | Where-Object { $_ -cmatch '^float-\d{8}-\d{6}$' }).Count | Should -Be 11
     foreach ($other in 'manual-20200101', 'float-20200101-120000-old', 'Float-20000101-000000') { $left | Should -Contain $other }
     Join-Path $backups 'float-19990101-000000' | Should -Exist
-    # The first one holds the setup from before float-ai changed it.
+    # The first one is float-ai's first run, with the files that run changed.
     $left | Should -Contain 'float-20200101-120000'
     $left | Should -Not -Contain 'float-20200102-120000'
     $left | Should -Not -Contain 'float-20200103-120000'
