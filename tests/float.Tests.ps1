@@ -359,6 +359,53 @@ Describe 'extras: what float-ai does not manage' {
     @(Get-Content $sb.Log | Where-Object { $_ -eq 'mcp remove twice --scope user' }).Count | Should -Be 1
   }
 
+  It 'quotes a name with a space in the hint, and takes it back as written' {
+    $json = Read-TestJson $claudeJson
+    $json['mcpServers']['my server'] = [ordered]@{ type = 'http'; url = 'https://example.com/spaced' }
+    Write-TestJson $claudeJson $json
+    (Invoke-Float $sb @('doctor', '-Offline')).Text | Should -Match ([regex]::Escape('float-ai extras "mcp:my server"'))
+    (Invoke-Float $sb @('extras', 'mcp:my server')).ExitCode | Should -Be 0
+    (Read-TestJson $claudeJson)['mcpServers'].Keys | Should -Not -Contain 'my server'
+  }
+
+  It 'tells apart names that differ only in case' {
+    # Keys in .claude.json keep their case, so both servers exist on every system.
+    $json = Read-TestJson $claudeJson
+    foreach ($name in 'Gamma', 'gamma') { $json['mcpServers'][$name] = [ordered]@{ type = 'http'; url = "https://example.com/$name" } }
+    Write-TestJson $claudeJson $json
+    $neither = Invoke-Float $sb @('extras', 'GAMMA')
+    $neither.ExitCode | Should -Be 1
+    $neither.Text | Should -Match 'type one exactly: Gamma, gamma'
+    $run = Invoke-Float $sb @('extras', 'gamma')
+    $run.ExitCode | Should -Be 0 -Because $run.Text
+    $servers = @((Read-TestJson $claudeJson)['mcpServers'].Keys)
+    $servers -ccontains 'Gamma' | Should -BeTrue
+    $servers -ccontains 'gamma' | Should -BeFalse
+    (Invoke-Float $sb @('extras', 'Gamma')).ExitCode | Should -Be 0
+    @((Read-TestJson $claudeJson)['mcpServers'].Keys) | Should -Not -Contain 'Gamma'
+  }
+
+  It 'asks for the kind when a name belongs to things of two kinds' {
+    $json = Read-TestJson $claudeJson
+    $json['mcpServers']['both'] = [ordered]@{ type = 'http'; url = 'https://example.com/both' }
+    Write-TestJson $claudeJson $json
+    New-Item -ItemType Directory -Force -Path (Join-Path $sb.Home 'skills/both') | Out-Null
+    Set-Content -LiteralPath (Join-Path $sb.Home 'skills/both/SKILL.md') -Value "---`nname: both`n---"
+    $run = Invoke-Float $sb @('extras', 'both')
+    $run.ExitCode | Should -Be 1
+    $run.Text | Should -Match 'add the kind, such as mcp:both'
+    (Invoke-Float $sb @('extras', 'mcp:both', 'skill:both')).ExitCode | Should -Be 0
+  }
+
+  It 'lists a skill whose name differs from a managed one only in case, on a case-sensitive system' -Skip:(-not $IsLinux) {
+    New-Item -ItemType Directory -Force -Path (Join-Path $sb.Home 'skills/Demo') | Out-Null
+    Set-Content -LiteralPath (Join-Path $sb.Home 'skills/Demo/SKILL.md') -Value "---`nname: Demo`n---"
+    (Invoke-Float $sb @('extras')).Text | Should -Match 'skill\s+Demo'
+    (Invoke-Float $sb @('extras', 'Demo')).ExitCode | Should -Be 0
+    Join-Path $sb.Home 'skills/Demo' | Should -Not -Exist
+    Join-Path $sb.Home 'skills/demo/SKILL.md' | Should -Exist
+  }
+
   It 'keeps every removed server in the backup when it removes several at once' {
     $json = Read-TestJson $claudeJson
     foreach ($name in 'alpha', 'beta') { $json['mcpServers'][$name] = [ordered]@{ type = 'http'; url = "https://example.com/$name" } }

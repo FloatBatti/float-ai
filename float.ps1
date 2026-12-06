@@ -1244,6 +1244,14 @@ function Format-SkillUpdateState($State) {
 }
 
 # The -Project argument that keeps a command printed as a hint in this scope ('' in global scope).
+# $Text as one argument to type in a shell: in double quotes, as -Project is, when it holds
+# anything beyond letters, digits and the punctuation names use. Double quotes work the same
+# in PowerShell, cmd and POSIX shells.
+function Format-Argument([string] $Text) {
+  if ($Text -match '^[\w@./:+-]+$') { return $Text }
+  return "`"$Text`""
+}
+
 function Get-ProjectArgument {
   if (-not $script:ProjectDir) { return '' }
   return " -Project `"$($script:ProjectDir)`""
@@ -1350,7 +1358,9 @@ function Get-Extras {
   if (Test-Path -LiteralPath $skills) {
     foreach ($dir in @(Get-ChildItem -LiteralPath $skills -Directory -Force | Sort-Object Name)) {
       # Only a folder with its own SKILL.md is a skill; float.json's exclude list keeps one out on purpose.
-      if ($managed -contains $dir.Name -or -not (Test-Path -LiteralPath (Join-Path $dir.FullName 'SKILL.md'))) { continue }
+      # Linux tells folders apart by case, so a Demo folder there is not the managed demo.
+      $isManaged = if ($IsLinux) { $managed -ccontains $dir.Name } else { $managed -contains $dir.Name }
+      if ($isManaged -or -not (Test-Path -LiteralPath (Join-Path $dir.FullName 'SKILL.md'))) { continue }
       $relative = "skills/$($dir.Name)/"
       if (@($Config.exclude | Where-Object { $relative.StartsWith("$_/", [StringComparison]::OrdinalIgnoreCase) }).Count -gt 0) { continue }
       $extras.Add([pscustomobject]@{ Kind = 'skill'; Name = $dir.Name; Scope = '' })
@@ -1378,12 +1388,17 @@ function Remove-Extras([string[]] $Only) {
   $extras = Get-Extras
   $failed = 0
   $backups = $false
-  $done = [System.Collections.Generic.HashSet[string]]::new([StringComparer]::OrdinalIgnoreCase)
+  $done = [System.Collections.Generic.HashSet[string]]::new([StringComparer]::Ordinal)
   foreach ($name in $Only) {
     $kind, $bare = if ($name -match '^(plugin|mcp|skill):(.+)$') { $Matches[1], $Matches[2] } else { '', $name }
     $found = @($extras | Where-Object { $_.Name -eq $bare -and (-not $kind -or $_.Kind -eq $kind) })
+    # Names may differ only in case (keys in a JSON file, folders on Linux): the one typed exactly wins.
+    if ($found.Count -gt 1) { $exact = @($found | Where-Object { $_.Name -ceq $bare }); if ($exact.Count -gt 0) { $found = $exact } }
     if ($found.Count -eq 0) { Warn "$name is not something float-ai leaves unmanaged here (see float-ai extras)"; $failed++; continue }
-    if ($found.Count -gt 1) { Warn "$name names more than one thing here ($(@($found.Kind) -join ', ')): add the kind, such as $($found[0].Kind):$bare"; $failed++; continue }
+    if ($found.Count -gt 1) {
+      $how = if (@($found.Kind | Sort-Object -Unique).Count -eq 1) { "type one exactly: $(@($found.Name) -join ', ')" } else { "add the kind, such as $($found[0].Kind):$bare" }
+      Warn "$name names more than one thing here ($(@($found | ForEach-Object { "$($_.Kind) $($_.Name)" }) -join ', ')): $how"; $failed++; continue
+    }
     $extra = $found[0]
     # A name given twice is removed once.
     if (-not $done.Add("$($extra.Kind):$($extra.Name)")) { continue }
@@ -1417,7 +1432,7 @@ function Remove-Extras([string[]] $Only) {
     }
     if ($DryRun) { continue }
     $now = Get-Extras
-    if (@($now | Where-Object { $_.Kind -eq $extra.Kind -and $_.Name -eq $extra.Name }).Count -gt 0) { Warn "$($extra.Kind) $($extra.Name) is still here"; $failed++ }
+    if (@($now | Where-Object { $_.Kind -eq $extra.Kind -and $_.Name -ceq $extra.Name }).Count -gt 0) { Warn "$($extra.Kind) $($extra.Name) is still here"; $failed++ }
     else { Ok "removed $($extra.Kind) $($extra.Name)" }
   }
   return $failed
@@ -1649,7 +1664,7 @@ function Test-All {
   $extras = Get-Extras
   if ($extras.Count -gt 0) {
     Section 'Not managed by float-ai'
-    foreach ($extra in $extras) { Say ((Paint muted "  $($extra.Kind) $($extra.Name)") + ' ' + (Paint faint "(float-ai extras $($extra.Kind):$($extra.Name)$(Get-ProjectArgument))")) }
+    foreach ($extra in $extras) { Say ((Paint muted "  $($extra.Kind) $($extra.Name)") + ' ' + (Paint faint "(float-ai extras $(Format-Argument "$($extra.Kind):$($extra.Name)")$(Get-ProjectArgument))")) }
   }
 
   if ($script:Drift -eq 0) { Done 'In sync.' } else { Write-Host ''; Write-Host ('  ' + (Paint warn "$($script:Drift) difference(s)." -Bold) + ' ' + (Paint muted "'install' brings the machine to the repo; 'export' brings the repo to the machine.")) }
