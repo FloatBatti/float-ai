@@ -109,6 +109,8 @@ Install-Module Pester -Scope CurrentUser -MinimumVersion 5.5.0
 Invoke-Pester tests
 ```
 
+GitHub Actions runs them on every push to `main` and on every pull request, on Windows, Ubuntu and macOS (`.github/workflows/tests.yml`).
+
 To check that a change leaves the existing commands as they were, `tests/Compare-Output.ps1` runs them at a base commit and in your working tree, each in its own sandbox, and prints what differs. It exits 1 when something does:
 
 ```powershell

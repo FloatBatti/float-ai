@@ -88,6 +88,10 @@ function New-FloatSandbox([string] $Path, [string] $Ref, $SkillFrom) {
   $settings['extraKnownMarketplaces'] = [ordered]@{}
   Write-TestJson (Join-Path $sb.Repo 'manifest/settings.json') $settings
   Write-TestJson (Join-Path $sb.Repo 'manifest/clones.json') ([ordered]@{ clones = @() })
+  # Only the tools every test machine has (claude is the shim), so doctor reads the same everywhere.
+  $tools = Read-TestJson (Join-Path $sb.Repo 'manifest/tools.json')
+  $tools['tools'] = @($tools['tools'] | Where-Object { $_['name'] -in @('claude', 'git') })
+  Write-TestJson (Join-Path $sb.Repo 'manifest/tools.json') $tools
   if ($SkillFrom) { $sb.SkillRepo = $SkillFrom.SkillRepo; $sb.Refs = $SkillFrom.Refs } else { $sb.Refs = New-SkillRepo $sb.SkillRepo }
   Set-SkillPin $sb $sb.Refs[0]
   Set-Content -LiteralPath (Join-Path $sb.Shim 'claude.ps1') -Value $ClaudeShim
