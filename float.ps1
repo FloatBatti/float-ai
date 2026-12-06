@@ -401,6 +401,74 @@ function Set-VerbosityBlock([string] $Text, [string] $Name) {
   return [regex]::Replace($Text, $VerbosityPattern, { param($m) $block })
 }
 
+# float-ai owns only the part of CLAUDE.md between these marks; the user's own text around
+# them is never changed. claude/CLAUDE.md holds the section's content, without the marks.
+$SectionStart = '<!-- float:start -->'
+$SectionEnd = '<!-- float:end -->'
+$SectionNote = '<!-- float-ai manages this section and replaces it on install. Write your own rules outside it. -->'
+$BrokenSection = "CLAUDE.md: float-ai's section marks are broken (it needs one $SectionStart line, then one $SectionEnd line): fix them by hand, then run install again"
+
+# How a CLAUDE.md's text holds float-ai's section. Kind is 'section' (one start mark before one
+# end mark: Inner is between them, Before and After are the user's text around them), 'old'
+# (no marks but the response-length block, as an older float-ai wrote the whole file: all of it
+# is float-ai's), 'own' (the user's own file) or 'broken' (marks that do not pair up).
+function Split-ClaudeMd([string] $Text) {
+  $starts = [regex]::Matches($Text, [regex]::Escape($SectionStart)).Count
+  $ends = [regex]::Matches($Text, [regex]::Escape($SectionEnd)).Count
+  if ($starts -eq 0 -and $ends -eq 0) {
+    if ($Text -match [regex]::Escape('<!-- float:verbosity -->')) { return @{ Kind = 'old' } }
+    return @{ Kind = 'own' }
+  }
+  $start = $Text.IndexOf($SectionStart, [StringComparison]::Ordinal)
+  $end = $Text.IndexOf($SectionEnd, [StringComparison]::Ordinal)
+  if ($starts -ne 1 -or $ends -ne 1 -or $end -lt $start) { return @{ Kind = 'broken' } }
+  return @{
+    Kind = 'section'
+    Before = $Text.Substring(0, $start)
+    Inner = $Text.Substring($start + $SectionStart.Length, $end - $start - $SectionStart.Length)
+    After = $Text.Substring($end + $SectionEnd.Length)
+  }
+}
+
+# float-ai's section as this machine should have it, marks included.
+function Get-FloatSection {
+  $body = (Set-VerbosityBlock (Read-Text (Join-Path $RepoClaude 'CLAUDE.md')) (Get-Verbosity)).TrimEnd()
+  return "$SectionStart`n$SectionNote`n$body`n$SectionEnd"
+}
+
+# The CLAUDE.md this machine should have: float-ai's section, with the user's text kept as it is.
+# A file with broken marks is left as it is.
+function Get-WantedClaudeMd {
+  $target = Join-Path $ClaudeDir 'CLAUDE.md'
+  $section = Get-FloatSection
+  if (-not (Test-Path -LiteralPath $target)) { return "$section`n" }
+  $text = Read-Text $target
+  $parts = Split-ClaudeMd $text
+  switch ($parts.Kind) {
+    'section' { return $parts.Before + $section + $parts.After }
+    'old' { return "$section`n" }
+    'broken' { return $text }
+  }
+  if ($text.Trim() -eq '') { return "$section`n" }
+  # The user's own CLAUDE.md, from before float-ai: it stays below the section.
+  return "$section`n`n$text"
+}
+
+function Test-ClaudeMdBroken {
+  $target = Join-Path $ClaudeDir 'CLAUDE.md'
+  return (Test-Path -LiteralPath $target) -and (Split-ClaudeMd (Read-Text $target)).Kind -eq 'broken'
+}
+
+# The content of float-ai's section in $Text, as claude/CLAUDE.md holds it; $null without one.
+function Get-SectionContent([string] $Text) {
+  $parts = Split-ClaudeMd $Text
+  if ($parts.Kind -eq 'old') { return $Text }
+  if ($parts.Kind -ne 'section') { return $null }
+  $inner = $parts.Inner -replace '^\r?\n', ''
+  $inner = $inner -replace ('^' + [regex]::Escape($SectionNote) + '\r?\n'), ''
+  return $inner.TrimEnd() + "`n"
+}
+
 function Get-RepoSkillNames {
   return @(Get-ChildItem -LiteralPath (Join-Path $RepoClaude 'skills') -Directory |
       Where-Object { $_.Name -ne '_shared' } | ForEach-Object Name)
@@ -858,7 +926,7 @@ function Write-Text([string] $Path, [string] $Text) {
 # For CLAUDE.md and the agent files, the text this machine should have; $null for any other file
 # (those are compared byte for byte).
 function Get-WantedText([string] $Relative) {
-  if ($Relative -eq 'CLAUDE.md') { return Set-VerbosityBlock (Read-Text (Join-Path $RepoClaude $Relative)) (Get-Verbosity) }
+  if ($Relative -eq 'CLAUDE.md') { return Get-WantedClaudeMd }
   if ($Relative -notmatch '^agents/(.+)\.md$') { return $null }
   $models = Get-WantedModels
   if (-not $models.Contains($Matches[1])) { return $null }
@@ -923,6 +991,7 @@ function Install-Files([string] $Only = '') {
   Section 'Files'
   $all = Get-ManagedFiles $RepoClaude
   $repoFiles = @($all | Where-Object { $_.StartsWith($Only) })
+  if ($repoFiles -contains 'CLAUDE.md' -and (Test-ClaudeMdBroken)) { Warn $BrokenSection }
   foreach ($relative in $repoFiles) {
     if (Test-FileMatches $relative) { continue }
     $target = Join-Path $ClaudeDir $relative
@@ -1113,11 +1182,18 @@ function Export-All {
     $source = Join-Path $ClaudeDir $relative
     $target = Join-Path $RepoClaude $relative
     if ((Test-Path -LiteralPath $target) -and (Test-FileMatches $relative)) { continue }
+    if ($relative -eq 'CLAUDE.md') {
+      # Only float-ai's section goes back; the user's own text around it stays on this machine.
+      $content = Get-SectionContent (Read-Text $source)
+      if ($null -eq $content) { Warn "CLAUDE.md here has no float-ai section to take: the repository keeps its copy"; continue }
+      Step "take $relative"
+      # The machine's response length is a personal choice: the repository keeps the default.
+      Write-Text $target (Set-VerbosityBlock $content $Config.verbosity.default)
+      continue
+    }
     Step "take $relative"
     New-Item -ItemType Directory -Path (Split-Path -Parent $target) -Force | Out-Null
     Copy-Item -LiteralPath $source -Destination $target -Force
-    # The machine's response length is a personal choice: the repository keeps the default.
-    if ($relative -eq 'CLAUDE.md') { Write-Text $target (Set-VerbosityBlock (Read-Text $target) $Config.verbosity.default) }
   }
   foreach ($relative in $repoFiles) {
     if ($machineFiles -contains $relative) { continue }
@@ -1747,6 +1823,7 @@ function Test-All {
   Section 'Files'
   $repoFiles = Get-ManagedFiles $RepoClaude
   $machineFiles = Get-ManagedFiles $ClaudeDir
+  if ($repoFiles -contains 'CLAUDE.md' -and (Test-ClaudeMdBroken)) { Drift-Note $BrokenSection }
   foreach ($relative in $repoFiles) {
     $target = Join-Path $ClaudeDir $relative
     if (-not (Test-Path -LiteralPath $target)) { Drift-Note "missing on this machine: $relative"; continue }

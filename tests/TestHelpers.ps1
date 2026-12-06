@@ -194,3 +194,10 @@ function Join-Keys([object[]] $Steps) {
   }
   return $keys -join ','
 }
+
+# Adds $Text inside float-ai's section of the CLAUDE.md at $Path, as a hand edit float-ai owns.
+function Edit-FloatSection([string] $Path, [string] $Text) {
+  $content = [IO.File]::ReadAllText($Path)
+  if (-not $content.Contains('<!-- float:end -->')) { throw "no float-ai section in $Path" }
+  [IO.File]::WriteAllText($Path, $content.Replace('<!-- float:end -->', "$Text`n<!-- float:end -->"), [Text.UTF8Encoding]::new($false))
+}

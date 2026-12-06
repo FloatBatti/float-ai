@@ -47,7 +47,7 @@ Describe 'install and doctor, global scope' {
   }
 
   It 'makes doctor report a file edited by hand, and exit 1' {
-    Add-Content -LiteralPath (Join-Path $sb.Home 'CLAUDE.md') -Value 'edited by hand'
+    Edit-FloatSection (Join-Path $sb.Home 'CLAUDE.md') 'edited by hand'
     $doctor = Invoke-Float $sb @('doctor', '-Offline')
     $doctor.ExitCode | Should -Be 1
     $doctor.Text | Should -Match 'CLAUDE\.md'
@@ -58,6 +58,83 @@ Describe 'install and doctor, global scope' {
     Get-Content -Raw (Join-Path $sb.Home 'CLAUDE.md') | Should -Not -Match 'edited by hand'
     @(Get-ChildItem -Recurse -Force -Filter 'CLAUDE.md' (Join-Path $sb.Home 'backups')) | Where-Object { (Get-Content -Raw $_.FullName) -match 'edited by hand' } | Should -Not -BeNullOrEmpty
     (Invoke-Float $sb @('doctor', '-Offline')).ExitCode | Should -Be 0
+  }
+}
+
+Describe "CLAUDE.md: float-ai's own section" {
+  BeforeAll {
+    $sb = New-FloatSandbox (Join-Path $TestDrive 'section')
+    $file = Join-Path $sb.Home 'CLAUDE.md'
+    $repoFile = Join-Path $sb.Repo 'claude/CLAUDE.md'
+    $heading = '## Organic Driven Development (ODD)'
+    function Get-Count([string] $Text, [string] $Part) { return ([regex]::Matches($Text, [regex]::Escape($Part))).Count }
+    # The user's own CLAUDE.md, there before float-ai's first install.
+    Set-Content -LiteralPath $file -Value "# My rules`nAlways use tabs." -NoNewline
+    $first = Invoke-Float $sb @('install', '-SkipPlugins')
+  }
+
+  It "puts its section on top of a CLAUDE.md the user already had, and keeps the user's text below" {
+    $first.ExitCode | Should -Be 0 -Because $first.Text
+    $text = Get-Content -Raw $file
+    $text | Should -Match '^<!-- float:start -->'
+    (Get-Count $text '<!-- float:start -->') | Should -Be 1
+    (Get-Count $text '<!-- float:end -->') | Should -Be 1
+    (Get-Count $text $heading) | Should -Be 1
+    $text.IndexOf('Always use tabs.') | Should -BeGreaterThan $text.IndexOf('<!-- float:end -->')
+    @(Get-ChildItem -Recurse -Force -Filter 'CLAUDE.md' (Join-Path $sb.Home 'backups') | Where-Object { (Get-Content -Raw $_.FullName) -ceq "# My rules`nAlways use tabs." }) | Should -Not -BeNullOrEmpty
+    (Invoke-Float $sb @('doctor', '-Offline')).ExitCode | Should -Be 0
+  }
+
+  It 'leaves text the user adds outside its section, and doctor reports nothing' {
+    Add-Content -LiteralPath $file -Value 'Prefer small functions.'
+    (Invoke-Float $sb @('doctor', '-Offline')).ExitCode | Should -Be 0
+    $run = Invoke-Float $sb @('install', '-SkipPlugins')
+    $run.Text | Should -Not -Match 'copy CLAUDE\.md'
+    Get-Content -Raw $file | Should -Match 'Prefer small functions\.'
+  }
+
+  It 'puts its section back after an edit inside it, and keeps the rest' {
+    Edit-FloatSection $file 'edited inside'
+    $doctor = Invoke-Float $sb @('doctor', '-Offline')
+    $doctor.ExitCode | Should -Be 1
+    $doctor.Text | Should -Match 'differs: CLAUDE\.md'
+    (Invoke-Float $sb @('install', '-SkipPlugins')).ExitCode | Should -Be 0
+    $text = Get-Content -Raw $file
+    $text | Should -Not -Match 'edited inside'
+    $text | Should -Match 'Always use tabs\.'
+    $text | Should -Match 'Prefer small functions\.'
+  }
+
+  It 'brings back only its section on export, never the text outside it' {
+    Edit-FloatSection $file 'a rule for the repository'
+    (Invoke-Float $sb @('export')).ExitCode | Should -Be 0
+    $repo = Get-Content -Raw $repoFile
+    $repo | Should -Match 'a rule for the repository'
+    $repo | Should -Not -Match 'Always use tabs|Prefer small functions|float:start|float:end'
+    (Get-Count $repo $heading) | Should -Be 1
+    (Invoke-Float $sb @('doctor', '-Offline')).ExitCode | Should -Be 0
+  }
+
+  It 'turns a CLAUDE.md an older float-ai wrote whole into its section, without a second copy' {
+    $other = New-FloatSandbox (Join-Path $TestDrive 'section-old')
+    $old = Join-Path $other.Home 'CLAUDE.md'
+    Copy-Item -LiteralPath (Join-Path $other.Repo 'claude/CLAUDE.md') -Destination $old
+    (Invoke-Float $other @('install', '-SkipPlugins')).ExitCode | Should -Be 0
+    $text = Get-Content -Raw $old
+    $text | Should -Match '^<!-- float:start -->'
+    (Get-Count $text $heading) | Should -Be 1
+    $text.TrimEnd() | Should -Match '<!-- float:end -->$'
+  }
+
+  It 'leaves a CLAUDE.md with broken section marks as it is, and says so' {
+    Add-Content -LiteralPath $file -Value '<!-- float:start -->'
+    $before = Get-Content -Raw $file
+    $run = Invoke-Float $sb @('install', '-SkipPlugins')
+    $run.Text | Should -Match 'CLAUDE\.md: float-ai.s section marks are broken'
+    Get-Content -Raw $file | Should -BeExactly $before
+    $doctor = Invoke-Float $sb @('doctor', '-Offline')
+    $doctor.ExitCode | Should -Be 1
+    $doctor.Text | Should -Match 'CLAUDE\.md: float-ai.s section marks are broken'
   }
 }
 
@@ -796,7 +873,7 @@ Describe 'old backups' {
     # Look-alikes that are not float-ai's backup folders.
     foreach ($other in 'manual-20200101', 'float-20200101-120000-old', 'Float-20000101-000000') { New-Item -ItemType Directory -Force -Path (Join-Path $backups $other) | Out-Null }
     Set-Content -LiteralPath (Join-Path $backups 'float-19990101-000000') -Value 'a file'
-    Add-Content -LiteralPath (Join-Path $sb.Home 'CLAUDE.md') -Value 'edited by hand'
+    Edit-FloatSection (Join-Path $sb.Home 'CLAUDE.md') 'edited by hand'
     $run = Invoke-Float $sb @('install', '-SkipPlugins')
     $run.ExitCode | Should -Be 0 -Because $run.Text
     $run.Text | Should -Match 'removed 2 old backups'
@@ -814,7 +891,7 @@ Describe 'old backups' {
   It 'never removes the backup the run just wrote' {
     # Folders stamped later than now (a clock moved back) push this run's folder out of the newest.
     foreach ($n in 1..11) { New-Item -ItemType Directory -Force -Path (Join-Path $backups ('float-209901{0:00}-120000' -f $n)) | Out-Null }
-    Add-Content -LiteralPath (Join-Path $sb.Home 'CLAUDE.md') -Value 'edited once more'
+    Edit-FloatSection (Join-Path $sb.Home 'CLAUDE.md') 'edited once more'
     $run = Invoke-Float $sb @('install', '-SkipPlugins')
     $run.ExitCode | Should -Be 0 -Because $run.Text
     $written = [regex]::Match($run.Text, 'Backups go to .*?(float-\d{8}-\d{6})').Groups[1].Value
@@ -838,7 +915,7 @@ Describe 'old backups' {
   }
 
   It 'removes none with -DryRun' {
-    Add-Content -LiteralPath (Join-Path $sb.Home 'CLAUDE.md') -Value 'edited again'
+    Edit-FloatSection (Join-Path $sb.Home 'CLAUDE.md') 'edited again'
     (Invoke-Float $sb @('install', '-SkipPlugins', '-DryRun')).ExitCode | Should -Be 0
     @(Get-ChildItem -Directory $backups | Where-Object Name -like 'float-2019*').Count | Should -Be 5
   }
