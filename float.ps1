@@ -3373,8 +3373,15 @@ function Invoke-Upgrade {
   Section 'Update float-ai'
   Step "git pull --ff-only in $Root"
   if (-not $DryRun) {
+    # A local branch with no remote branch to follow has nothing to pull: say so, instead of git's advice.
+    $upstream = "$(git -C $Root rev-parse --abbrev-ref --symbolic-full-name '@{u}' 2>$null)".Trim()
+    if ($LASTEXITCODE -ne 0 -or $upstream -eq '') {
+      $branch = "$(git -C $Root rev-parse --abbrev-ref HEAD 2>$null)".Trim()
+      Warn (T 'the float-ai folder is on branch {0}, which follows no remote branch: run git -C "{1}" switch main, then try again' @($branch, $Root))
+      return 1
+    }
     git -C $Root pull --ff-only | Out-Host
-    if ($LASTEXITCODE -ne 0) { Warn 'could not pull: commit or stash your changes in the float-ai folder, then try again'; return 1 }
+    if ($LASTEXITCODE -ne 0) { Warn (T 'could not pull {0} without a merge: local changes or local commits are in the way (see git''s message above)' @($upstream)); return 1 }
   }
   $arguments = @('-NoProfile', '-File', (Join-Path $Root 'float.ps1'), 'install')
   if ($script:ProjectDir) { $arguments += @('-Project', $script:ProjectDir) }
