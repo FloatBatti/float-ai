@@ -95,6 +95,8 @@ function New-FloatSandbox([string] $Path, [string] $Ref, $SkillFrom) {
   if ($SkillFrom) { $sb.SkillRepo = $SkillFrom.SkillRepo; $sb.Refs = $SkillFrom.Refs } else { $sb.Refs = New-SkillRepo $sb.SkillRepo }
   Set-SkillPin $sb $sb.Refs[0]
   Set-Content -LiteralPath (Join-Path $sb.Shim 'claude.ps1') -Value $ClaudeShim
+  # A float-ai command on PATH, as after any install: menus then look the same on every machine.
+  Set-Content -LiteralPath (Join-Path $sb.Shim 'float-ai.ps1') -Value 'exit 0'
   return $sb
 }
 

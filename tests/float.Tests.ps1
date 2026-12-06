@@ -56,7 +56,7 @@ Describe 'install and doctor, global scope' {
   It 'puts the edited file back, with a backup' {
     (Invoke-Float $sb @('install', '-SkipPlugins')).ExitCode | Should -Be 0
     Get-Content -Raw (Join-Path $sb.Home 'CLAUDE.md') | Should -Not -Match 'edited by hand'
-    @(Get-ChildItem -Recurse -Filter 'CLAUDE.md' (Join-Path $sb.Home 'backups')) | Where-Object { (Get-Content -Raw $_.FullName) -match 'edited by hand' } | Should -Not -BeNullOrEmpty
+    @(Get-ChildItem -Recurse -Force -Filter 'CLAUDE.md' (Join-Path $sb.Home 'backups')) | Where-Object { (Get-Content -Raw $_.FullName) -match 'edited by hand' } | Should -Not -BeNullOrEmpty
     (Invoke-Float $sb @('doctor', '-Offline')).ExitCode | Should -Be 0
   }
 }
