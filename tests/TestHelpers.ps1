@@ -20,6 +20,14 @@ if ($args.Count -ge 3 -and $args[0] -eq 'mcp') {
   }
   Set-Content -LiteralPath $file -Value ($data | ConvertTo-Json -Depth 100)
 }
+if ($args.Count -ge 3 -and $args[0] -eq 'plugin' -and $args[1] -in @('uninstall', 'remove')) {
+  $file = Join-Path $env:CLAUDE_CONFIG_DIR 'plugins/installed_plugins.json'
+  if (Test-Path -LiteralPath $file) {
+    $data = Get-Content -Raw -LiteralPath $file | ConvertFrom-Json -AsHashtable
+    $data['plugins'].Remove($args[2])
+    Set-Content -LiteralPath $file -Value ($data | ConvertTo-Json -Depth 100)
+  }
+}
 exit 0
 '@
 

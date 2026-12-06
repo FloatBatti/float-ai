@@ -24,6 +24,8 @@
   skills   Shows each selected skill from another repository: the commit installed and
            whether a newer one exists. With names, installs those at their newest commit
            for this machine only (kept in float.local.json): skills archify.
+  extras   Lists the plugins, MCP servers and skills here that float-ai does not manage.
+           With names, removes those, with backups: extras higgsfield skill:my-skill.
   update   For float-ai maintainers: moves catalog skills (manifest/skills.json) to their
            repository's latest commit and installs them. Review the new refs with git diff.
   upgrade  Pulls the latest float-ai (git pull --ff-only) and installs it with your choices.
@@ -47,7 +49,7 @@
 [CmdletBinding()]
 param(
   [Parameter(Position = 0)]
-  [ValidateSet('', 'setup', 'models', 'install', 'export', 'doctor', 'list', 'update', 'upgrade', 'link', 'tools', 'skills')]
+  [ValidateSet('', 'setup', 'models', 'install', 'export', 'doctor', 'list', 'update', 'upgrade', 'link', 'tools', 'skills', 'extras')]
   [string] $Command = '',
   # Show what install would change, and change nothing.
   [switch] $DryRun,
@@ -60,7 +62,7 @@ param(
   # Work on a project instead of the whole machine: its .claude folder and .mcp.json.
   # '.' is the current folder.
   [string] $Project,
-  # For update and skills: the catalog skills to update (update: default all of them). For tools: the tools to update.
+  # For extras: what to remove. For update and skills: the catalog skills to update (update: default all of them). For tools: the tools to update.
   [Parameter(Position = 1, ValueFromRemainingArguments)]
   [string[]] $Names
 )
@@ -1281,6 +1283,112 @@ function Update-LocalSkills([string[]] $Only) {
   return $failed
 }
 
+# ------------------------------------------------------------------ extras
+# What this machine has that float-ai does not manage: plugins the repository does not list,
+# MCP servers outside manifest/mcp.json, and skill folders that are neither in claude/skills
+# nor in the catalog. Doctor shows them; the extras command and the menu remove the ones chosen.
+
+# The plugins installed for this scope: id -> the scope it was installed with.
+function Get-InstalledPlugins {
+  $installed = Read-Json (Join-Path $PluginsDir 'installed_plugins.json')
+  $out = [ordered]@{}
+  if (-not $installed.Contains('plugins') -or $installed['plugins'] -isnot [System.Collections.IDictionary]) { return $out }
+  foreach ($id in @($installed['plugins'].Keys)) {
+    foreach ($entry in @($installed['plugins'][$id])) {
+      $isDict = $entry -is [System.Collections.IDictionary]
+      $scope = if ($isDict -and $entry.Contains('scope')) { [string] $entry['scope'] } else { 'user' }
+      $here = if ($script:ProjectDir) {
+        $scope -ne 'user' -and $isDict -and $entry.Contains('projectPath') -and ([string] $entry['projectPath']).TrimEnd('\', '/') -eq $script:ProjectDir
+      } else { $scope -eq 'user' }
+      if ($here) { $out[$id] = $scope; break }
+    }
+  }
+  return $out
+}
+
+function Get-Extras {
+  $extras = [System.Collections.Generic.List[object]]::new()
+  $repoPlugins = (Get-RepoSettings)['enabledPlugins']
+  $plugins = Get-InstalledPlugins
+  foreach ($id in @($plugins.Keys | Sort-Object)) {
+    if ($repoPlugins.Contains($id)) { continue }
+    $extras.Add([pscustomobject]@{ Kind = 'plugin'; Name = $id; Scope = $plugins[$id] })
+  }
+  $repoMcp = Get-RepoMcp
+  foreach ($name in @((Get-MachineMcp).Keys | Sort-Object)) {
+    if ($repoMcp.Contains($name)) { continue }
+    $extras.Add([pscustomobject]@{ Kind = 'mcp'; Name = $name; Scope = '' })
+  }
+  # skills/synced holds the Claude app's account skills: never one of these.
+  $managed = @(Get-RepoSkillNames) + @($Catalog | ForEach-Object name) + @('_shared', 'synced')
+  $skills = Join-Path $ClaudeDir 'skills'
+  if (Test-Path -LiteralPath $skills) {
+    foreach ($dir in @(Get-ChildItem -LiteralPath $skills -Directory -Force | Sort-Object Name)) {
+      # Only a folder with its own SKILL.md is a skill; float.json's exclude list keeps one out on purpose.
+      if ($managed -contains $dir.Name -or -not (Test-Path -LiteralPath (Join-Path $dir.FullName 'SKILL.md'))) { continue }
+      if (Test-Excluded "skills/$($dir.Name)/SKILL.md") { continue }
+      $extras.Add([pscustomobject]@{ Kind = 'skill'; Name = $dir.Name; Scope = '' })
+    }
+  }
+  return , $extras.ToArray()
+}
+
+function Get-ExtraKind([string] $Kind) {
+  switch ($Kind) { 'plugin' { T 'Plugins' } 'mcp' { T 'MCP servers' } default { T 'Skills' } }
+}
+
+function Show-Extras {
+  Section 'Not managed by float-ai'
+  $extras = Get-Extras
+  if ($extras.Count -eq 0) { Ok 'nothing: everything here comes from float-ai'; return }
+  foreach ($extra in $extras) { Say ("  {0,-7} {1}" -f $extra.Kind, $extra.Name) }
+  Say "Remove one with: float-ai extras <name>$(Get-ProjectArgument)"
+}
+
+# Removes each named extra: a plugin is uninstalled (its data kept), an MCP server removed,
+# a skill folder moved to the backups. A name may carry its kind: plugin:, mcp: or skill:.
+# Returns how many could not be removed.
+function Remove-Extras([string[]] $Only) {
+  $extras = Get-Extras
+  $failed = 0
+  $backups = $false
+  foreach ($name in $Only) {
+    $kind, $bare = if ($name -match '^(plugin|mcp|skill):(.+)$') { $Matches[1], $Matches[2] } else { '', $name }
+    $found = @($extras | Where-Object { $_.Name -eq $bare -and (-not $kind -or $_.Kind -eq $kind) })
+    if ($found.Count -eq 0) { Warn "$name is not something float-ai leaves unmanaged here (see float-ai extras)"; $failed++; continue }
+    if ($found.Count -gt 1) { Warn "$name is both a $(@($found.Kind) -join ' and a '): name one, such as skill:$bare"; $failed++; continue }
+    $extra = $found[0]
+    if (-not $DryRun -and -not $backups) { Say "Backups go to $BackupDir"; $backups = $true }
+    switch ($extra.Kind) {
+      'plugin' {
+        Backup (Join-Path $ClaudeDir 'settings.json')
+        Invoke-Claude @('plugin', 'uninstall', $extra.Name, '--scope', $extra.Scope, '--keep-data')
+      }
+      'mcp' {
+        $file = Get-McpFile
+        Backup $file
+        if ($script:ProjectDir) {
+          Step "remove $($extra.Name) from .mcp.json"
+          if (-not $DryRun) { $json = Read-Json $file; $json['mcpServers'].Remove($extra.Name); Write-Json $file $json }
+        } else { Invoke-Claude @('mcp', 'remove', $extra.Name, '--scope', 'user') }
+      }
+      'skill' {
+        Step "move skill $($extra.Name) to the backups"
+        if (-not $DryRun) {
+          $target = Join-Path $BackupDir ".claude/skills/$($extra.Name)"
+          New-Item -ItemType Directory -Path (Split-Path -Parent $target) -Force | Out-Null
+          Move-Item -LiteralPath (Join-Path $ClaudeDir "skills/$($extra.Name)") -Destination $target -Force
+        }
+      }
+    }
+    if ($DryRun) { continue }
+    $now = Get-Extras
+    if (@($now | Where-Object { $_.Kind -eq $extra.Kind -and $_.Name -eq $extra.Name }).Count -gt 0) { Warn "$($extra.Kind) $($extra.Name) is still here"; $failed++ }
+    else { Ok "removed $($extra.Kind) $($extra.Name)" }
+  }
+  return $failed
+}
+
 function Show-List {
   $settings = Get-RepoSettings
   Section 'Plugins and mods (manifest/settings.json)'
@@ -1503,6 +1611,13 @@ function Test-All {
     if (Test-PluginInstalled $id) { Ok $id } else { Drift-Note "not installed: $id" }
   }
 
+  # Not differences: things this machine has on its own. Shown so they can be removed on purpose.
+  $extras = Get-Extras
+  if ($extras.Count -gt 0) {
+    Section 'Not managed by float-ai'
+    foreach ($extra in $extras) { Say ((Paint muted "  $($extra.Kind) $($extra.Name)") + ' ' + (Paint faint "(float-ai extras $($extra.Kind):$($extra.Name)$(Get-ProjectArgument))")) }
+  }
+
   if ($script:Drift -eq 0) { Done 'In sync.' } else { Write-Host ''; Write-Host ('  ' + (Paint warn "$($script:Drift) difference(s)." -Bold) + ' ' + (Paint muted "'install' brings the machine to the repo; 'export' brings the repo to the machine.")) }
 }
 
@@ -1608,7 +1723,6 @@ function Add-Header([switch] $Compact) {
   Add-Line ''
   if ($script:Crumbs.Count -eq 0 -and -not $Compact) {
     foreach ($line in $Logo) { Add-Line ('   ' + (Paint-Gradient $line)) }
-    Add-Line ''
     $room = $width - 3 - 2
     $tagText = T 'Your Claude Code setup, on any machine.'
     $badge = Get-ScopeBadge ([Math]::Min([Math]::Max(12, $room - $tagText.Length), [Math]::Max(3, $room - 1)))
@@ -2221,6 +2335,28 @@ function Invoke-ToolsMenu {
   if ($failed -gt 0) { Warn (T '{0} tool(s) could not be updated' @($failed)) } else { Say (T 'Done. Restart Claude Code so it uses the new versions.') }
 }
 
+function Invoke-ExtrasMenu {
+  Show-Page (T 'Remove extras')
+  $extras = Get-Extras
+  if ($extras.Count -eq 0) { Say (T 'Nothing here is outside float-ai.'); return }
+  $options = @(foreach ($extra in $extras) {
+      $detail = switch ($extra.Kind) {
+        'plugin' { T 'Uninstalled with claude plugin uninstall; its data is kept.' }
+        'mcp' { T 'Removed from the MCP servers; the file is backed up first.' }
+        default { T 'Its folder moves to the backups.' }
+      }
+      New-Option "$($extra.Kind):$($extra.Name)" $extra.Name '' $detail (Get-ExtraKind $extra.Kind)
+    })
+  $script:Crumbs = @(T 'Remove extras')
+  try { $chosen = Select-Many (T 'Remove extras') $options @() @(T 'Plugins, MCP servers and skills on this machine that float-ai does not manage. They still use context in every session. Mark the ones to remove.') }
+  finally { $script:Crumbs = @() }
+  if ($null -eq $chosen) { return }
+  Show-Page (T 'Remove extras')
+  if ($chosen.Count -eq 0) { Say (T 'Nothing to remove.'); return }
+  $failed = Remove-Extras $chosen
+  if ($failed -gt 0) { Warn (T '{0} could not be removed' @($failed)) } else { Say (T 'Done. Restart Claude Code so it stops loading them.') }
+}
+
 function Invoke-SkillsMenu {
   Show-Page (T 'Update skills')
   Say (Paint muted (T 'Checking versions...'))
@@ -2269,6 +2405,7 @@ function Invoke-Menu {
       New-Option 'upgrade' (T 'Update float-ai') (T 'get the latest version and reinstall with your choices') '' $keep
       New-Option 'tools' (T 'Update tools') (T 'claude, codegraph, engram, git, node: see versions and update them') '' $keep
       New-Option 'skills' (T 'Update skills') (T 'skills from their own repositories: see commits and update them') '' $keep
+      New-Option 'extras' (T 'Remove extras') (T 'plugins, MCP servers and skills float-ai does not manage') '' $keep
       New-Option 'doctor' (T 'Check') (T 'what differs from your choices') '' $keep
       New-Option 'list' (T 'List everything') (T 'what float-ai can install and what is installed') '' $keep
     )
@@ -2294,6 +2431,7 @@ function Invoke-Menu {
       }
       'tools' { Invoke-ToolsMenu }
       'skills' { Invoke-SkillsMenu }
+      'extras' { Invoke-ExtrasMenu }
       'doctor' { Test-All }
       'export' { Export-All }
       'list' { Show-List }
@@ -2443,6 +2581,7 @@ try {
     'upgrade' { exit (Invoke-Upgrade) }
     'link' { exit (Install-Link) }
     'tools' { if ($Names) { exit ([int] ((Update-Tools $Names) -gt 0)) } else { Show-Tools } }
+    'extras' { if ($Names) { exit ([int] ((Remove-Extras $Names) -gt 0)) } else { Show-Extras } }
     'skills' {
       if (-not $Names) { Show-Skills }
       else { exit ([int] ((Update-LocalSkills $Names) -gt 0)) }
