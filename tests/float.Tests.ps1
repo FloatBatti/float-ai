@@ -425,18 +425,29 @@ Describe 'the console: header, update stars, live install and its summary' {
     Get-Content $live.Log | Should -Contain 'plugin install new@m'
   }
 
-  It 'ends a first install, which also adds the float-ai command, with one summary box' {
-    $first = New-FloatSandbox (Join-Path $TestDrive 'look-first')
+  It 'ends a first install, which also adds the float-ai command, with one summary box (bin on PATH: <onPath>)' -TestCases @(
+    @{ onPath = $true }
+    @{ onPath = $false }
+  ) {
+    $first = New-FloatSandbox (Join-Path $TestDrive "look-first-$onPath")
     Remove-Item -LiteralPath (Join-Path $first.Shim 'float-ai.ps1') -Force
     # No float-ai command anywhere on PATH, as on a machine float-ai was never installed on.
     $sep = [IO.Path]::PathSeparator
-    $path = @($first.Shim) + @($env:PATH -split [regex]::Escape($sep) | Where-Object { $_ -and -not (Get-ChildItem -LiteralPath $_ -Filter 'float-ai*' -ErrorAction SilentlyContinue) })
+    $path = @($first.Shim) + @(if ($onPath) { $first.Bin }) + @($env:PATH -split [regex]::Escape($sep) | Where-Object { $_ -and -not (Get-ChildItem -LiteralPath $_ -Filter 'float-ai*' -ErrorAction SilentlyContinue) })
     $run = Invoke-Float $first @('install', '-SkipPlugins') -Environment @{ FLOAT_LIVE = '1'; FLOAT_COLUMNS = '100'; FLOAT_LINES = '40'; PATH = ($path -join $sep) }
     $run.ExitCode | Should -Be 0 -Because $run.Text
     ([regex]::Matches($run.Text, [regex]::Escape("$([char] 0x2714) Done"))).Count | Should -Be 1 -Because $run.Text
     $summary = Get-Summary $run.Text
     $summary | Should -Match 'Restart Claude Code'
     $summary | Should -Match 'float-ai command'
+    # Every line of the box keeps its right border: a long path wraps instead of being cut.
+    foreach ($line in @($summary -split "`n" | Where-Object { $_ -match [char] 0x2502 })) { $line.TrimEnd() | Should -Match "$([char] 0x2502)$" }
+    $flat = $summary -replace "[\s$([char] 0x2502)]", ''
+    if ($onPath) { $flat | Should -Match 'Openanewterminal' }
+    else {
+      $flat | Should -Match ([regex]::Escape("$($first.Bin)isnotonyourPATH"))
+      $flat | Should -Match ([regex]::Escape("Add$($first.Bin)toyourPATH,orrun"))
+    }
   }
 
   It 'shows no star and keeps working when float.cache.json is not what check-updates writes' -TestCases @(
