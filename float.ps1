@@ -1216,6 +1216,12 @@ function Format-SkillUpdateState($State) {
   return $text
 }
 
+# The -Project argument that keeps a command printed as a hint in this scope ('' in global scope).
+function Get-ProjectArgument {
+  if (-not $script:ProjectDir) { return '' }
+  return " -Project `"$($script:ProjectDir)`""
+}
+
 function Show-Skills {
   Section 'Skills from their repositories (manifest/skills.json)'
   foreach ($entry in $Catalog) {
@@ -1224,7 +1230,7 @@ function Show-Skills {
     $line = "  {0,-16} {1}" -f $state.Name, (Format-SkillUpdateState $state)
     if ($state.Status -in @('update', 'replaced')) { Say (Paint ok $line) } else { Say $line }
   }
-  Say "Update one with: float-ai skills <name>"
+  Say "Update one with: float-ai skills <name>$(Get-ProjectArgument)"
 }
 
 # Installs each named catalog skill at its repository's newest commit, for this machine only:
@@ -1236,6 +1242,8 @@ function Update-LocalSkills([string[]] $Only) {
   foreach ($name in $Only) {
     $entry = $Catalog | Where-Object { $_.name -eq $name } | Select-Object -First 1
     if ($null -eq $entry) { Warn "$name is not a skill in manifest/skills.json"; $failed++; continue }
+    # The catalog's spelling: pins are looked up by it, and case counts there.
+    $name = $entry.name
     if (-not (Test-SkillWanted $entry)) { Warn "$name is not selected: choose it in setup first"; $failed++; continue }
     $state = Get-SkillUpdateState $entry
     if (-not $state.Latest) { Warn "skill $($name): could not reach $($entry.repo)"; $failed++; continue }
@@ -1255,7 +1263,7 @@ function Update-LocalSkills([string[]] $Only) {
     # Pins the repository moved past are dropped; so is a value that is not a list of pins.
     if ($saved -is [System.Collections.IDictionary]) {
       foreach ($key in @($saved.Keys)) {
-        $other = $Catalog | Where-Object { $_.name -eq $key } | Select-Object -First 1
+        $other = $Catalog | Where-Object { $_.name -ceq $key } | Select-Object -First 1
         if ($null -ne $other -and $saved[$key] -is [System.Collections.IDictionary] -and $saved[$key]['base'] -eq $other.ref) { $pins[$key] = $saved[$key] }
       }
     }
@@ -1485,7 +1493,7 @@ function Test-All {
     if ($Offline) { Ok $skill.name; continue }
     $latest = Get-LatestRef $skill.repo
     if ($null -eq $latest) { Warn "skill $($skill.name): could not reach $($skill.repo)" }
-    elseif ($latest -ne $skill.ref) { Write-Host ('    ' + (Paint ok "^ skill $($skill.name): update available $($skill.ref.Substring(0, 7)) -> $($latest.Substring(0, 7))") + ' ' + (Paint muted "(float-ai skills $($skill.name))")) }
+    elseif ($latest -ne $skill.ref) { Write-Host ('    ' + (Paint ok "^ skill $($skill.name): update available $($skill.ref.Substring(0, 7)) -> $($latest.Substring(0, 7))") + ' ' + (Paint muted "(float-ai skills $($skill.name)$(Get-ProjectArgument))")) }
     else { Ok "$($skill.name) (latest)" }
   }
 

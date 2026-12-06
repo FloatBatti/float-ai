@@ -72,7 +72,7 @@ This repository is also my own setup: fork it to change the defaults, the catalo
 | `float-ai skills` | Shows each selected third-party skill: the commit installed and whether its repository has a newer one. `float-ai skills archify` installs the newest commit for this machine only: it is kept in `float.local.json`, so `manifest/skills.json` and your float-ai folder stay clean, until float-ai pins another commit. Also in the menu as **Update skills**. |
 | `./float.ps1 update` | For float-ai maintainers: moves the pinned commits in `manifest/skills.json` to each repository's newest one and installs them. Review with `git diff` and commit. |
 | `./float.ps1 link` | Adds the `float-ai` command to your PATH. Every install already does it when the command is missing. Exits with 3 when the command was written but its folder is not on your PATH, and prints the line to add. |
-| `-Project <folder>` | Makes `setup`, `models`, `install`, `doctor` and `list` work on one project instead of the whole machine, for example `float-ai install -Project .` |
+| `-Project <folder>` | Makes `setup`, `models`, `install`, `doctor`, `list` and `skills` work on one project instead of the whole machine, for example `float-ai install -Project .` |
 | `/inventory` | Inside Claude Code: browse your mods, plugins and skills, see their versions, ask Haiku what one does, and check for and apply skill updates. Keys: `m` `p` `s` switch tabs, `c` checks for updates, `u` updates, `e` explains, `b` goes back. |
 
 ## How it is laid out
