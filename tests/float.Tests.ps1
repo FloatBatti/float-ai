@@ -511,6 +511,27 @@ Describe 'the console: header, update stars, live install and its summary' {
     $cache | Should -Not -Exist
   }
 
+  It 'forgets the saved check after an update chosen in the menu, so the menu drops its star' {
+    Write-TestJson $cache ([ordered]@{ checked = (Get-Date).ToUniversalTime().ToString('o'); scope = ''; floatAi = [ordered]@{ behind = 0 }; tools = @(); skills = @('demo') })
+    # Main menu: Update skills; mark demo; update; back to the menu; quit.
+    $keys = Join-Keys @('Down', 4, 'Enter', 'Space', 'Enter', 'Enter', 'Escape')
+    $run = Invoke-Float $sb -Environment @{ FLOAT_KEYS = $keys; FLOAT_LINES = '31'; FLOAT_COLUMNS = '100' }
+    $run.ExitCode | Should -Be 0 -Because $run.Text
+    $run.Text | Should -Match 'Restart Claude Code so it loads the new skills'
+    $cache | Should -Not -Exist
+    $frames = Get-MenuFrames $run.Text
+    ($frames[0] -join "`n") | Should -Match "Update skills\s+$star 1 update"
+    ($frames[-1] -join "`n") | Should -Not -Match $star
+  }
+
+  It 'keeps the saved check when an update from the command line fails' {
+    Write-TestJson $cache ([ordered]@{ checked = (Get-Date).ToUniversalTime().ToString('o'); scope = ''; floatAi = [ordered]@{ behind = 2 }; tools = @(); skills = @() })
+    # The sandbox's repository follows no remote branch, so the pull cannot run.
+    $run = Invoke-Float $sb @('upgrade')
+    $run.ExitCode | Should -Be 1 -Because $run.Text
+    $cache | Should -Exist
+  }
+
   It 'keeps the plain listing when the output is not a terminal' {
     $run = Invoke-Float $sb @('install', '-SkipPlugins')
     $run.ExitCode | Should -Be 0 -Because $run.Text

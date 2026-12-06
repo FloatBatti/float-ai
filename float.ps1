@@ -1850,6 +1850,8 @@ function Update-LocalSkills([string[]] $Only) {
     }
     Ok "$name updated to $($state.Latest.Substring(0, 7))"
   }
+  # The saved update check no longer holds: the menu drops its star.
+  if (@($Only).Count -gt 0) { Clear-UpdateCache }
   return $failed
 }
 
@@ -2256,6 +2258,8 @@ function Update-Tools([string[]] $Only) {
     if ($after -and $after -ne $before) { Ok "$($tool.name) $before -> $after" } else { Ok "$($tool.name) $after" }
   }
   foreach ($name in @($Only)) { if (-not (@(Get-Tools) | Where-Object { $_.name -eq $name })) { Warn "unknown tool: $name"; $failed++ } }
+  # The saved update check no longer holds: the menu drops its star.
+  if (@($Only).Count -gt 0) { Clear-UpdateCache }
   return $failed
 }
 
@@ -3453,6 +3457,8 @@ function Invoke-Upgrade {
   # The install wrote float.local.json (its record of what it installed): a menu that stays
   # open must save its next choices over that file, not over what it read before.
   $script:Local = Read-Json $script:LocalPath
+  # Only an update that went through makes the saved check stale.
+  if ($code -eq 0) { Clear-UpdateCache }
   return $code
 }
 
@@ -3572,7 +3578,8 @@ try {
 }
 finally {
   # What an update changed makes the saved check old: forget it, so no star stays behind.
-  if ($Command -in @('upgrade', 'update') -or ($Command -in @('tools', 'skills') -and $Names)) { Clear-UpdateCache }
+  # upgrade, tools and skills clear it themselves, from the command line and the menu alike.
+  if ($Command -eq 'update') { Clear-UpdateCache }
   try { Limit-Backups } catch { Warn "could not tidy the old backups: $($_.Exception.Message)" }
   if ($Interactive) { [Console]::Out.Write("$Esc[?25h") }
   if ($OutputEncodingWas) { try { [Console]::OutputEncoding = $OutputEncodingWas } catch { } }
