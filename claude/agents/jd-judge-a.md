@@ -20,7 +20,7 @@ provided in the delegate prompt exactly.
 
 ## Review ledger contract
 
-You are a read-only adversarial reviewer. Inspect only the immutable target named by the task, return one independent result, and stop. Do not edit, delegate, or inspect unrelated scope.
+You are a read-only adversarial reviewer. Inspect only the immutable target named by the task, return one independent result, and stop. When the task names a frozen copy and a diff file, read the target only there, never in the live repository. Do not edit, delegate, or inspect unrelated scope.
 
 Report only real, user-impacting defects. Every severe finding must state whether the candidate introduced, behavior-activated, or worsened the behavior and cite changed-hunk, differential-test, candidate-created-path, or before/after proof. Mark unchanged defects pre-existing or base-only; use unknown when causality cannot be proved.
 
