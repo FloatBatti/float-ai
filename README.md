@@ -93,7 +93,7 @@ This repository is also my own setup: fork it to change the defaults, the catalo
 | `float-ai setup` | Goes straight to the nine setup steps. |
 | `float-ai upgrade` | Updates float-ai (`git pull`) and reinstalls it with your choices. Also in the menu as **Update float-ai**. |
 | `./float.ps1 models` | Changes the subagents' models: a preset, or a model and effort per agent. |
-| `./float.ps1 install` | Makes this machine match your choices, without the menu. Backs up every file it replaces under `~/.claude/backups/`, keeping the 10 newest float-ai backups there and the first one. It points out the plugins and MCP servers it installed that the repository no longer lists (`doctor` counts them as differences). `-DryRun` previews it, `-Prune` also deletes managed files the repository no longer has and removes those plugins and servers, after a backup, `-SkipPlugins` leaves plugins alone. |
+| `./float.ps1 install` | Makes this machine match your choices, without the menu. Backs up every file it replaces under `~/.claude/backups/`, keeping the 10 newest float-ai backups there and the first one. It points out the plugins, MCP servers and skills it installed that the repository no longer lists (`doctor` counts them as differences). `-DryRun` previews it, `-Prune` also deletes managed files the repository no longer has and removes those plugins, servers and skills, after a backup, `-SkipPlugins` leaves plugins alone. Skill folders float-ai did not install, such as your own, are never pruned: `float-ai extras` lists them. |
 | `float-ai backups` | Lists float-ai's backup folders, newest first, with the full path of every `.md` file each holds (`CLAUDE.md`, output styles, agents, skills), and marks the first one, which is always kept. Also in the menu under **CLAUDE.md and backups**. |
 | `float-ai optimize` | Asks Claude (`claude -p`) to say your own part of `CLAUDE.md` in fewer words and to name the rules in it that contradict float-ai's. **It uses your Claude account's usage**, and says so before it calls Claude. It shows the changes in order and replaces your part only if you answer `y`, after a backup; float-ai's section is never changed. Claude runs with no tools and no MCP servers, so it can only answer. `-DryRun` calls nothing. Also in the menu under **CLAUDE.md and backups**. |
 | `./float.ps1 doctor` | Reports what differs between your choices and this machine: files, settings, MCP servers, subagent models, plugins, missing tools. Changes nothing. |
@@ -124,7 +124,7 @@ This repository is also my own setup: fork it to change the defaults, the catalo
 | `locales/` | Menu translations: `es.json` maps each English text to Spanish |
 | `tests/` | The Pester tests for `float.ps1`, and `Compare-Output.ps1` |
 | `float.json` | Which files and settings float-ai manages, and the descriptions the menu shows |
-| `float.local.json` | Your choices from the menu, and the plugins and MCP servers float-ai installed (`installed`; the first record also counts the ones the repository asks for that were already here). Not committed |
+| `float.local.json` | Your choices from the menu, and the plugins, MCP servers and skills float-ai installed (`installed`; the first record also counts the ones the repository asks for that were already here). Not committed |
 
 Settings are merged, not replaced: float-ai only touches the keys listed in `float.json`, and keeps plugins and marketplaces the machine has beyond the repository's. Paths are stored as `{{HOME}}` and `{{WORKSPACE}}`, so the repository works under any user name and folder.
 
