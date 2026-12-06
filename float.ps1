@@ -44,6 +44,12 @@
   update   For float-ai maintainers: moves catalog skills (manifest/skills.json) to their
            repository's latest commit and installs them. Review the new refs with git diff.
   upgrade  Pulls the latest float-ai (git pull --ff-only) and installs it with your choices.
+  check-updates
+           Saves which of float-ai, its tools and the selected skills have something newer
+           (float.cache.json, not committed). The menu runs it in the background when the
+           saved answer is older than 6 hours, and stars what has an update. -Offline asks
+           only the skills' repositories. FLOAT_NO_UPDATE_CHECK=1 keeps the menu from
+           running it.
   link     Adds a float-ai command to your PATH, so the menu opens from any folder.
 
   -Project <folder> works on one project instead of the whole machine: files go to
@@ -64,7 +70,7 @@
 [CmdletBinding()]
 param(
   [Parameter(Position = 0)]
-  [ValidateSet('', 'setup', 'models', 'install', 'export', 'doctor', 'list', 'update', 'upgrade', 'link', 'tools', 'skills', 'extras', 'backups', 'optimize')]
+  [ValidateSet('', 'setup', 'models', 'install', 'export', 'doctor', 'list', 'update', 'upgrade', 'link', 'tools', 'skills', 'extras', 'backups', 'optimize', 'check-updates')]
   [string] $Command = '',
   # Show what install would change, and change nothing.
   [switch] $DryRun,
@@ -2119,11 +2125,24 @@ function Test-All {
 $script:KeyQueue = [System.Collections.Generic.Queue[string]]::new()
 if ($env:FLOAT_KEYS) { foreach ($key in $env:FLOAT_KEYS.Split(',')) { $script:KeyQueue.Enqueue($key.Trim()) } }
 $script:Scripted = $script:KeyQueue.Count -gt 0
+# Set while the menu waits for the background update check's answer (Start-UpdateCheck),
+# which is started once per run at most.
+$script:WatchCache = $false
+$script:CheckStarted = $false
 
 function Read-MenuKey {
   if ($script:Scripted) {
     if ($script:KeyQueue.Count -eq 0) { throw 'FLOAT_KEYS ran out of keys' }
     return $script:KeyQueue.Dequeue()
+  }
+  # While the background update check runs, look for its answer between keys.
+  if ($script:WatchCache) {
+    while (-not [Console]::KeyAvailable) {
+      Start-Sleep -Milliseconds 150
+      $before = $script:CacheStamp
+      [void] (Get-UpdateCache)
+      if ($script:CacheStamp -ne $before) { $script:WatchCache = $false; return 'Refresh' }
+    }
   }
   $key = [Console]::ReadKey($true)
   switch ($key.Key) {
@@ -2140,8 +2159,9 @@ function Read-MenuKey {
   return ''
 }
 
-function New-Option([string] $Value, [string] $Label, [string] $Hint = '', [string] $Detail = '', [string] $Group = '') {
-  return [pscustomobject]@{ Value = $Value; Label = $Label; Hint = $Hint; Detail = $Detail; Group = $Group }
+# $Badge: a short colored mark drawn after the label, such as an update star.
+function New-Option([string] $Value, [string] $Label, [string] $Hint = '', [string] $Detail = '', [string] $Group = '', [string] $Badge = '') {
+  return [pscustomobject]@{ Value = $Value; Label = $Label; Hint = $Hint; Detail = $Detail; Group = $Group; Badge = $Badge }
 }
 
 # Setup's progress, shown above each of its screens: @(step, total), or $null outside setup.
@@ -2192,10 +2212,131 @@ function Clear-Screen {
 }
 
 $Logo = @(
-  '┌─┐┬  ┌─┐┌─┐┌┬┐  ┌─┐┬'
-  '├┤ │  │ │├─┤ │ ──├─┤│'
-  '└  ┴─┘└─┘┴ ┴ ┴   ┴ ┴┴'
+  '█▀▀ █   █▀█ ▄▀█ ▀█▀ ▄▄ ▄▀█ █'
+  '█▀  █▄▄ █▄█ █▀█  █     █▀█ █'
 )
+
+# This checkout's branch and commit, as "main @ 778a520", or '' when it is not a git checkout.
+$script:Version = $null
+function Get-FloatVersion {
+  if ($null -ne $script:Version) { return $script:Version }
+  $script:Version = ''
+  if (Test-Path -LiteralPath (Join-Path $Root '.git')) {
+    $commit = "$(& git -C $Root rev-parse --short HEAD 2>$null)".Trim()
+    $branch = "$(& git -C $Root rev-parse --abbrev-ref HEAD 2>$null)".Trim()
+    if ($commit) { $script:Version = if ($branch -and $branch -ne 'HEAD') { "$branch @ $commit" } else { "@ $commit" } }
+  }
+  return $script:Version
+}
+
+# $Left and $Right on one line $Width wide, $Right flush right. $Right is left out when both
+# do not fit, and $Left is then cut (losing its colors) if it alone does not.
+function Join-Row([string] $Left, [string] $Right, [int] $Width) {
+  $gap = $Width - (Get-VisibleLength $Left) - (Get-VisibleLength $Right)
+  if ($Right -and $gap -ge 2) { return $Left + (' ' * $gap) + $Right }
+  if ((Get-VisibleLength $Left) -le $Width) { return $Left }
+  return Paint muted (Limit-Text ($Left -replace "$Esc\[[0-9;]*m", '') $Width)
+}
+
+# ------------------------------------------------------------------ update check
+# check-updates asks git, the tools' sources and the skills' repositories what is newer, and
+# saves the answer in float.cache.json (not committed). The menu starts it in the background
+# when the saved answer is missing or older than $CheckEvery, and draws again when it lands.
+
+$CachePath = Join-Path $Root 'float.cache.json'
+$CheckEvery = [TimeSpan]::FromHours(6)
+$script:CacheRead = $null
+$script:CacheStamp = [datetime]::MinValue
+
+# The saved answer, read again only when the file changed; $null when there is none.
+function Get-UpdateCache {
+  if (-not (Test-Path -LiteralPath $CachePath)) { $script:CacheRead = $null; return $null }
+  $stamp = (Get-Item -LiteralPath $CachePath).LastWriteTimeUtc
+  if ($stamp -ne $script:CacheStamp) {
+    $script:CacheStamp = $stamp
+    $script:CacheRead = try { Read-Json $CachePath } catch { $null }
+  }
+  return $script:CacheRead
+}
+
+# What the saved answer says about one kind: 'floatAi' (commits behind, or $null), 'tools'
+# or 'skills' (names; skills only when the answer was for this scope).
+function Get-CachedUpdates([string] $Kind) {
+  $cache = Get-UpdateCache
+  if ($null -eq $cache -or -not $cache.Contains($Kind)) { return $null }
+  if ($Kind -eq 'floatAi') { $behind = $cache['floatAi']['behind']; return $(if ($behind -is [ValueType]) { [int] $behind } else { $null }) }
+  if ($Kind -eq 'skills' -and [string] $cache['scope'] -ne [string] $script:ProjectDir) { return $null }
+  return , @($cache[$Kind] | Where-Object { $_ -is [string] })
+}
+
+# The header's word on float-ai itself: up to date, an update, or '' when nobody checked yet.
+function Get-UpdateStatus {
+  $behind = Get-CachedUpdates 'floatAi'
+  if ($null -eq $behind) { return '' }
+  if ($behind -gt 0) { return Paint warn "$([char] 0x2605) $(T 'update available')" }
+  return Paint ok "$([char] 0x2713) $(T 'up to date')"
+}
+
+# The star a main-menu option gets when the saved answer has something for it, else ''.
+function Get-UpdateBadge([string] $Kind) {
+  $found = Get-CachedUpdates $Kind
+  if ($Kind -eq 'floatAi') { return $(if ($found -gt 0) { Paint warn "$([char] 0x2605) $(T 'new version')" } else { '' }) }
+  $count = @($found).Count
+  if ($null -eq $found -or $count -eq 0) { return '' }
+  return Paint warn "$([char] 0x2605) $(if ($count -eq 1) { T '{0} update' @($count) } else { T '{0} updates' @($count) })"
+}
+
+# check-updates: what is newer, saved for the menu. -Offline asks only the skills' repositories.
+function Save-UpdateCheck {
+  $behind = $null
+  if (-not $Offline -and (Test-Path -LiteralPath (Join-Path $Root '.git')) -and (Test-Tool 'git')) {
+    & git -C $Root fetch -q 2>$null
+    if ($LASTEXITCODE -eq 0) {
+      $count = "$(& git -C $Root rev-list --count 'HEAD..@{u}' 2>$null)".Trim()
+      if ($LASTEXITCODE -eq 0 -and $count -match '^\d+$') { $behind = [int] $count }
+    }
+  }
+  $tools = @(if (-not $Offline) { foreach ($tool in Get-Tools) { if ((Get-ToolState $tool).Status -eq 'update') { $tool.name } } })
+  $skills = @(foreach ($entry in $Catalog) {
+      if (-not (Test-SkillWanted $entry)) { continue }
+      $state = Get-SkillUpdateState $entry
+      if ($state.Status -in @('update', 'replaced')) { $state.Name }
+    })
+  Write-Json $CachePath ([ordered]@{
+      checked = (Get-Date).ToUniversalTime().ToString('o')
+      scope = [string] $script:ProjectDir
+      floatAi = [ordered]@{ behind = $behind }
+      tools = [string[]] $tools
+      skills = [string[]] $skills
+    })
+}
+
+# Starts check-updates in the background when the saved answer is missing or old, and returns
+# whether the menu should watch for it. Never with scripted keys or FLOAT_NO_UPDATE_CHECK set.
+function Start-UpdateCheck {
+  if ($script:CheckStarted -or $script:Scripted -or [Console]::IsOutputRedirected -or [Console]::IsInputRedirected -or $env:FLOAT_NO_UPDATE_CHECK) { return $script:WatchCache }
+  $cache = Get-UpdateCache
+  $checked = [datetime]::MinValue
+  if ($null -ne $cache -and [datetime]::TryParse([string] $cache['checked'], [Globalization.CultureInfo]::InvariantCulture, [Globalization.DateTimeStyles]::RoundtripKind, [ref] $checked) -and
+    [string] $cache['scope'] -eq [string] $script:ProjectDir -and (Get-Date).ToUniversalTime() - $checked.ToUniversalTime() -lt $CheckEvery) { return $false }
+  try {
+    $start = [Diagnostics.ProcessStartInfo]::new((Get-Process -Id $PID).Path)
+    $arguments = @('-NoProfile', '-NonInteractive', '-File', (Join-Path $Root 'float.ps1'), 'check-updates')
+    if ($script:ProjectDir) { $arguments += @('-Project', $script:ProjectDir) }
+    foreach ($argument in $arguments) { $start.ArgumentList.Add($argument) }
+    # Its own input and output, so it never reads the keys or draws over the menu.
+    $start.UseShellExecute = $false
+    $start.CreateNoWindow = $true
+    $start.RedirectStandardInput = $true
+    $start.RedirectStandardOutput = $true
+    $start.RedirectStandardError = $true
+    $process = [Diagnostics.Process]::Start($start)
+    $process.StandardInput.Close()
+    $script:CheckStarted = $true
+    return $true
+  }
+  catch { return $false }
+}
 
 # The scope, shown at the right of the header, cut to $Width visible characters (0: whole).
 function Get-ScopeBadge([int] $Width = 0) {
@@ -2211,14 +2352,29 @@ function Get-ScopeBadge([int] $Width = 0) {
 function Add-Header([switch] $Compact) {
   $width = Get-ScreenWidth
   Add-Line ''
-  if ($script:Crumbs.Count -eq 0 -and -not $Compact) {
-    foreach ($line in $Logo) { Add-Line ('   ' + (Paint-Gradient $line)) }
-    $room = $width - 3 - 2
+  # The logo's frame: a double border, as wide as the window, with room inside for the logo.
+  $inner = $width - 2 - 4
+  if ($script:Crumbs.Count -eq 0 -and -not $Compact -and $inner -ge $Logo[0].Length) {
+    $edge = [string] [char] 0x2550
+    $side = Paint accent ([string] [char] 0x2551)
+    $status = Get-UpdateStatus
     $tagText = T 'Your Claude Code setup, on any machine.'
-    $badge = Get-ScopeBadge ([Math]::Min([Math]::Max(12, $room - $tagText.Length), [Math]::Max(3, $room - 1)))
-    $tag = Paint muted (Limit-Text $tagText ([Math]::Max(1, $room - (Get-VisibleLength $badge))))
-    $gap = [Math]::Max(2, $width - 3 - (Get-VisibleLength $tag) - (Get-VisibleLength $badge))
-    Add-Line ('   ' + $tag + (' ' * $gap) + $badge)
+    # The scope (and whether float-ai is up to date) gets what the tagline leaves, at least 12.
+    $right = if ($status) { $status } else { '' }
+    $room = $inner - $(if ($right) { (Get-VisibleLength $right) + 2 } else { 0 })
+    $badge = Get-ScopeBadge ([Math]::Min([Math]::Max(12, $room - $tagText.Length - 2), [Math]::Max(3, $room)))
+    $right = if ($right) { "$badge  $right" } else { $badge }
+    if ((Get-VisibleLength $right) -gt $inner) { $right = $badge }
+    $tag = Paint muted (Limit-Text $tagText ([Math]::Max(1, $inner - (Get-VisibleLength $right) - 2)))
+    $rows = @(
+      (Paint-Gradient $Logo[0])
+      (Join-Row (Paint-Gradient $Logo[1]) (Paint faint (Get-FloatVersion)) $inner)
+      (Join-Row $tag $right $inner)
+    )
+    Add-Line ('  ' + (Paint accent ([string] [char] 0x2554 + $edge * ($inner + 2) + [char] 0x2557)))
+    foreach ($row in $rows) { Add-Line ("  $side $row$(' ' * [Math]::Max(0, $inner - (Get-VisibleLength $row))) $side") }
+    Add-Line ('  ' + (Paint accent ([string] [char] 0x255A + $edge * ($inner + 2) + [char] 0x255D)))
+    return
   } else {
     $room = $width - 2 - 2
     $left = (Paint accent ([string] [char] 0x25C6)) + ' ' + (Paint text 'float-ai' -Bold)
@@ -2445,10 +2601,12 @@ function Show-Menu([string] $Title, [string[]] $Intro, [object[]] $Options, [int
     if ($null -ne $Checked) {
       $box = if ($Checked.Contains($option.Value)) { (Paint ok ([string] [char] 0x25C9)) + ' ' } else { (Paint faint ([string] [char] 0x25CB)) + ' ' }
     }
-    # The label is cut to what the bar, the mark and its padding leave.
-    $text = Limit-Text $option.Label ($width - 4 - (Get-VisibleLength $box) - 2)
+    # The label is cut to what the bar, the mark, its padding and the badge leave; the badge
+    # is left out when the label alone barely fits.
+    $badge = if ($option.Badge -and (Get-VisibleLength $option.Badge) + 2 -le $width - 4 - (Get-VisibleLength $box) - 2 - [Math]::Min(12, $option.Label.Length)) { $option.Badge } else { '' }
+    $text = Limit-Text $option.Label ($width - 4 - (Get-VisibleLength $box) - 2 - $(if ($badge) { (Get-VisibleLength $badge) + 2 } else { 0 }))
     $label = if ($focused) { Paint text " $text " -Bold -Back selection } else { Paint text " $text " }
-    Add-Line ("  $bar $box$label")
+    Add-Line ("  $bar $box$label$(if ($badge) { "  $badge" })")
     if ($option.Hint -and ($allHints -or $focused)) {
       $indent = if ($null -ne $Checked) { '      ' } else { '    ' }
       $hint = Limit-Text $option.Hint ($width - $indent.Length - 4)
@@ -2461,8 +2619,9 @@ function Show-Menu([string] $Title, [string[]] $Intro, [object[]] $Options, [int
   Show-Frame
 }
 
-# One choice. Returns the chosen option's Value, or $null on esc.
-function Select-One([string] $Title, [object[]] $Options, [string] $Current, [string[]] $Intro = @()) {
+# One choice. Returns the chosen option's Value, or $null on esc. $Rebuild, when given, makes
+# the options again when the background update check lands (Read-MenuKey says 'Refresh').
+function Select-One([string] $Title, [object[]] $Options, [string] $Current, [string[]] $Intro = @(), [scriptblock] $Rebuild = $null) {
   $index = [Math]::Max(0, [array]::IndexOf([string[]] @($Options | ForEach-Object Value), $Current))
   while ($true) {
     Show-Menu $Title $Intro $Options $index $null @("$([char]0x2191)$([char]0x2193)", 'move', 'enter', 'choose', 'esc', 'back')
@@ -2471,6 +2630,13 @@ function Select-One([string] $Title, [object[]] $Options, [string] $Current, [st
       'Down' { $index = ($index + 1) % $Options.Count }
       'Enter' { return $Options[$index].Value }
       'Escape' { return $null }
+      'Refresh' {
+        if ($Rebuild) {
+          $value = $Options[$index].Value
+          $Options = @(& $Rebuild)
+          $index = [Math]::Max(0, [array]::IndexOf([string[]] @($Options | ForEach-Object Value), $value))
+        }
+      }
     }
   }
 }
@@ -2903,29 +3069,36 @@ function Confirm-Language {
   [void] (Select-Language)
 }
 
+# The main menu's options, with an update star where the saved update check found one.
+function Get-MainOptions {
+  $setUp = T 'Set up'
+  $keep = T 'Keep up to date'
+  $more = T 'More'
+  $options = @(
+    New-Option 'setup' (T 'Set up') (T 'choose where, persona, components, plugins, skills and models, then install') '' $setUp
+    New-Option 'models' (T 'Subagent models') (T 'a preset, or a model and effort per agent') '' $setUp
+    New-Option 'upgrade' (T 'Update float-ai') (T 'get the latest version and reinstall with your choices') '' $keep (Get-UpdateBadge 'floatAi')
+    New-Option 'tools' (T 'Update tools') (T 'claude, codegraph, engram, git, node: see versions and update them') '' $keep (Get-UpdateBadge 'tools')
+    New-Option 'skills' (T 'Update skills') (T 'skills from their own repositories: see commits and update them') '' $keep (Get-UpdateBadge 'skills')
+    New-Option 'extras' (T 'Remove extras') (T 'plugins, MCP servers and skills float-ai does not manage') '' $keep
+    New-Option 'doctor' (T 'Check') (T 'what differs from your choices') '' $keep
+    New-Option 'list' (T 'List everything') (T 'what float-ai can install and what is installed') '' $keep
+  )
+  $options += New-Option 'claudemd' (T 'CLAUDE.md and backups') (T 'see the .md backups, or tighten your own rules with Claude') '' $more
+  if (-not $script:ProjectDir) { $options += New-Option 'export' (T "Save this machine's changes") (T 'copy them into the repository, then review with git diff') '' $more }
+  if ($script:ProjectDir) { $options += New-Option 'global' (T 'Switch to global') (T 'work on the setup for every project') '' $more }
+  elseif ($StartDir -ne $Root -and -not (Test-HomeFolder $StartDir)) { $options += New-Option 'project' (T 'Switch to this project') (Format-Home $StartDir) '' $more }
+  if (-not (Test-Tool 'float-ai')) { $options += New-Option 'link' (T 'Add the float-ai command') (T 'open this menu from any folder by typing float-ai') '' $more }
+  $options += New-Option 'language' 'Language / Idioma' $(if ($script:Language -eq 'es') { 'Español' } else { 'English' }) '' $more
+  $options += New-Option 'quit' (T 'Quit') '' '' $more
+  return , $options
+}
+
 function Invoke-Menu {
   while ($true) {
-    $setUp = T 'Set up'
-    $keep = T 'Keep up to date'
-    $more = T 'More'
-    $options = @(
-      New-Option 'setup' (T 'Set up') (T 'choose where, persona, components, plugins, skills and models, then install') '' $setUp
-      New-Option 'models' (T 'Subagent models') (T 'a preset, or a model and effort per agent') '' $setUp
-      New-Option 'upgrade' (T 'Update float-ai') (T 'get the latest version and reinstall with your choices') '' $keep
-      New-Option 'tools' (T 'Update tools') (T 'claude, codegraph, engram, git, node: see versions and update them') '' $keep
-      New-Option 'skills' (T 'Update skills') (T 'skills from their own repositories: see commits and update them') '' $keep
-      New-Option 'extras' (T 'Remove extras') (T 'plugins, MCP servers and skills float-ai does not manage') '' $keep
-      New-Option 'doctor' (T 'Check') (T 'what differs from your choices') '' $keep
-      New-Option 'list' (T 'List everything') (T 'what float-ai can install and what is installed') '' $keep
-    )
-    $options += New-Option 'claudemd' (T 'CLAUDE.md and backups') (T 'see the .md backups, or tighten your own rules with Claude') '' $more
-    if (-not $script:ProjectDir) { $options += New-Option 'export' (T "Save this machine's changes") (T 'copy them into the repository, then review with git diff') '' $more }
-    if ($script:ProjectDir) { $options += New-Option 'global' (T 'Switch to global') (T 'work on the setup for every project') '' $more }
-    elseif ($StartDir -ne $Root -and -not (Test-HomeFolder $StartDir)) { $options += New-Option 'project' (T 'Switch to this project') (Format-Home $StartDir) '' $more }
-    if (-not (Test-Tool 'float-ai')) { $options += New-Option 'link' (T 'Add the float-ai command') (T 'open this menu from any folder by typing float-ai') '' $more }
-    $options += New-Option 'language' 'Language / Idioma' $(if ($script:Language -eq 'es') { 'Español' } else { 'English' }) '' $more
-    $options += New-Option 'quit' (T 'Quit') '' '' $more
-    $choice = Select-One (T 'What do you want to do?') $options 'setup'
+    $script:WatchCache = Start-UpdateCheck
+    $options = Get-MainOptions
+    $choice = Select-One (T 'What do you want to do?') $options 'setup' @() { Get-MainOptions }
     if ($null -eq $choice -or $choice -eq 'quit') { return }
     if ($choice -eq 'language') { [void] (Select-Language); continue }
     if ($choice -eq 'project') { Set-Scope $StartDir; continue }
@@ -3096,6 +3269,7 @@ try {
     'list' { Show-List }
     'backups' { Show-Backups }
     'optimize' { exit (Invoke-Optimize) }
+    'check-updates' { try { Save-UpdateCheck } catch { exit 1 } }
     'update' { if (-not $DryRun) { Say "Backups go to $BackupDir" }; Update-Skills }
     'upgrade' { exit (Invoke-Upgrade) }
     'link' { exit (Install-Link) }
