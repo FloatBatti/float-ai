@@ -75,22 +75,43 @@ type Run = { argv: readonly string[]; cwd: string | undefined }
 // The engine hands paths over in the platform's own spelling.
 const norm = (path: string) => path.replace(/\\/g, '/')
 
-function engine(on: Parameters<TestBody>[1], asks: Ask[], store: Map<string, unknown>, runs: Run[] = []) {
+type Setup = {
+  files: Record<string, string>
+  dirs: Record<string, string[]>
+  /** What `float.ps1 skills` does to the fake setup; returns its exit code. */
+  onUpdate?: (files: Record<string, string>) => number
+}
+
+function engine(
+  on: Parameters<TestBody>[1],
+  asks: Ask[],
+  store: Map<string, unknown>,
+  runs: Run[] = [],
+  setup: Setup = { files: { ...FILES }, dirs: { ...DIRS } },
+) {
+  const { files, dirs } = setup
   on('process.run', (_, e) => {
     runs.push({ argv: e.argv, cwd: e.init?.cwd })
-    const stdout = e.argv[1] === 'ls-remote' ? `${NEW}\tHEAD\n` : 'updated\n'
-    return { value: { exitCode: 0, stdout, stderr: '', isStdoutTruncated: false, isStderrTruncated: false } }
+    const exitCode = e.argv[0] === 'pwsh' && setup.onUpdate ? setup.onUpdate(files) : 0
+    // float.ps1 prints its warnings with the rest of its output, last.
+    const stdout =
+      e.argv[1] === 'ls-remote'
+        ? `${NEW}\tHEAD\n`
+        : exitCode === 0
+          ? 'updated\n'
+          : 'updated anatomy\n! could not reach https://github.com/someone/archify.git\n'
+    return { value: { exitCode, stdout, stderr: '', isStdoutTruncated: false, isStderrTruncated: false } }
   })
   on('ui.toast', () => ({ value: undefined }))
   on('env.get', (_, e) => ({ value: e.name === 'USERPROFILE' ? 'C:\\Users\\me' : undefined }))
   on('fs.read', (_, e) => {
-    const text = FILES[norm(e.path)]
+    const text = files[norm(e.path)]
     if (text === undefined) throw new Error(`ENOENT ${e.path}`)
     return { value: text }
   })
-  on('fs.exists', (_, e) => ({ value: norm(e.path) in FILES }))
+  on('fs.exists', (_, e) => ({ value: norm(e.path) in files }))
   on('fs.list', (_, e) => {
-    const names = DIRS[norm(e.path)]
+    const names = dirs[norm(e.path)]
     if (names === undefined) throw new Error(`ENOENT ${e.path}`)
     return { value: names.map(name => ({ name, kind: 'dir' as const, size: 0, mtimeMs: 0, isLink: false })) }
   })
@@ -178,6 +199,46 @@ for (const surface of ['terminal', 'desktop'] as const) {
     ])
     expect(call?.cwd).toBe('C:/Users/me/Documents/float-ai')
     expect(await ui.find({ type: 'Text', text: /Up to date/ })).toBeDefined()
+    await ui.unmount()
+  })
+
+  test(`a failed update marks only the skills it did not update (${surface})`, async ($, on) => {
+    const runs: Run[] = []
+    // A second float-ai skill, from another repository, installed by the same checkout.
+    const files: Record<string, string> = {
+      ...FILES,
+      [`${CLAUDE}/skills/archify/SKILL.md`]: '---\nname: archify\ndescription: Diagrams\n---\n',
+      [`${CLAUDE}/skills/archify/.float-source.json`]: JSON.stringify({
+        repo: 'https://github.com/someone/archify.git',
+        path: '',
+        ref: OLD,
+        workspace: 'C:/Users/me/Documents/float-ai',
+      }),
+    }
+    const dirs = { ...DIRS, [`${CLAUDE}/skills`]: ['my-skill', 'anatomy', 'archify'] }
+    // float.ps1 skills updates anatomy, cannot reach archify's repository, and exits 1.
+    const onUpdate = (now: Record<string, string>) => {
+      const path = `${CLAUDE}/skills/anatomy/.float-source.json`
+      now[path] = JSON.stringify({ ...(JSON.parse(now[path]!) as Record<string, string>), ref: NEW })
+      return 1
+    }
+    engine(on, [], new Map(), runs, { files, dirs, onUpdate })
+    await $.command.run(RUN)
+
+    const ui = await $.ui.mount(PANE(surface))
+    await ui.press({ key: 'tab-skill' })
+    await ui.press({ key: 'check' })
+    expect((await ui.find({ key: 'update-all' }))?.text).toBe('Update 2')
+    await ui.press({ key: 'update-all' })
+    // One run for both, as they share the checkout that installed them.
+    expect(runs.filter(one => one.argv[0] === 'pwsh').map(one => one.argv.slice(5))).toEqual([['skills', 'anatomy', 'archify']])
+
+    await ui.press({ key: 'skill:anatomy@user' })
+    expect(await ui.find({ type: 'Text', text: /Up to date/ })).toBeDefined()
+    expect(await ui.find({ type: 'Text', text: /float\.ps1 skills failed/ })).toBeUndefined()
+    await ui.press({ key: 'back' })
+    await ui.press({ key: 'skill:archify@user' })
+    expect(await ui.find({ type: 'Text', text: /float\.ps1 skills failed: ! could not reach/ })).toBeDefined()
     await ui.unmount()
   })
 }

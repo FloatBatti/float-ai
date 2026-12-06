@@ -256,6 +256,7 @@ async function runUpdate($: EngineInterface, chosen: Item[]) {
     const list = byWorkspace.get(one.source!.workspace) ?? []
     byWorkspace.set(one.source!.workspace, [...list, one])
   }
+  let updated = 0
   for (const [workspace, group] of byWorkspace) {
     const ids = group.map(one => one.id)
     await setUpdate($, ids, { status: 'updating' })
@@ -267,13 +268,30 @@ async function runUpdate($: EngineInterface, chosen: Item[]) {
       .catch((error: unknown) => ({ exitCode: 1, stdout: '', stderr: String(error) }))
     if (run.exitCode === 0) {
       await setUpdate($, ids, { status: 'current' })
-    } else {
-      const last = `${run.stderr}\n${run.stdout}`.trim().split(/\r?\n/).filter(Boolean).pop() ?? 'unknown error'
-      await setUpdate($, ids, { status: 'error', text: `float.ps1 skills failed: ${last}` })
+      updated += group.length
+      continue
+    }
+    // One exit code covers the whole group: each skill's own marker says whether it moved.
+    const last = `${run.stderr}\n${run.stdout}`.trim().split(/\r?\n/).filter(Boolean).pop() ?? 'unknown error'
+    for (const one of group) {
+      const now = await sourceOf($, one.path)
+      if (now !== null && now.ref !== one.source!.ref) {
+        await setUpdate($, [one.id], { status: 'current' })
+        updated++
+      } else {
+        await setUpdate($, [one.id], { status: 'error', text: `float.ps1 skills failed: ${last}` })
+      }
     }
   }
   await refresh($)
-  $.ui.toast('Skills updated. Restart Claude Code so it loads them.')
+  const failed = chosen.length - updated
+  $.ui.toast(
+    failed === 0
+      ? 'Skills updated. Restart Claude Code so it loads them.'
+      : updated === 0
+        ? 'No skill was updated: open one to see why.'
+        : `${updated} of ${chosen.length} skills updated: open the others to see why. Restart Claude Code so it loads the new ones.`,
+  )
 }
 
 const badge = (state: Update | undefined) =>
