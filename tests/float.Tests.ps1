@@ -425,6 +425,40 @@ Describe 'the console: header, update stars, live install and its summary' {
     Get-Content $live.Log | Should -Contain 'plugin install new@m'
   }
 
+  It 'ends a first install, which also adds the float-ai command, with one summary box' {
+    $first = New-FloatSandbox (Join-Path $TestDrive 'look-first')
+    Remove-Item -LiteralPath (Join-Path $first.Shim 'float-ai.ps1') -Force
+    # No float-ai command anywhere on PATH, as on a machine float-ai was never installed on.
+    $sep = [IO.Path]::PathSeparator
+    $path = @($first.Shim) + @($env:PATH -split [regex]::Escape($sep) | Where-Object { $_ -and -not (Get-ChildItem -LiteralPath $_ -Filter 'float-ai*' -ErrorAction SilentlyContinue) })
+    $run = Invoke-Float $first @('install', '-SkipPlugins') -Environment @{ FLOAT_LIVE = '1'; FLOAT_COLUMNS = '100'; FLOAT_LINES = '40'; PATH = ($path -join $sep) }
+    $run.ExitCode | Should -Be 0 -Because $run.Text
+    ([regex]::Matches($run.Text, [regex]::Escape("$([char] 0x2714) Done"))).Count | Should -Be 1 -Because $run.Text
+    $summary = Get-Summary $run.Text
+    $summary | Should -Match 'Restart Claude Code'
+    $summary | Should -Match 'float-ai command'
+  }
+
+  It 'shows no star and keeps working when float.cache.json is not what check-updates writes' -TestCases @(
+    @{ text = '5' }
+    @{ text = '[1]' }
+    @{ text = '{"floatAi": null}' }
+    @{ text = '{"floatAi": 5, "tools": "abc", "skills": {"a": 1}}' }
+    @{ text = '{"floatAi": {"behind": "many"}, "tools": [1, 2]}' }
+  ) {
+    Set-Content -LiteralPath $cache -Value $text
+    $run = Invoke-Float $sb -Environment @{ FLOAT_KEYS = 'Escape'; FLOAT_LINES = '31'; FLOAT_COLUMNS = '100' }
+    $run.ExitCode | Should -Be 0 -Because $run.Text
+    $run.Text | Should -Not -Match $star
+  }
+
+  It 'forgets the saved check once something is updated, so its star goes' {
+    Write-TestJson $cache ([ordered]@{ checked = (Get-Date).ToUniversalTime().ToString('o'); scope = ''; floatAi = [ordered]@{ behind = 0 }; tools = @(); skills = @('demo') })
+    $run = Invoke-Float $sb @('skills', 'demo')
+    $run.ExitCode | Should -Be 0 -Because $run.Text
+    $cache | Should -Not -Exist
+  }
+
   It 'keeps the plain listing when the output is not a terminal' {
     $run = Invoke-Float $sb @('install', '-SkipPlugins')
     $run.ExitCode | Should -Be 0 -Because $run.Text
