@@ -794,6 +794,23 @@ function Get-ManagedFiles([string] $Base) {
   return , $kept
 }
 
+# The managed files on this machine that install may overwrite or delete and doctor checks.
+# A folder under skills/ whose name float-ai does not manage (a skill made by hand, or one the
+# repository dropped) is left out: extras lists it, and install -Prune removes it only when
+# float-ai's record says float-ai installed it. Export still reads every file.
+function Get-MachineFiles {
+  $managed = (Get-ManagedNames).skill
+  $files = Get-ManagedFiles $ClaudeDir
+  $kept = @($files | Where-Object {
+      $parts = $_.Split('/')
+      if ($parts[0] -ne 'skills' -or $parts.Count -lt 3) { return $true }
+      # Linux tells folders apart by case, so a Demo folder there is not the managed demo.
+      if ($IsLinux) { return $managed -ccontains $parts[1] }
+      return $managed -contains $parts[1]
+    })
+  return , $kept
+}
+
 function Get-Hash([string] $Path) { return (Get-FileHash -LiteralPath $Path -Algorithm SHA256).Hash }
 
 # How many float-<stamp> backup folders to keep, besides the oldest one: float-ai's first run,
@@ -1137,6 +1154,7 @@ function Install-Files([string] $Only = '') {
   $all = Get-ManagedFiles $RepoClaude
   $repoFiles = @($all | Where-Object { $_.StartsWith($Only) })
   if ($repoFiles -contains 'CLAUDE.md' -and (Test-ClaudeMdBroken)) { Warn $BrokenSection }
+  $recorded = [System.Collections.Generic.HashSet[string]]::new([StringComparer]::Ordinal)
   foreach ($relative in $repoFiles) {
     if (Test-FileMatches $relative) { continue }
     $target = Join-Path $ClaudeDir $relative
@@ -1147,11 +1165,15 @@ function Install-Files([string] $Only = '') {
     if ($DryRun) { continue }
     Backup $target
     $wanted = Get-WantedText $relative
-    if ($null -ne $wanted) { Write-Text $target $wanted; continue }
-    New-Item -ItemType Directory -Path (Split-Path -Parent $target) -Force | Out-Null
-    Copy-Item -LiteralPath (Join-Path $RepoClaude $relative) -Destination $target -Force
+    if ($null -ne $wanted) { Write-Text $target $wanted }
+    else {
+      New-Item -ItemType Directory -Path (Split-Path -Parent $target) -Force | Out-Null
+      Copy-Item -LiteralPath (Join-Path $RepoClaude $relative) -Destination $target -Force
+    }
+    $parts = $relative.Split('/')
+    if ($parts[0] -eq 'skills' -and $parts.Count -ge 3 -and $parts[1] -ne '_shared' -and $recorded.Add($parts[1])) { Add-InstalledRecord 'skills' $parts[1] }
   }
-  $onMachine = Get-ManagedFiles $ClaudeDir
+  $onMachine = Get-MachineFiles
   foreach ($relative in @($onMachine | Where-Object { $_.StartsWith($Only) })) {
     if ($repoFiles -contains $relative) { continue }
     if (-not $Prune) { Warn "only on this machine: $relative (use -Prune to delete it)"; continue }
@@ -1432,6 +1454,7 @@ function Install-Skill($Skill) {
   Get-ChildItem -LiteralPath $source -Force | Where-Object { $_.Name -ne '.git' } |
     Copy-Item -Destination $target -Recurse -Force
   Write-Marker $target $Skill
+  Add-InstalledRecord 'skills' $Skill.name
 }
 
 function Install-Skills {
@@ -1655,7 +1678,7 @@ function Show-Extras {
 }
 
 # ------------------------------------------------------------------ dropped
-# float.local.json's `installed` records, per kind (plugins, mcp), what float-ai installed in
+# float.local.json's `installed` records, per kind (plugins, mcp, skills), what float-ai installed in
 # this scope. One the repository no longer lists is "dropped": install and doctor point it
 # out, and install -Prune removes it, after a backup, as it deletes a file the repository no
 # longer has. A kind's first record, made over a setup float-ai installed before it kept one,
@@ -1685,7 +1708,7 @@ function Write-InstalledRecord([string] $Kind, [string[]] $Names) {
   $script:Local = Read-Json $LocalPath
 }
 
-# Install's note of one plugin or server it just installed, kept at once: a run that stops
+# Install's note of one plugin, server or skill it just installed, kept at once: a run that stops
 # later still has it recorded. A kind with no record yet gets its first one at the end.
 function Add-InstalledRecord([string] $Kind, [string] $Name) {
   if ($DryRun -or -not (Test-InstalledRecord $Kind)) { return }
@@ -1697,12 +1720,19 @@ function Add-InstalledRecord([string] $Kind, [string] $Name) {
 function Save-InstalledRecord {
   if ($DryRun) { return }
   $settings = Get-WantedSettings
-  $present = @{ plugins = @((Get-InstalledPlugins).Keys); mcp = @((Get-MachineMcp).Keys) }
+  $skillsDir = Join-Path $ClaudeDir 'skills'
+  $present = @{
+    plugins = @((Get-InstalledPlugins).Keys)
+    mcp = @((Get-MachineMcp).Keys)
+    skills = @(if (Test-Path -LiteralPath $skillsDir) { Get-ChildItem -LiteralPath $skillsDir -Directory -Force | ForEach-Object Name })
+  }
   $asked = @{
     plugins = @($settings['enabledPlugins'].Keys | Where-Object { $settings['enabledPlugins'][$_] })
     mcp = @((Get-WantedMcp).Keys)
+    skills = @(@(Get-RepoSkillNames | Where-Object { Test-Chosen 'skills' $_ }) +
+      @($Catalog | ForEach-Object { Resolve-Skill $_ } | Where-Object { Test-SkillWanted $_ } | ForEach-Object name))
   }
-  foreach ($kind in 'plugins', 'mcp') {
+  foreach ($kind in 'plugins', 'mcp', 'skills') {
     if ($kind -eq 'plugins' -and $SkipPlugins) { continue }
     $names = if (Test-InstalledRecord $kind) { @(Get-InstalledRecord $kind) } else { $asked[$kind] }
     Write-InstalledRecord $kind @($names | Where-Object { $present[$kind] -ccontains $_ })
@@ -1713,8 +1743,12 @@ function Save-InstalledRecord {
 function Get-Dropped {
   $plugins = @(Get-InstalledRecord 'plugins')
   $mcp = @(Get-InstalledRecord 'mcp')
+  $skills = @(Get-InstalledRecord 'skills')
   $extras = Get-Extras
-  return , @($extras | Where-Object { ($_.Kind -eq 'plugin' -and $plugins -ccontains $_.Name) -or ($_.Kind -eq 'mcp' -and $mcp -ccontains $_.Name) })
+  return , @($extras | Where-Object {
+      ($_.Kind -eq 'plugin' -and $plugins -ccontains $_.Name) -or ($_.Kind -eq 'mcp' -and $mcp -ccontains $_.Name) -or
+      ($_.Kind -eq 'skill' -and $skills -ccontains $_.Name)
+    })
 }
 
 function Test-Dropped($Extra, $Dropped) {
@@ -1971,7 +2005,7 @@ function Test-All {
 
   Section 'Files'
   $repoFiles = Get-ManagedFiles $RepoClaude
-  $machineFiles = Get-ManagedFiles $ClaudeDir
+  $machineFiles = Get-MachineFiles
   if ($repoFiles -contains 'CLAUDE.md' -and (Test-ClaudeMdBroken)) { Drift-Note $BrokenSection }
   foreach ($relative in $repoFiles) {
     $target = Join-Path $ClaudeDir $relative

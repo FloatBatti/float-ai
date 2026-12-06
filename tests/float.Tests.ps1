@@ -781,6 +781,93 @@ Describe 'what the repository dropped' {
 
 }
 
+Describe 'skills made by hand and skills the repository dropped' {
+  BeforeAll {
+    $sb = New-FloatSandbox (Join-Path $TestDrive 'own-skills')
+    $local = Join-Path $sb.Repo 'float.local.json'
+    function Add-File([string] $Relative, [string] $Text = 'mine') {
+      $path = Join-Path $sb.Home $Relative
+      New-Item -ItemType Directory -Force -Path (Split-Path -Parent $path) | Out-Null
+      Set-Content -LiteralPath $path -Value $Text
+    }
+    # A skill made by hand, and a folder under skills/ that is not a skill, both there before float-ai's first install.
+    Add-File 'skills/mine/SKILL.md' "---`nname: mine`ndescription: Mine`n---"
+    Add-File 'skills/notes/todo.md'
+    $first = Invoke-Float $sb @('install')
+  }
+
+  It 'records the repository and catalog skills it installs, and never one made by hand' {
+    $first.ExitCode | Should -Be 0 -Because $first.Text
+    $skills = @((Read-TestJson $local)['installed']['skills'])
+    foreach ($name in 'judgment-day', 'skill-improver', 'demo') { $skills | Should -Contain $name }
+    $skills | Should -Not -Contain 'mine'
+    $skills | Should -Not -Contain 'notes'
+    $skills | Should -Not -Contain '_shared'
+  }
+
+  It 'leaves folders it does not manage out of install and doctor, even with -Prune' {
+    $first.Text | Should -Not -Match 'only on this machine: skills/(mine|notes)/'
+    $doctor = Invoke-Float $sb @('doctor', '-Offline')
+    $doctor.Text | Should -Not -Match 'only on this machine: skills/(mine|notes)/'
+    $doctor.Text | Should -Match 'skill\s+mine'
+    $run = Invoke-Float $sb @('install', '-Prune')
+    $run.ExitCode | Should -Be 0 -Because $run.Text
+    Join-Path $sb.Home 'skills/mine/SKILL.md' | Should -Exist
+    Join-Path $sb.Home 'skills/notes/todo.md' | Should -Exist
+    @((Read-TestJson $local)['installed']['skills']) | Should -Not -Contain 'mine'
+  }
+
+  It 'still points out and prunes a stray file among the files it manages' {
+    Add-File 'agents/stray.md'
+    Add-File 'skills/judgment-day/stray.md'
+    $run = Invoke-Float $sb @('install')
+    $run.Text | Should -Match 'only on this machine: agents/stray.md \(use -Prune to delete it\)'
+    $run.Text | Should -Match 'only on this machine: skills/judgment-day/stray.md \(use -Prune to delete it\)'
+    (Invoke-Float $sb @('doctor', '-Offline')).Text | Should -Match 'only on this machine: skills/judgment-day/stray.md'
+    (Invoke-Float $sb @('install', '-Prune')).ExitCode | Should -Be 0
+    Join-Path $sb.Home 'agents/stray.md' | Should -Not -Exist
+    Join-Path $sb.Home 'skills/judgment-day/stray.md' | Should -Not -Exist
+  }
+
+  It 'records a skill the repository adds once a record exists' {
+    $dir = Join-Path $sb.Repo 'claude/skills/added'
+    New-Item -ItemType Directory -Force -Path $dir | Out-Null
+    Set-Content -LiteralPath (Join-Path $dir 'SKILL.md') -Value "---`nname: added`ndescription: Added`n---"
+    (Invoke-Float $sb @('install')).ExitCode | Should -Be 0
+    @((Read-TestJson $local)['installed']['skills']) | Should -Contain 'added'
+  }
+
+  It 'points out the repository and catalog skills it installed that the repository dropped' {
+    Remove-Item -Recurse -Force -LiteralPath (Join-Path $sb.Repo 'claude/skills/skill-improver')
+    Write-TestJson (Join-Path $sb.Repo 'manifest/skills.json') ([ordered]@{ skills = @() })
+    $run = Invoke-Float $sb @('install')
+    $run.ExitCode | Should -Be 0 -Because $run.Text
+    $run.Text | Should -Match 'no longer in the repository: skill skill-improver \(use -Prune to remove it\)'
+    $run.Text | Should -Match 'no longer in the repository: skill demo \(use -Prune to remove it\)'
+    $run.Text | Should -Not -Match 'only on this machine: skills/skill-improver/'
+    $run.Text | Should -Not -Match 'no longer in the repository: skill mine'
+    Join-Path $sb.Home 'skills/skill-improver/SKILL.md' | Should -Exist
+    $doctor = Invoke-Float $sb @('doctor', '-Offline')
+    $doctor.Text | Should -Match 'no longer in the repository: skill skill-improver'
+    $doctor.ExitCode | Should -Not -Be 0
+  }
+
+  It 'moves them to the backups with -Prune, and leaves the skills made by hand' {
+    $run = Invoke-Float $sb @('install', '-Prune')
+    $run.ExitCode | Should -Be 0 -Because $run.Text
+    foreach ($name in 'skill-improver', 'demo') {
+      Join-Path $sb.Home "skills/$name" | Should -Not -Exist
+      @(Get-ChildItem -Recurse -Force -Filter 'SKILL.md' (Join-Path $sb.Home 'backups') | Where-Object { $_.Directory.Name -eq $name }) | Should -Not -BeNullOrEmpty
+    }
+    Join-Path $sb.Home 'skills/mine/SKILL.md' | Should -Exist
+    $skills = @((Read-TestJson $local)['installed']['skills'])
+    $skills | Should -Not -Contain 'skill-improver'
+    $skills | Should -Not -Contain 'demo'
+    $skills | Should -Contain 'judgment-day'
+    (Invoke-Float $sb @('doctor', '-Offline')).ExitCode | Should -Be 0
+  }
+}
+
 Describe 'the install record' {
   BeforeAll {
     $sb = New-FloatSandbox (Join-Path $TestDrive 'record')
