@@ -2457,11 +2457,18 @@ function Get-UpdateCache {
 # What the saved answer says about one kind: 'floatAi' (commits behind, or $null), 'tools'
 # or 'skills' (names; skills only when the answer was for this scope).
 function Get-CachedUpdates([string] $Kind) {
+  # A file of another shape (edited by hand) counts as no answer.
   $cache = Get-UpdateCache
-  if ($null -eq $cache -or -not $cache.Contains($Kind)) { return $null }
-  if ($Kind -eq 'floatAi') { $behind = $cache['floatAi']['behind']; return $(if ($behind -is [ValueType]) { [int] $behind } else { $null }) }
+  if ($cache -isnot [System.Collections.IDictionary] -or -not $cache.Contains($Kind)) { return $null }
+  $value = $cache[$Kind]
+  if ($Kind -eq 'floatAi') {
+    if ($value -isnot [System.Collections.IDictionary] -or -not $value.Contains('behind')) { return $null }
+    $behind = $value['behind']
+    return $(if ($behind -is [int] -or $behind -is [long]) { [int] $behind } else { $null })
+  }
+  if ($value -isnot [System.Collections.IList] -or $value -is [string]) { return $null }
   if ($Kind -eq 'skills' -and [string] $cache['scope'] -ne [string] $script:ProjectDir) { return $null }
-  return , @($cache[$Kind] | Where-Object { $_ -is [string] })
+  return , @($value | Where-Object { $_ -is [string] })
 }
 
 # The header's word on float-ai itself: up to date, an update, or '' when nobody checked yet.
@@ -2475,10 +2482,17 @@ function Get-UpdateStatus {
 # The star a main-menu option gets when the saved answer has something for it, else ''.
 function Get-UpdateBadge([string] $Kind) {
   $found = Get-CachedUpdates $Kind
-  if ($Kind -eq 'floatAi') { return $(if ($found -gt 0) { Paint warn "$([char] 0x2605) $(T 'new version')" } else { '' }) }
+  if ($Kind -eq 'floatAi') { return $(if ($null -ne $found -and $found -gt 0) { Paint warn "$([char] 0x2605) $(T 'new version')" } else { '' }) }
   $count = @($found).Count
   if ($null -eq $found -or $count -eq 0) { return '' }
   return Paint warn "$([char] 0x2605) $(if ($count -eq 1) { T '{0} update' @($count) } else { T '{0} updates' @($count) })"
+}
+
+# Forgets the saved check after an update, and lets the menu start a new one.
+function Clear-UpdateCache {
+  if ($DryRun) { return }
+  Remove-Item -LiteralPath $CachePath -Force -ErrorAction SilentlyContinue
+  $script:CheckStarted = $false
 }
 
 # check-updates: what is newer, saved for the menu. -Offline asks only the skills' repositories.
@@ -3498,6 +3512,8 @@ try {
   }
 }
 finally {
+  # What an update changed makes the saved check old: forget it, so no star stays behind.
+  if ($Command -in @('upgrade', 'update') -or ($Command -in @('tools', 'skills') -and $Names)) { Clear-UpdateCache }
   try { Limit-Backups } catch { Warn "could not tidy the old backups: $($_.Exception.Message)" }
   if ($Interactive) { [Console]::Out.Write("$Esc[?25h") }
   if ($OutputEncodingWas) { try { [Console]::OutputEncoding = $OutputEncodingWas } catch { } }
