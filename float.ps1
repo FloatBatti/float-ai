@@ -1811,47 +1811,49 @@ function Show-Skills {
 function Update-LocalSkills([string[]] $Only) {
   $failed = 0
   $backups = $false
-  foreach ($name in $Only) {
-    $entry = $Catalog | Where-Object { $_.name -eq $name } | Select-Object -First 1
-    if ($null -eq $entry) { Warn "$name is not a skill in manifest/skills.json"; $failed++; continue }
-    # The catalog's spelling: pins are looked up by it, and case counts there.
-    $name = $entry.name
-    if (-not (Test-SkillWanted $entry)) { Warn "$name is not selected: choose it in setup first"; $failed++; continue }
-    $state = Get-SkillUpdateState $entry
-    if (-not $state.Latest) { Warn "skill $($name): could not reach $($entry.repo)"; $failed++; continue }
-    if ($state.Status -eq 'latest') { Ok "$name is at the latest commit"; continue }
-    $target = Copy-Dict $entry
-    $target['ref'] = $state.Latest
-    # The newest commit may be installed already (this setup pinned another one): then only the choice is kept.
-    if ($state.Installed -ne $state.Latest) {
-      if (-not $DryRun -and -not $backups) { Say "Backups go to $BackupDir"; $backups = $true }
-      Install-Skill $target
-      if ($DryRun) { continue }
-      if ((Get-SkillState $target) -ne 'ok') { Warn "skill $($name): not updated"; $failed++; continue }
-    } elseif ($DryRun) { Step "keep skill $name at $($state.Latest.Substring(0, 7))"; continue }
-    $local = Copy-Dict $script:Local
-    $saved = Get-Choice 'skillRefs' $null
-    $pins = [ordered]@{}
-    # Pins the repository moved past are dropped; so is a value that is not a list of pins.
-    if ($saved -is [System.Collections.IDictionary]) {
-      foreach ($key in @($saved.Keys)) {
-        $other = $Catalog | Where-Object { $_.name -ceq $key } | Select-Object -First 1
-        if ($null -ne $other -and $saved[$key] -is [System.Collections.IDictionary] -and $saved[$key]['base'] -eq $other.ref) { $pins[$key] = $saved[$key] }
+  # Whatever happens, an attempted update makes the saved check stale: the menu drops its star.
+  try {
+    foreach ($name in $Only) {
+      $entry = $Catalog | Where-Object { $_.name -eq $name } | Select-Object -First 1
+      if ($null -eq $entry) { Warn "$name is not a skill in manifest/skills.json"; $failed++; continue }
+      # The catalog's spelling: pins are looked up by it, and case counts there.
+      $name = $entry.name
+      if (-not (Test-SkillWanted $entry)) { Warn "$name is not selected: choose it in setup first"; $failed++; continue }
+      $state = Get-SkillUpdateState $entry
+      if (-not $state.Latest) { Warn "skill $($name): could not reach $($entry.repo)"; $failed++; continue }
+      if ($state.Status -eq 'latest') { Ok "$name is at the latest commit"; continue }
+      $target = Copy-Dict $entry
+      $target['ref'] = $state.Latest
+      # The newest commit may be installed already (this setup pinned another one): then only the choice is kept.
+      if ($state.Installed -ne $state.Latest) {
+        if (-not $DryRun -and -not $backups) { Say "Backups go to $BackupDir"; $backups = $true }
+        Install-Skill $target
+        if ($DryRun) { continue }
+        if ((Get-SkillState $target) -ne 'ok') { Warn "skill $($name): not updated"; $failed++; continue }
+      } elseif ($DryRun) { Step "keep skill $name at $($state.Latest.Substring(0, 7))"; continue }
+      $local = Copy-Dict $script:Local
+      $saved = Get-Choice 'skillRefs' $null
+      $pins = [ordered]@{}
+      # Pins the repository moved past are dropped; so is a value that is not a list of pins.
+      if ($saved -is [System.Collections.IDictionary]) {
+        foreach ($key in @($saved.Keys)) {
+          $other = $Catalog | Where-Object { $_.name -ceq $key } | Select-Object -First 1
+          if ($null -ne $other -and $saved[$key] -is [System.Collections.IDictionary] -and $saved[$key]['base'] -eq $other.ref) { $pins[$key] = $saved[$key] }
+        }
       }
+      # At the repository's own pin, nothing needs keeping.
+      if ($state.Latest -eq $entry.ref) { $pins.Remove($name) } else { $pins[$name] = [ordered]@{ ref = $state.Latest; base = $entry.ref } }
+      if ($pins.Count -gt 0 -or $local.Contains('skillRefs')) {
+        if ($pins.Count -gt 0) { $local['skillRefs'] = $pins } else { $local.Remove('skillRefs') }
+        Write-Json $LocalPath $local
+        $script:Local = Read-Json $LocalPath
+        # In a project, the choices file stays out of git, as install leaves it.
+        Protect-LocalFiles
+      }
+      Ok "$name updated to $($state.Latest.Substring(0, 7))"
     }
-    # At the repository's own pin, nothing needs keeping.
-    if ($state.Latest -eq $entry.ref) { $pins.Remove($name) } else { $pins[$name] = [ordered]@{ ref = $state.Latest; base = $entry.ref } }
-    if ($pins.Count -gt 0 -or $local.Contains('skillRefs')) {
-      if ($pins.Count -gt 0) { $local['skillRefs'] = $pins } else { $local.Remove('skillRefs') }
-      Write-Json $LocalPath $local
-      $script:Local = Read-Json $LocalPath
-      # In a project, the choices file stays out of git, as install leaves it.
-      Protect-LocalFiles
-    }
-    Ok "$name updated to $($state.Latest.Substring(0, 7))"
   }
-  # The saved update check no longer holds: the menu drops its star.
-  if (@($Only).Count -gt 0) { Clear-UpdateCache }
+  finally { if (@($Only).Count -gt 0) { Clear-UpdateCache } }
   return $failed
 }
 
@@ -2236,30 +2238,32 @@ function Show-Tools {
 # Runs each named tool's update command. Returns how many failed.
 function Update-Tools([string[]] $Only) {
   $failed = 0
-  foreach ($tool in Get-Tools) {
-    if ($Only -notcontains $tool.name) { continue }
-    $command = Get-ToolUpdate $tool
-    if (-not (Test-Tool $tool.name)) { Warn "$($tool.name) is not installed: $($tool.install)"; $failed++; continue }
-    if ($null -eq $command) {
-      $hint = if ($tool.Contains('updateHint')) { $tool.updateHint } else { 'update it by hand' }
-      Warn "$($tool.name) has no update command here: $hint"
-      continue
+  # Whatever happens, an attempted update makes the saved check stale: the menu drops its star.
+  try {
+    foreach ($tool in Get-Tools) {
+      if ($Only -notcontains $tool.name) { continue }
+      $command = Get-ToolUpdate $tool
+      if (-not (Test-Tool $tool.name)) { Warn "$($tool.name) is not installed: $($tool.install)"; $failed++; continue }
+      if ($null -eq $command) {
+        $hint = if ($tool.Contains('updateHint')) { $tool.updateHint } else { 'update it by hand' }
+        Warn "$($tool.name) has no update command here: $hint"
+        continue
+      }
+      $before = Get-ToolVersion $tool
+      Step ($command -join ' ')
+      if ($DryRun) { continue }
+      $rest = @($command | Select-Object -Skip 1)
+      & $command[0] @rest | Out-Host
+      if ($LASTEXITCODE -ne 0) { Warn "$($tool.name) update failed (exit $LASTEXITCODE)"; $failed++; continue }
+      $after = Get-ToolVersion $tool
+      $latest = Get-ToolLatest $tool
+      # An updater can exit 0 without updating the copy on the PATH: say so instead of ok.
+      if ($after -and $latest -and (Compare-Version $latest $after) -gt 0) { Warn "$($tool.name) is still at $after after the update (newest: $latest)"; $failed++; continue }
+      if ($after -and $after -ne $before) { Ok "$($tool.name) $before -> $after" } else { Ok "$($tool.name) $after" }
     }
-    $before = Get-ToolVersion $tool
-    Step ($command -join ' ')
-    if ($DryRun) { continue }
-    $rest = @($command | Select-Object -Skip 1)
-    & $command[0] @rest | Out-Host
-    if ($LASTEXITCODE -ne 0) { Warn "$($tool.name) update failed (exit $LASTEXITCODE)"; $failed++; continue }
-    $after = Get-ToolVersion $tool
-    $latest = Get-ToolLatest $tool
-    # An updater can exit 0 without updating the copy on the PATH: say so instead of ok.
-    if ($after -and $latest -and (Compare-Version $latest $after) -gt 0) { Warn "$($tool.name) is still at $after after the update (newest: $latest)"; $failed++; continue }
-    if ($after -and $after -ne $before) { Ok "$($tool.name) $before -> $after" } else { Ok "$($tool.name) $after" }
+    foreach ($name in @($Only)) { if (-not (@(Get-Tools) | Where-Object { $_.name -eq $name })) { Warn "unknown tool: $name"; $failed++ } }
   }
-  foreach ($name in @($Only)) { if (-not (@(Get-Tools) | Where-Object { $_.name -eq $name })) { Warn "unknown tool: $name"; $failed++ } }
-  # The saved update check no longer holds: the menu drops its star.
-  if (@($Only).Count -gt 0) { Clear-UpdateCache }
+  finally { if (@($Only).Count -gt 0) { Clear-UpdateCache } }
   return $failed
 }
 
@@ -3436,6 +3440,8 @@ function Invoke-Upgrade {
     }
     git -C $Root pull --ff-only | Out-Host
     if ($LASTEXITCODE -ne 0) { Warn (T 'could not pull {0} without a merge: local changes or local commits are in the way (see git''s message above)' @($upstream)); return 1 }
+    # The checkout is now at its upstream, whatever the install after it does: the saved check is stale.
+    Clear-UpdateCache
   }
   $arguments = @('-NoProfile', '-File', (Join-Path $Root 'float.ps1'), 'install')
   if ($script:ProjectDir) { $arguments += @('-Project', $script:ProjectDir) }
@@ -3457,8 +3463,6 @@ function Invoke-Upgrade {
   # The install wrote float.local.json (its record of what it installed): a menu that stays
   # open must save its next choices over that file, not over what it read before.
   $script:Local = Read-Json $script:LocalPath
-  # Only an update that went through makes the saved check stale.
-  if ($code -eq 0) { Clear-UpdateCache }
   return $code
 }
 

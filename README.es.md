@@ -131,7 +131,7 @@ Este repositorio también es mi propia configuración: haz un fork para cambiar 
 | `locales/` | Traducciones del menú: `es.json` asocia cada texto en inglés con su versión en español |
 | `tests/` | Los tests de Pester para `float.ps1`, y `Compare-Output.ps1` |
 | `float.json` | Qué archivos y ajustes maneja float-ai, y las descripciones que muestra el menú |
-| `float.cache.json` | La última comprobación de actualizaciones (`check-updates`). Una actualización que termina bien, desde el menú o la línea de comandos, la borra, y el menú vuelve a comprobar. No se incluye en el repositorio |
+| `float.cache.json` | La última comprobación de actualizaciones (`check-updates`). Cualquier actualización desde el menú o la línea de comandos la borra, aunque falle a mitad de camino, porque algo pudo haber cambiado; solo la conserva una actualización de float-ai cuyo pull no puede ejecutarse. Después el menú vuelve a comprobar. No se incluye en el repositorio |
 | `float.local.json` | Tus elecciones del menú, y los plugins, servidores MCP y skills que instaló float-ai (`installed`; el primer registro también cuenta los que pide el repositorio y que ya estaban). No se incluye en el repositorio |
 
 Los ajustes se combinan, no se reemplazan: float-ai solo toca las claves listadas en `float.json` y conserva los plugins y marketplaces que la máquina tiene además de los del repositorio. Las rutas se guardan como `{{HOME}}` y `{{WORKSPACE}}`, así el repositorio funciona con cualquier nombre de usuario y carpeta.
