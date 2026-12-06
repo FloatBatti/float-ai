@@ -996,6 +996,7 @@ function Install-Mcp {
     $wanted = Resolve-Mcp $name $repo[$name] $current
     if ($null -eq $wanted) { continue }
     if ($null -ne $current -and (Same (Complete-McpType $current) (Complete-McpType $wanted))) { Ok $name; continue }
+    [void] $script:InstalledNow['mcp'].Add($name)
     if ($null -ne $project) {
       # A project's servers are a plain file Claude Code asks about on first use.
       Step "add $name to .mcp.json"
@@ -1067,6 +1068,7 @@ function Install-Plugins {
   foreach ($id in @($settings.enabledPlugins.Keys)) {
     if ((Test-PluginInstalled $id) -or -not $settings.enabledPlugins[$id]) { continue }
     Invoke-Claude (@('plugin', 'install', $id) + (Get-PluginScope $id.Split('@')[-1]))
+    [void] $script:InstalledNow['plugins'].Add($id)
   }
 }
 
@@ -1417,7 +1419,8 @@ function Show-Extras {
 # float.local.json's `installed` records the plugins and MCP servers float-ai installed in
 # this scope. One the repository no longer lists is "dropped": install and doctor point it
 # out, and install -Prune removes it, after a backup, as it deletes a file the repository
-# no longer has. A plugin or server installed by hand is never recorded, so never dropped.
+# no longer has. Once the record exists, a plugin or server float-ai did not install itself
+# never joins it, so one installed by hand is never dropped.
 
 function Get-InstalledRecord([string] $Kind) {
   $record = Get-Choice 'installed' $null
@@ -1450,19 +1453,28 @@ function Resolve-Dropped {
   [void] (Remove-Extras @($dropped | ForEach-Object { "$($_.Kind):$($_.Name)" }) -BackupsSaid)
 }
 
-# Records what float-ai installed in this scope: what it recorded before and the plugins and
-# MCP servers it was asked for, as far as they are here now. With -SkipPlugins the plugins
-# recorded stay as they were.
+# What this run installed or rewrote, by kind: only these join a record that already exists.
+$script:InstalledNow = @{
+  plugins = [System.Collections.Generic.HashSet[string]]::new([StringComparer]::Ordinal)
+  mcp = [System.Collections.Generic.HashSet[string]]::new([StringComparer]::Ordinal)
+}
+
+# Records what float-ai installed in this scope, as far as it is here now: what it recorded
+# before and what this run installed. The first record, made by a setup float-ai installed
+# before it kept one, takes every plugin and server the repository asks for that is here.
+# With -SkipPlugins the plugins recorded stay as they were.
 function Save-InstalledRecord {
   if ($DryRun) { return }
+  $first = -not ((Get-Choice 'installed' $null) -is [System.Collections.IDictionary])
   $settings = Get-WantedSettings
   $plugins = @(Get-InstalledRecord 'plugins')
   if (-not $SkipPlugins) {
-    $asked = @($settings['enabledPlugins'].Keys | Where-Object { $settings['enabledPlugins'][$_] })
+    $asked = @($settings['enabledPlugins'].Keys | Where-Object { $settings['enabledPlugins'][$_] -and ($first -or $script:InstalledNow['plugins'].Contains($_)) })
     $plugins = @(@($plugins) + $asked | Where-Object { Test-PluginInstalled $_ })
   }
   $machine = Get-MachineMcp
-  $mcp = @(@(Get-InstalledRecord 'mcp') + @((Get-WantedMcp).Keys) | Where-Object { $machine.Contains($_) })
+  $askedMcp = @(@((Get-WantedMcp).Keys) | Where-Object { $first -or $script:InstalledNow['mcp'].Contains($_) })
+  $mcp = @(@(Get-InstalledRecord 'mcp') + $askedMcp | Where-Object { $machine.Contains($_) })
   $record = [ordered]@{
     plugins = [string[]] @($plugins | Sort-Object -Unique -CaseSensitive)
     mcp = [string[]] @($mcp | Sort-Object -Unique -CaseSensitive)

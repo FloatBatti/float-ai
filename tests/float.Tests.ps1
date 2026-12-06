@@ -621,6 +621,32 @@ Describe 'what the repository dropped' {
     @($installed['mcp']) | Should -Contain 'engram'
   }
 
+  It 'never records a plugin it did not install, once it keeps a record' {
+    # mine@x was installed by hand; the repository now lists it, so install has nothing to do.
+    $settings = Read-TestJson $settingsFile
+    $settings['enabledPlugins']['mine@x'] = $true
+    Write-TestJson $settingsFile $settings
+    (Invoke-Float $sb @('install')).ExitCode | Should -Be 0
+    Get-Content $sb.Log | Should -Not -Contain 'plugin install mine@x'
+    (Read-TestJson (Join-Path $sb.Repo 'float.local.json'))['installed']['plugins'] | Should -Not -Contain 'mine@x'
+    # Dropped again, it is not float-ai's to point out.
+    $settings['enabledPlugins'].Remove('mine@x')
+    Write-TestJson $settingsFile $settings
+    (Invoke-Float $sb @('install')).Text | Should -Not -Match 'plugin mine@x'
+  }
+
+  It 'survives a hand-broken record' {
+    $local = Join-Path $sb.Repo 'float.local.json'
+    $saved = Get-Content -Raw -LiteralPath $local
+    foreach ($broken in @('"x"', '{"plugins":5,"mcp":"engram"}', '{"plugins":[{"a":1},"gone@m"]}')) {
+      $json = Read-TestJson $local
+      $json['installed'] = $broken | ConvertFrom-Json -AsHashtable
+      Write-TestJson $local $json
+      (Invoke-Float $sb @('doctor', '-Offline')).ExitCode | Should -Be 0 -Because $broken
+    }
+    Set-Content -LiteralPath $local -Value $saved -NoNewline
+  }
+
   It 'points out what the repository dropped, and removes nothing without -Prune' {
     $settings = Read-TestJson $settingsFile
     $settings['enabledPlugins'].Remove('gone@m')
@@ -680,14 +706,17 @@ Describe 'old backups' {
   It 'keeps the 10 newest float-ai backups once a run writes one, and leaves other folders alone' {
     Remove-Item -Recurse -Force $backups -ErrorAction SilentlyContinue
     foreach ($day in 1..12) { New-Item -ItemType Directory -Force -Path (Join-Path $backups ('float-202001{0:00}-120000' -f $day)) | Out-Null }
-    New-Item -ItemType Directory -Force -Path (Join-Path $backups 'manual-20200101') | Out-Null
+    # Look-alikes that are not float-ai's backup folders.
+    foreach ($other in 'manual-20200101', 'float-20200101-120000-old', 'Float-20000101-000000') { New-Item -ItemType Directory -Force -Path (Join-Path $backups $other) | Out-Null }
+    Set-Content -LiteralPath (Join-Path $backups 'float-19990101-000000') -Value 'a file'
     Add-Content -LiteralPath (Join-Path $sb.Home 'CLAUDE.md') -Value 'edited by hand'
     $run = Invoke-Float $sb @('install', '-SkipPlugins')
     $run.ExitCode | Should -Be 0 -Because $run.Text
     $run.Text | Should -Match 'removed 3 old backups'
     $left = @(Get-ChildItem -Directory $backups | ForEach-Object Name)
-    @($left | Where-Object { $_ -like 'float-*' }).Count | Should -Be 10
-    $left | Should -Contain 'manual-20200101'
+    @($left | Where-Object { $_ -cmatch '^float-\d{8}-\d{6}$' }).Count | Should -Be 10
+    foreach ($other in 'manual-20200101', 'float-20200101-120000-old', 'Float-20000101-000000') { $left | Should -Contain $other }
+    Join-Path $backups 'float-19990101-000000' | Should -Exist
     $left | Should -Not -Contain 'float-20200101-120000'
     $left | Should -Contain 'float-20200112-120000'
   }

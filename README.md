@@ -94,7 +94,7 @@ This repository is also my own setup: fork it to change the defaults, the catalo
 | `locales/` | Menu translations: `es.json` maps each English text to Spanish |
 | `tests/` | The Pester tests for `float.ps1`, and `Compare-Output.ps1` |
 | `float.json` | Which files and settings float-ai manages, and the descriptions the menu shows |
-| `float.local.json` | Your choices from the menu, and the plugins and MCP servers float-ai installed (`installed`). Not committed |
+| `float.local.json` | Your choices from the menu, and the plugins and MCP servers float-ai installed (`installed`; the first record also counts the ones the repository asks for that were already here). Not committed |
 
 Settings are merged, not replaced: float-ai only touches the keys listed in `float.json`, and keeps plugins and marketplaces the machine has beyond the repository's. Paths are stored as `{{HOME}}` and `{{WORKSPACE}}`, so the repository works under any user name and folder.
 
