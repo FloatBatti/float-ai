@@ -29,6 +29,9 @@
            for this machine only (kept in float.local.json): skills archify.
   extras   Lists the plugins, MCP servers and skills here that float-ai does not manage.
            With names, removes those, with backups: extras higgsfield skill:my-skill.
+  optimize Asks Claude (claude -p, which uses your Claude account's usage) to say your own part of
+           CLAUDE.md in fewer words and to name the rules in it that contradict float-ai's. Shows the
+           changes and writes them only if you say yes, after a backup.
   backups  Lists float-ai's backup folders, newest first, with the full path of every .md file
            each holds (CLAUDE.md, output styles, agents, skills). The first one is always kept.
   update   For float-ai maintainers: moves catalog skills (manifest/skills.json) to their
@@ -54,7 +57,7 @@
 [CmdletBinding()]
 param(
   [Parameter(Position = 0)]
-  [ValidateSet('', 'setup', 'models', 'install', 'export', 'doctor', 'list', 'update', 'upgrade', 'link', 'tools', 'skills', 'extras', 'backups')]
+  [ValidateSet('', 'setup', 'models', 'install', 'export', 'doctor', 'list', 'update', 'upgrade', 'link', 'tools', 'skills', 'extras', 'backups', 'optimize')]
   [string] $Command = '',
   # Show what install would change, and change nothing.
   [switch] $DryRun,
@@ -454,6 +457,75 @@ function Get-WantedClaudeMd {
   if ($text.Trim() -eq '') { return "$section`n" }
   # The user's own CLAUDE.md, from before float-ai: it stays below the section.
   return "$section`n`n$text"
+}
+
+# optimize: asks Claude to say the user's own part of CLAUDE.md in fewer words and to name the
+# rules in it that contradict float-ai's. It shows the changes and writes them only when the
+# user says yes, after a backup. float-ai's section is never sent back changed.
+$OptimizePrompt = @'
+You tidy the personal rules a developer keeps in Claude Code's CLAUDE.md file.
+
+1. Rewrite the text in <your_rules> so it says the same in fewer words: merge rules that repeat, drop filler, keep the meaning of every rule, keep its language and its Markdown. Add no rule. Copy nothing from <float_ai_rules>.
+2. List each rule in <your_rules> that contradicts a rule in <float_ai_rules>, as "<your rule> vs <float-ai rule>: <why, in one sentence>".
+
+Answer with one JSON object and nothing else: {"text": "<the rewritten rules>", "conflicts": ["..."]}
+
+<your_rules>
+{0}
+</your_rules>
+
+<float_ai_rules>
+{1}
+</float_ai_rules>
+'@
+
+function Invoke-Optimize {
+  $target = Join-Path $ClaudeDir 'CLAUDE.md'
+  Section (T 'Optimize your CLAUDE.md')
+  if (-not (Test-Path -LiteralPath $target)) { Ok (T 'no CLAUDE.md here: nothing of yours to optimize'); return 0 }
+  $text = Read-Text $target
+  $parts = Split-ClaudeMd $text
+  if ($parts.Kind -eq 'broken') { Warn $BrokenSection; return 1 }
+  $own = switch ($parts.Kind) { 'section' { ($parts.Before.Trim() + "`n" + $parts.After.Trim()).Trim() } 'own' { $text.Trim() } default { '' } }
+  if ($own -eq '') { Ok (T "nothing of yours to optimize: CLAUDE.md holds only float-ai's section"); return 0 }
+  Warn (T "This asks Claude (claude -p) to rewrite your part of CLAUDE.md: it uses your Claude account's usage.")
+  Step 'claude -p --model sonnet'
+  if ($DryRun) { return 0 }
+  $floatRules = Get-SectionContent (Get-FloatSection)
+  $prompt = $OptimizePrompt.Replace('{0}', $own).Replace('{1}', $floatRules)
+  $answer = @($prompt | & claude -p --model sonnet 2>&1 | ForEach-Object { "$_" }) -join "`n"
+  if ($LASTEXITCODE -ne 0) { Warn (T 'claude -p failed (exit {0}): nothing was changed' @($LASTEXITCODE)); return 1 }
+  $proposal = $null
+  $open = $answer.IndexOf('{'); $close = $answer.LastIndexOf('}')
+  if ($open -ge 0 -and $close -gt $open) {
+    try { $proposal = $answer.Substring($open, $close - $open + 1) | ConvertFrom-Json -AsHashtable } catch { $proposal = $null }
+  }
+  if ($proposal -isnot [System.Collections.IDictionary] -or $proposal['text'] -isnot [string] -or $proposal['text'].Trim() -eq '') {
+    Warn (T "Claude's reply was not the answer float-ai asked for: nothing was changed"); return 1
+  }
+  $new = $proposal['text'].Trim()
+  $conflicts = @($proposal['conflicts'] | Where-Object { $_ -is [string] -and $_.Trim() })
+  if ($conflicts.Count -gt 0) {
+    Section (T "Your rules that contradict float-ai's")
+    foreach ($conflict in $conflicts) { Warn $conflict }
+  }
+  Section (T 'Proposed changes to your part')
+  $diff = @(Compare-Object @($own -split '\r?\n') @($new -split '\r?\n') -CaseSensitive)
+  if ($diff.Count -eq 0) { Ok (T 'Claude suggests no changes'); return 0 }
+  foreach ($line in $diff) { Say $(if ($line.SideIndicator -eq '<=') { Paint muted "  - $($line.InputObject)" } else { "  + $($line.InputObject)" }) }
+  if ([Console]::IsInputRedirected -and -not $script:Scripted) { Say (T 'Run float-ai optimize in a terminal to apply it.'); return 0 }
+  $options = @(
+    New-Option 'apply' (T 'Use this version') (T 'your part is replaced, after a backup')
+    New-Option 'keep' (T 'Keep mine') (T 'nothing changes')
+  )
+  if ((Select-One (T 'Replace your part of CLAUDE.md?') $options 'keep') -ne 'apply') { Say (T 'Nothing was changed.'); return 0 }
+  Say "Backups go to $BackupDir"
+  Backup $target
+  # Your part goes below float-ai's section, where install puts it.
+  $out = if ($parts.Kind -eq 'section') { $SectionStart + $parts.Inner + $SectionEnd + "`n`n$new`n" } else { "$new`n" }
+  Write-Text $target $out
+  Ok (T 'your part of CLAUDE.md was replaced')
+  return 0
 }
 
 function Test-ClaudeMdBroken {
@@ -2645,6 +2717,7 @@ function Invoke-ToolsMenu {
 function Invoke-ClaudeMdMenu {
   $options = @(
     New-Option 'backups' (T 'Show backups') (T 'the .md files float-ai saved before replacing them, with their paths')
+    New-Option 'optimize' (T 'Optimize your CLAUDE.md') (T "Claude tightens your own rules and finds the ones that clash with float-ai's (uses your Claude account's usage)")
   )
   $script:Crumbs = @(T 'CLAUDE.md and backups')
   try { $choice = Select-One (T 'CLAUDE.md and backups') $options 'backups' }
@@ -2653,6 +2726,7 @@ function Invoke-ClaudeMdMenu {
   Show-Page ($options | Where-Object Value -eq $choice | Select-Object -First 1).Label
   switch ($choice) {
     'backups' { Show-Backups }
+    'optimize' { $null = Invoke-Optimize }
   }
 }
 
@@ -2730,7 +2804,7 @@ function Invoke-Menu {
       New-Option 'doctor' (T 'Check') (T 'what differs from your choices') '' $keep
       New-Option 'list' (T 'List everything') (T 'what float-ai can install and what is installed') '' $keep
     )
-    $options += New-Option 'claudemd' (T 'CLAUDE.md and backups') (T 'the .md files float-ai saved, with their paths') '' $more
+    $options += New-Option 'claudemd' (T 'CLAUDE.md and backups') (T 'see the .md backups, or tighten your own rules with Claude') '' $more
     if (-not $script:ProjectDir) { $options += New-Option 'export' (T "Save this machine's changes") (T 'copy them into the repository, then review with git diff') '' $more }
     if ($script:ProjectDir) { $options += New-Option 'global' (T 'Switch to global') (T 'work on the setup for every project') '' $more }
     elseif ($StartDir -ne $Root -and -not (Test-HomeFolder $StartDir)) { $options += New-Option 'project' (T 'Switch to this project') (Format-Home $StartDir) '' $more }
@@ -2907,6 +2981,7 @@ try {
     'doctor' { Test-All; exit ([int]($script:Drift -gt 0)) }
     'list' { Show-List }
     'backups' { Show-Backups }
+    'optimize' { exit (Invoke-Optimize) }
     'update' { if (-not $DryRun) { Say "Backups go to $BackupDir" }; Update-Skills }
     'upgrade' { exit (Invoke-Upgrade) }
     'link' { exit (Install-Link) }
