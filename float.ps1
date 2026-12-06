@@ -17,8 +17,11 @@
            newest of those folders and the first one (float-ai's first run) are kept. Only what float.local.json
            selects is installed; without it, everything. It records the plugins and MCP
            servers it installs (float.local.json, installed) and points out the ones the
-           repository no longer lists; -Prune removes them.
-  export   Copies this machine's state back into the repository (the reverse of install).
+           repository no longer lists; -Prune removes them. In CLAUDE.md it only replaces
+           float-ai's section, from <!-- float:start --> to <!-- float:end -->: your own
+           text around it stays as it is.
+  export   Copies this machine's state back into the repository (the reverse of install);
+           from CLAUDE.md, only float-ai's section.
   doctor   Reports what differs between the repository and this machine. Changes nothing.
   list     Lists everything float-ai can install: plugins and mods, skills (with their pinned
            commit and whether a newer one exists), subagent models, MCP servers, tools.

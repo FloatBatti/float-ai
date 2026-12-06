@@ -79,6 +79,8 @@ Every install adds the `float-ai` command to your PATH when it is missing, howev
 
 Your choices are saved in `float.local.json` (for a project, in its `.claude/float.local.json`). Without that file, `install` installs everything in the repository. Restart Claude Code after installing.
 
+**Your own rules in `CLAUDE.md` are safe.** float-ai keeps its rules between `<!-- float:start -->` and `<!-- float:end -->` and only ever replaces that section; write your own rules outside it. If you already had a `CLAUDE.md`, the first install puts float-ai's section on top and leaves your text below it (a copy of the file goes to the backups too). `doctor` and `export` look only at float-ai's section, so your rules never reach the repository.
+
 A project setup leaves out what Claude Code reads only from your user folder (themes and plugin options) and personal preferences such as your default model. Its `.claude/settings.json` is meant to be committed, so it holds only what is safe to share (permissions without the permission mode, hooks, and plugins from GitHub or git marketplaces). Your output style, permission mode and plugins from local-folder marketplaces go to `.claude/settings.local.json`, which Claude Code keeps out of git (float-ai also adds it and `.claude/float.local.json` to the repository's `.git/info/exclude` when they are not ignored yet; your `.gitignore` is never edited). In `settings.local.json` float-ai only owns `permissions.defaultMode`: your own allow/deny entries stay. Your home folder is never treated as a project: open float-ai inside a project folder to set one up.
 
 This repository is also my own setup: fork it to change the defaults, the catalog of plugins and skills, or the workflow itself.
@@ -87,11 +89,13 @@ This repository is also my own setup: fork it to change the defaults, the catalo
 
 | Command | What it does |
 | --- | --- |
-| `float-ai` or `./float.ps1` | Opens the menu: set up, change models, update float-ai, its tools or its skills, remove what it does not manage, check, list, switch between global and this project. |
+| `float-ai` or `./float.ps1` | Opens the menu: set up, change models, update float-ai, its tools or its skills, remove what it does not manage, check, list, see the backups and optimize your `CLAUDE.md`, switch between global and this project. |
 | `float-ai setup` | Goes straight to the nine setup steps. |
 | `float-ai upgrade` | Updates float-ai (`git pull`) and reinstalls it with your choices. Also in the menu as **Update float-ai**. |
 | `./float.ps1 models` | Changes the subagents' models: a preset, or a model and effort per agent. |
 | `./float.ps1 install` | Makes this machine match your choices, without the menu. Backs up every file it replaces under `~/.claude/backups/`, keeping the 10 newest float-ai backups there and the first one. It points out the plugins and MCP servers it installed that the repository no longer lists (`doctor` counts them as differences). `-DryRun` previews it, `-Prune` also deletes managed files the repository no longer has and removes those plugins and servers, after a backup, `-SkipPlugins` leaves plugins alone. |
+| `float-ai backups` | Lists float-ai's backup folders, newest first, with the full path of every `.md` file each holds (`CLAUDE.md`, output styles, agents, skills), and marks the first one, which is always kept. Also in the menu under **CLAUDE.md and backups**. |
+| `float-ai optimize` | Asks Claude (`claude -p`) to say your own part of `CLAUDE.md` in fewer words and to name the rules in it that contradict float-ai's. **It uses your Claude account's usage**, and says so before it calls Claude. It shows the changes and replaces your part only if you choose **Use this version**, after a backup; float-ai's section is never changed. `-DryRun` calls nothing. Also in the menu under **CLAUDE.md and backups**. |
 | `./float.ps1 doctor` | Reports what differs between your choices and this machine: files, settings, MCP servers, subagent models, plugins, missing tools. Changes nothing. |
 | `./float.ps1 export` | Brings this machine's changes back into the repository; your personal choices (persona, response length, permissions mode, models, deselected items) stay out of it. Review with `git diff` and commit. |
 | `./float.ps1 list` | Lists everything float-ai manages and whether it is installed here. |
