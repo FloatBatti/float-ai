@@ -934,7 +934,13 @@ Describe 'the skills record: installing, removing by name, and a move that fails
     $run.ExitCode | Should -Be 1 -Because $run.Text
     $run.Text | Should -Match 'could not move skill judgment-day to the backups'
     $run.Text | Should -Match 'could not move skill skill-improver to the backups'
-    foreach ($name in 'judgment-day', 'skill-improver') { Join-Path $sb.Home "skills/$name/SKILL.md" | Should -Exist }
+    # Said once each, and still recorded, so the next install -Prune tries again.
+    $run.Text | Should -Not -Match 'is still here'
+    $run.Text | Should -Not -Match 'removed skill'
+    foreach ($name in 'judgment-day', 'skill-improver') {
+      Join-Path $sb.Home "skills/$name/SKILL.md" | Should -Exist
+      Get-Recorded | Should -Contain $name
+    }
     Join-Path $sb.Home 'skills/demo/SKILL.md' | Should -Exist
   }
 }
