@@ -292,11 +292,11 @@ Describe 'menus fit the window' {
     }
   }
 
-  It 'shows most of the main menu in 24 lines and all of it, with the logo, in 30' {
+  It 'shows most of the main menu in 24 lines and all of it, with the logo, in 31' {
     $short = Get-MenuFrames (Invoke-Float $sb -Environment @{ FLOAT_KEYS = 'Escape'; FLOAT_LINES = '24'; FLOAT_COLUMNS = '80' }).Text
     $short[0].Count | Should -BeLessOrEqual 23
     ($short[0] -join "`n") | Should -Match 'Update skills'
-    $tall = Get-MenuFrames (Invoke-Float $sb -Environment @{ FLOAT_KEYS = 'Escape'; FLOAT_LINES = '30'; FLOAT_COLUMNS = '100' }).Text
+    $tall = Get-MenuFrames (Invoke-Float $sb -Environment @{ FLOAT_KEYS = 'Escape'; FLOAT_LINES = '31'; FLOAT_COLUMNS = '100' }).Text
     ($tall[0] -join "`n") | Should -Match ([regex]::Escape([string] [char] 0x250C))
     ($tall[0] -join "`n") | Should -Match 'Quit'
     ($tall[0] -join "`n") | Should -Not -Match '\d+ more'
@@ -940,6 +940,46 @@ Describe 'list: the hint to choose' {
   It 'leaves it out once something is chosen' {
     Write-TestJson $local ([ordered]@{ skills = [ordered]@{ demo = $false } })
     (Invoke-Float $sb @('list', '-Offline')).Text | Should -Not -Match $hint
+  }
+}
+
+Describe 'backups: the .md files float-ai saved' {
+  BeforeAll {
+    $sb = New-FloatSandbox (Join-Path $TestDrive 'list-backups')
+    $backups = Join-Path $sb.Home 'backups'
+    function Add-Backup([string] $Relative) {
+      $path = Join-Path $backups $Relative
+      New-Item -ItemType Directory -Force -Path (Split-Path -Parent $path) | Out-Null
+      Set-Content -LiteralPath $path -Value 'saved'
+      return (Resolve-Path -LiteralPath $path).Path
+    }
+  }
+
+  It 'says there are none yet' {
+    $run = Invoke-Float $sb @('backups')
+    $run.ExitCode | Should -Be 0
+    $run.Text | Should -Match 'none yet'
+  }
+
+  It 'lists each float-ai backup, newest first, with the full path of every .md file in it' {
+    $first = Add-Backup 'float-20200101-120000/.claude/CLAUDE.md'
+    $agent = Add-Backup 'float-20200101-120000/.claude/agents/odd-worker.md'
+    $style = Add-Backup 'float-20200105-090000/.claude/output-styles/gentleman.md'
+    Add-Backup 'float-20200105-090000/.claude/settings.json' | Out-Null
+    Add-Backup 'float-20200103-120000/.claude/settings.json' | Out-Null
+    Add-Backup 'manual-20200101/notes.md' | Out-Null
+    $run = Invoke-Float $sb @('backups')
+    $run.ExitCode | Should -Be 0 -Because $run.Text
+    foreach ($path in $first, $agent, $style) { $run.Text | Should -Match ([regex]::Escape($path)) }
+    $run.Text | Should -Not -Match 'settings\.json|notes\.md'
+    $run.Text | Should -Match '2020-01-01 12:00:00 +\(float-ai.s first run, always kept\)'
+    $run.Text | Should -Match '2020-01-03 12:00:00\s+no \.md files'
+    $run.Text.IndexOf('2020-01-05 09:00:00') | Should -BeLessThan $run.Text.IndexOf('2020-01-03 12:00:00')
+    $run.Text.IndexOf('2020-01-03 12:00:00') | Should -BeLessThan $run.Text.IndexOf('2020-01-01 12:00:00')
+  }
+
+  It 'is in the menu' {
+    (Invoke-Float $sb -Environment @{ FLOAT_KEYS = 'Escape' }).Text | Should -Match 'CLAUDE.md and backups'
   }
 }
 
