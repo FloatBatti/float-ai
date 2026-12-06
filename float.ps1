@@ -34,7 +34,8 @@
            With names, removes those, with backups: extras higgsfield skill:my-skill.
   optimize Asks Claude (claude -p, which uses your Claude account's usage) to say your own part of
            CLAUDE.md in fewer words and to name the rules in it that contradict float-ai's. Shows the
-           changes and writes them only if you say yes, after a backup.
+           changes and writes them only if you answer y, after a backup. Claude runs with no
+           tools and no MCP servers, so it can only answer.
   backups  Lists float-ai's backup folders, newest first, with the full path of every .md file
            each holds (CLAUDE.md, output styles, agents, skills). The first one is always kept.
   update   For float-ai maintainers: moves catalog skills (manifest/skills.json) to their
@@ -482,6 +483,37 @@ Answer with one JSON object and nothing else: {"text": "<the rewritten rules>", 
 </float_ai_rules>
 '@
 
+# The lines of $Old and $New in order, each tagged ' ' (in both), '-' (only in $Old) or '+' (only in
+# $New), from their longest common sequence of lines.
+function Get-LineDiff([string[]] $Old, [string[]] $New) {
+  $n = $Old.Count; $m = $New.Count
+  $len = New-Object 'int[,]' ($n + 1), ($m + 1)
+  for ($i = $n - 1; $i -ge 0; $i--) {
+    for ($j = $m - 1; $j -ge 0; $j--) {
+      $len[$i, $j] = if ($Old[$i] -ceq $New[$j]) { $len[($i + 1), ($j + 1)] + 1 } else { [Math]::Max($len[($i + 1), $j], $len[$i, ($j + 1)]) }
+    }
+  }
+  $out = [System.Collections.Generic.List[object]]::new()
+  $i = 0; $j = 0
+  while ($i -lt $n -or $j -lt $m) {
+    if ($i -lt $n -and $j -lt $m -and $Old[$i] -ceq $New[$j]) { $out.Add([pscustomobject]@{ Kind = ' '; Text = $Old[$i] }); $i++; $j++ }
+    elseif ($j -lt $m -and ($i -ge $n -or $len[$i, ($j + 1)] -ge $len[($i + 1), $j])) { $out.Add([pscustomobject]@{ Kind = '+'; Text = $New[$j] }); $j++ }
+    else { $out.Add([pscustomobject]@{ Kind = '-'; Text = $Old[$i] }); $i++ }
+  }
+  return , $out.ToArray()
+}
+
+# A yes/no question on the line below what was printed, so nothing on screen is redrawn. Only y
+# (or s, for si) says yes.
+function Read-YesNo([string] $Question) {
+  [Console]::Out.Write("  $Question [y/N] ")
+  # The menus hide the cursor; the answer is typed, so it shows.
+  Show-Cursor
+  $answer = if ($script:Scripted) { if ($script:KeyQueue.Count -gt 0) { $script:KeyQueue.Dequeue() } else { '' } } else { [Console]::ReadLine() }
+  if ($script:Scripted) { [Console]::Out.WriteLine($answer) }
+  return "$answer".Trim() -in @('y', 'yes', 's', 'si', 'sí')
+}
+
 function Invoke-Optimize {
   $target = Join-Path $ClaudeDir 'CLAUDE.md'
   Section (T 'Optimize your CLAUDE.md')
@@ -493,15 +525,16 @@ function Invoke-Optimize {
   $own = switch ($parts.Kind) { 'section' { ($parts.Before.Trim() + "`n" + $parts.After.Trim()).Trim() } 'own' { $text.Trim() } default { '' } }
   if ($own -eq '') { Ok (T "nothing of yours to optimize: CLAUDE.md holds only float-ai's section"); return 0 }
   Warn (T "This asks Claude (claude -p) to rewrite your part of CLAUDE.md: it uses your Claude account's usage.")
-  Step 'claude -p --model sonnet'
+  Step 'claude -p --model sonnet (no tools, no MCP servers)'
   if ($DryRun) { return 0 }
   if (-not (Test-Tool 'claude')) { Warn (T 'Claude Code (claude) is not installed: nothing was changed'); return 1 }
   $floatRules = Get-SectionContent (Get-FloatSection)
   # One pass, so a {0} or {1} inside the user's text stays as it is.
   $fill = @{ '{0}' = $own; '{1}' = $floatRules }
   $prompt = [regex]::Replace($OptimizePrompt, '\{[01]\}', { param($m) $fill[$m.Value] })
-  # Only stdout holds the answer; claude's messages on stderr still reach the screen.
-  $answer = @($prompt | & claude -p --model sonnet | ForEach-Object { "$_" }) -join "`n"
+  # Only stdout holds the answer; claude's messages on stderr still reach the screen. Without
+  # tools or MCP servers Claude can only answer: it cannot edit a file, whatever the permission mode.
+  $answer = @($prompt | & claude -p --model sonnet --tools '' --strict-mcp-config --no-session-persistence | ForEach-Object { "$_" }) -join "`n"
   if ($LASTEXITCODE -ne 0) { Warn (T 'claude -p failed (exit {0}): nothing was changed' @($LASTEXITCODE)); return 1 }
   $proposal = $null
   $open = $answer.IndexOf('{'); $close = $answer.LastIndexOf('}')
@@ -512,22 +545,29 @@ function Invoke-Optimize {
     Warn (T "Claude's reply was not the answer float-ai asked for: nothing was changed"); return 1
   }
   $new = $proposal['text'].Trim()
+  # float-ai's marks in your part would break its section, or make the file look float-ai's own.
+  if ($new -match [regex]::Escape('<!-- float:') -or $new -match [regex]::Escape('<!-- /float:')) {
+    Warn (T "Claude's reply was not the answer float-ai asked for: nothing was changed"); return 1
+  }
   $conflicts = @($proposal['conflicts'] | Where-Object { $_ -is [string] -and $_.Trim() })
   if ($conflicts.Count -gt 0) {
     Section (T "Your rules that contradict float-ai's")
     foreach ($conflict in $conflicts) { Warn $conflict }
   }
   Section (T 'Proposed changes to your part')
-  $diff = @(Compare-Object @($own -split '\r?\n') @($new -split '\r?\n') -CaseSensitive)
-  if ($diff.Count -eq 0) { Ok (T 'Claude suggests no changes'); return 0 }
+  $diff = Get-LineDiff @($own -split '\r?\n') @($new -split '\r?\n')
+  if (@($diff | Where-Object { $_.Kind -ne ' ' }).Count -eq 0) { Ok (T 'Claude suggests no changes'); return 0 }
   if ($parts.Kind -eq 'section' -and $parts.Before.Trim() -ne '') { Say (Paint muted (T "Your text above float-ai's section moves below it, where install puts your rules.")) }
-  foreach ($line in $diff) { Say $(if ($line.SideIndicator -eq '<=') { Paint muted "  - $($line.InputObject)" } else { "  + $($line.InputObject)" }) }
+  foreach ($line in $diff) {
+    switch ($line.Kind) {
+      '-' { Say (Paint muted "  - $($line.Text)") }
+      '+' { Say "  + $($line.Text)" }
+      default { Say (Paint muted "    $($line.Text)") }
+    }
+  }
   if ([Console]::IsInputRedirected -and -not $script:Scripted) { Say (T 'Run float-ai optimize in a terminal to apply it.'); return 0 }
-  $options = @(
-    New-Option 'apply' (T 'Use this version') (T 'your part is replaced, after a backup')
-    New-Option 'keep' (T 'Keep mine') (T 'nothing changes')
-  )
-  if ((Select-One (T 'Replace your part of CLAUDE.md?') $options 'keep') -ne 'apply') { Say (T 'Nothing was changed.'); return 0 }
+  # A plain question below the proposal: a menu would draw over it.
+  if (-not (Read-YesNo (T 'Replace your part of CLAUDE.md with this version?'))) { Say (T 'Nothing was changed.'); return 0 }
   Say "Backups go to $BackupDir"
   Backup $target
   # Your part goes below float-ai's section, where install puts it.
@@ -772,10 +812,12 @@ function Show-Backups {
   if ($all.Count -eq 0) { Ok (T 'none yet in {0}' @($parent)); return }
   $first = $all[-1].Name
   foreach ($dir in $all) {
-    $when = [datetime]::ParseExact($dir.Name.Substring(6), 'yyyyMMdd-HHmmss', [Globalization.CultureInfo]::InvariantCulture).ToString('yyyy-MM-dd HH:mm:ss')
+    $stamp = [datetime]::MinValue
+    # A folder named like a backup but with an impossible date shows its name instead.
+    $when = if ([datetime]::TryParseExact($dir.Name.Substring(6), 'yyyyMMdd-HHmmss', [Globalization.CultureInfo]::InvariantCulture, [Globalization.DateTimeStyles]::None, [ref] $stamp)) { $stamp.ToString('yyyy-MM-dd HH:mm:ss') } else { $dir.Name }
     $note = if ($dir.Name -ceq $first) { '  ' + (T "(float-ai's first run, always kept)") } else { '' }
     $files = @(Get-ChildItem -LiteralPath $dir.FullName -Recurse -File -Force | Where-Object { $_.Extension -eq '.md' } | Sort-Object FullName)
-    if ($files.Count -eq 0) { Say ("  {0}  {1}" -f $when, (T 'no .md files')); continue }
+    if ($files.Count -eq 0) { Say ("  {0}{1}  {2}" -f $when, $note, (T 'no .md files')); continue }
     Say "  $when$note"
     foreach ($file in $files) { Say "    $($file.FullName)" }
   }
@@ -1099,10 +1141,10 @@ function Install-Files([string] $Only = '') {
     if (Test-FileMatches $relative) { continue }
     $target = Join-Path $ClaudeDir $relative
     Step "copy $relative"
-    if ($DryRun) { continue }
     if ($relative -eq 'CLAUDE.md' -and (Test-Path -LiteralPath $target) -and (Split-ClaudeMd (Read-Text $target)).Kind -eq 'old') {
-      Warn "CLAUDE.md was written whole by an older float-ai: float-ai's section replaces it now. Rules you had added to it are in the backup under $BackupDir; copy them below the section to keep them."
+      Warn "CLAUDE.md was written whole by an older float-ai: install replaces it with float-ai's section, and rules you added to it go to the backup under $BackupDir; copy them below the section to keep them."
     }
+    if ($DryRun) { continue }
     Backup $target
     $wanted = Get-WantedText $relative
     if ($null -ne $wanted) { Write-Text $target $wanted; continue }
@@ -1284,6 +1326,7 @@ function Export-All {
   # Every file under claude/, excluded ones too, so a newly excluded path leaves the repo.
   $repoFiles = @(Get-ChildItem -LiteralPath $RepoClaude -Recurse -File -Force |
       ForEach-Object { [IO.Path]::GetRelativePath($RepoClaude, $_.FullName).Replace('\', '/') })
+  if ($machineFiles -contains 'CLAUDE.md' -and (Test-ClaudeMdBroken)) { Warn $BrokenSection }
   foreach ($relative in $machineFiles) {
     $source = Join-Path $ClaudeDir $relative
     $target = Join-Path $RepoClaude $relative

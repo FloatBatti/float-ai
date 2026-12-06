@@ -1,6 +1,7 @@
 {
   "comment": "Spanish for the float-ai menus. Keys are the English text; a missing key shows the English.",
   "strings": {
+    "Replace your part of CLAUDE.md with this version?": "¿Reemplazar tu parte de CLAUDE.md por esta versión?",
     "an older float-ai wrote this CLAUDE.md whole: run install first, then write your own rules outside its section": "una versión anterior de float-ai escribió este CLAUDE.md entero: ejecuta install primero y después escribe tus reglas fuera de su sección",
     "Claude Code (claude) is not installed: nothing was changed": "Claude Code (claude) no está instalado: no se cambió nada",
     "Your text above float-ai's section moves below it, where install puts your rules.": "Tu texto de arriba de la sección de float-ai pasa abajo, donde install pone tus reglas.",
@@ -23,11 +24,6 @@
     "Proposed changes to your part": "Cambios propuestos para tu parte",
     "Claude suggests no changes": "Claude no propone cambios",
     "Run float-ai optimize in a terminal to apply it.": "Ejecuta float-ai optimize en una terminal para aplicarlo.",
-    "Use this version": "Usar esta versión",
-    "your part is replaced, after a backup": "tu parte se reemplaza, después de una copia de seguridad",
-    "Keep mine": "Dejar la mía",
-    "nothing changes": "no cambia nada",
-    "Replace your part of CLAUDE.md?": "¿Reemplazar tu parte de CLAUDE.md?",
     "Nothing was changed.": "No se cambió nada.",
     "your part of CLAUDE.md was replaced": "tu parte de CLAUDE.md se reemplazó",
     "project: {0}": "proyecto: {0}",

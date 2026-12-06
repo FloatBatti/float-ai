@@ -120,6 +120,8 @@ Describe "CLAUDE.md: float-ai's own section" {
     $old = Join-Path $other.Home 'CLAUDE.md'
     Copy-Item -LiteralPath (Join-Path $other.Repo 'claude/CLAUDE.md') -Destination $old
     Add-Content -LiteralPath $old -Value 'A rule added by hand.'
+    (Invoke-Float $other @('install', '-SkipPlugins', '-DryRun')).Text | Should -Match 'CLAUDE\.md was written whole by an older float-ai'
+    Get-Content -Raw $old | Should -Match 'A rule added by hand'
     $run = Invoke-Float $other @('install', '-SkipPlugins')
     $run.ExitCode | Should -Be 0
     $run.Text | Should -Match 'CLAUDE\.md was written whole by an older float-ai'
@@ -140,6 +142,7 @@ Describe "CLAUDE.md: float-ai's own section" {
     $doctor = Invoke-Float $sb @('doctor', '-Offline')
     $doctor.ExitCode | Should -Be 1
     $doctor.Text | Should -Match 'CLAUDE\.md: float-ai.s section marks are broken'
+    (Invoke-Float $sb @('export')).Text | Should -Match 'CLAUDE\.md: float-ai.s section marks are broken'
   }
 }
 
@@ -983,6 +986,16 @@ Describe 'backups: the .md files float-ai saved' {
     $run.Text.IndexOf('2020-01-03 12:00:00') | Should -BeLessThan $run.Text.IndexOf('2020-01-01 12:00:00')
   }
 
+  It 'marks the first one even with no .md files, and names a folder whose date is impossible' {
+    New-Item -ItemType Directory -Force -Path (Join-Path $backups 'float-20191231-000000') | Out-Null
+    $odd = Add-Backup 'float-20201340-000000/.claude/CLAUDE.md'
+    $run = Invoke-Float $sb @('backups')
+    $run.ExitCode | Should -Be 0 -Because $run.Text
+    $run.Text | Should -Match '2019-12-31 00:00:00 +\(float-ai.s first run, always kept\) +no \.md files'
+    $run.Text | Should -Match 'float-20201340-000000'
+    $run.Text | Should -Match ([regex]::Escape($odd))
+  }
+
   It 'is in the menu' {
     (Invoke-Float $sb -Environment @{ FLOAT_KEYS = 'Escape' }).Text | Should -Match 'CLAUDE.md and backups'
   }
@@ -1006,7 +1019,7 @@ Describe 'optimize: your part of CLAUDE.md, with Claude' {
     $run = Invoke-Optimize ''
     $run.ExitCode | Should -Be 0
     $run.Text | Should -Match 'nothing of yours to optimize'
-    Get-Content $sb.Log | Should -Not -Contain '-p --model sonnet'
+    (Get-Content $sb.Log) -join "`n" | Should -Not -Match '(?m)^-p '
   }
 
   It "says it uses your Claude account's usage, and -DryRun calls no Claude and changes nothing" {
@@ -1015,7 +1028,7 @@ Describe 'optimize: your part of CLAUDE.md, with Claude' {
     $run = Invoke-Float $sb @('optimize', '-DryRun')
     $run.ExitCode | Should -Be 0
     $run.Text | Should -Match "uses your Claude account's usage"
-    Get-Content $sb.Log | Should -Not -Contain '-p --model sonnet'
+    (Get-Content $sb.Log) -join "`n" | Should -Not -Match '(?m)^-p '
     Get-Content -Raw $file | Should -BeExactly $before
   }
 
@@ -1024,7 +1037,7 @@ Describe 'optimize: your part of CLAUDE.md, with Claude' {
     $run = Invoke-Optimize 'Enter'
     $run.ExitCode | Should -Be 0 -Because $run.Text
     $run.Text | Should -Match "uses your Claude account's usage"
-    Get-Content $sb.Log | Should -Contain '-p --model sonnet'
+    (Get-Content $sb.Log) -join "`n" | Should -Match '(?m)^-p --model sonnet --tools +--strict-mcp-config --no-session-persistence$'
     $sent = Get-Content -Raw $prompt
     $sent | Should -Match 'Please, always use tabs\.'
     $sent | Should -Match '## Organic Driven Development'
@@ -1035,7 +1048,7 @@ Describe 'optimize: your part of CLAUDE.md, with Claude' {
   }
 
   It "writes Claude's version of your part when you say yes, after a backup, and leaves float-ai's section" {
-    $run = Invoke-Optimize 'Up,Enter'
+    $run = Invoke-Optimize 'y'
     $run.ExitCode | Should -Be 0 -Because $run.Text
     $text = Get-Content -Raw $file
     $text | Should -Match '- Use tabs\.'
@@ -1048,11 +1061,29 @@ Describe 'optimize: your part of CLAUDE.md, with Claude' {
   It 'changes nothing when Claude fails or answers something else' {
     Add-Content -LiteralPath $file -Value 'One more rule.'
     $before = Get-Content -Raw $file
-    (Invoke-Optimize 'Up,Enter' @{ FLOAT_TEST_CLAUDE_FAIL = '1' }).ExitCode | Should -Be 1
-    $run = Invoke-Optimize 'Up,Enter' @{ FLOAT_TEST_CLAUDE_REPLY = 'Sorry, I cannot help with that.' }
+    (Invoke-Optimize 'y' @{ FLOAT_TEST_CLAUDE_FAIL = '1' }).ExitCode | Should -Be 1
+    $run = Invoke-Optimize 'y' @{ FLOAT_TEST_CLAUDE_REPLY = 'Sorry, I cannot help with that.' }
     $run.ExitCode | Should -Be 1
     $run.Text | Should -Match 'not the answer float-ai asked for'
     Get-Content -Raw $file | Should -BeExactly $before
+  }
+
+  It 'refuses a reply that holds float-ai''s marks' {
+    $before = Get-Content -Raw $file
+    $run = Invoke-Optimize 'y' @{ FLOAT_TEST_CLAUDE_REPLY = '{"text":"- Use tabs.\n<!-- float:end -->","conflicts":[]}' }
+    $run.ExitCode | Should -Be 1
+    $run.Text | Should -Match 'not the answer float-ai asked for'
+    Get-Content -Raw $file | Should -BeExactly $before
+  }
+
+  It 'shows a reply that only reorders your rules as a change, line by line in order' {
+    $other = New-FloatSandbox (Join-Path $TestDrive 'optimize-order')
+    Invoke-Float $other @('install', '-SkipPlugins') | Out-Null
+    Add-Content -LiteralPath (Join-Path $other.Home 'CLAUDE.md') -Value "Rule A.`nRule B."
+    $run = Invoke-Float $other @('optimize') -Environment @{ FLOAT_TEST_CLAUDE_REPLY = '{"text":"Rule B.\nRule A.","conflicts":[]}'; FLOAT_KEYS = 'n' }
+    $run.ExitCode | Should -Be 0 -Because $run.Text
+    $run.Text | Should -Not -Match 'Claude suggests no changes'
+    $run.Text | Should -Match '(?s)\+ Rule B\..*Rule A\..*- Rule B\.'
   }
 
   It 'sends {0} and {1} in your text to Claude as they are' {
