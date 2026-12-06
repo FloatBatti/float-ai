@@ -119,8 +119,13 @@ Describe "CLAUDE.md: float-ai's own section" {
     $other = New-FloatSandbox (Join-Path $TestDrive 'section-old')
     $old = Join-Path $other.Home 'CLAUDE.md'
     Copy-Item -LiteralPath (Join-Path $other.Repo 'claude/CLAUDE.md') -Destination $old
-    (Invoke-Float $other @('install', '-SkipPlugins')).ExitCode | Should -Be 0
+    Add-Content -LiteralPath $old -Value 'A rule added by hand.'
+    $run = Invoke-Float $other @('install', '-SkipPlugins')
+    $run.ExitCode | Should -Be 0
+    $run.Text | Should -Match 'CLAUDE\.md was written whole by an older float-ai'
+    @(Get-ChildItem -Recurse -Force -Filter 'CLAUDE.md' (Join-Path $other.Home 'backups') | Where-Object { (Get-Content -Raw $_.FullName) -match 'A rule added by hand' }) | Should -Not -BeNullOrEmpty
     $text = Get-Content -Raw $old
+    $text | Should -Not -Match 'A rule added by hand'
     $text | Should -Match '^<!-- float:start -->'
     (Get-Count $text $heading) | Should -Be 1
     $text.TrimEnd() | Should -Match '<!-- float:end -->$'
@@ -1048,6 +1053,14 @@ Describe 'optimize: your part of CLAUDE.md, with Claude' {
     $run.ExitCode | Should -Be 1
     $run.Text | Should -Match 'not the answer float-ai asked for'
     Get-Content -Raw $file | Should -BeExactly $before
+  }
+
+  It 'sends {0} and {1} in your text to Claude as they are' {
+    Add-Content -LiteralPath $file -Value 'Write {0} and {1} literally.'
+    (Invoke-Optimize 'Enter').ExitCode | Should -Be 0
+    $sent = Get-Content -Raw $prompt
+    $sent | Should -Match ([regex]::Escape('Write {0} and {1} literally.'))
+    ([regex]::Matches($sent, '## Organic Driven Development')).Count | Should -Be 1
   }
 
   It 'only shows the proposal without a terminal to answer in' {

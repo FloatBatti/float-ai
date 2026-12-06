@@ -489,14 +489,19 @@ function Invoke-Optimize {
   $text = Read-Text $target
   $parts = Split-ClaudeMd $text
   if ($parts.Kind -eq 'broken') { Warn $BrokenSection; return 1 }
+  if ($parts.Kind -eq 'old') { Ok (T 'an older float-ai wrote this CLAUDE.md whole: run install first, then write your own rules outside its section'); return 0 }
   $own = switch ($parts.Kind) { 'section' { ($parts.Before.Trim() + "`n" + $parts.After.Trim()).Trim() } 'own' { $text.Trim() } default { '' } }
   if ($own -eq '') { Ok (T "nothing of yours to optimize: CLAUDE.md holds only float-ai's section"); return 0 }
   Warn (T "This asks Claude (claude -p) to rewrite your part of CLAUDE.md: it uses your Claude account's usage.")
   Step 'claude -p --model sonnet'
   if ($DryRun) { return 0 }
+  if (-not (Test-Tool 'claude')) { Warn (T 'Claude Code (claude) is not installed: nothing was changed'); return 1 }
   $floatRules = Get-SectionContent (Get-FloatSection)
-  $prompt = $OptimizePrompt.Replace('{0}', $own).Replace('{1}', $floatRules)
-  $answer = @($prompt | & claude -p --model sonnet 2>&1 | ForEach-Object { "$_" }) -join "`n"
+  # One pass, so a {0} or {1} inside the user's text stays as it is.
+  $fill = @{ '{0}' = $own; '{1}' = $floatRules }
+  $prompt = [regex]::Replace($OptimizePrompt, '\{[01]\}', { param($m) $fill[$m.Value] })
+  # Only stdout holds the answer; claude's messages on stderr still reach the screen.
+  $answer = @($prompt | & claude -p --model sonnet | ForEach-Object { "$_" }) -join "`n"
   if ($LASTEXITCODE -ne 0) { Warn (T 'claude -p failed (exit {0}): nothing was changed' @($LASTEXITCODE)); return 1 }
   $proposal = $null
   $open = $answer.IndexOf('{'); $close = $answer.LastIndexOf('}')
@@ -515,6 +520,7 @@ function Invoke-Optimize {
   Section (T 'Proposed changes to your part')
   $diff = @(Compare-Object @($own -split '\r?\n') @($new -split '\r?\n') -CaseSensitive)
   if ($diff.Count -eq 0) { Ok (T 'Claude suggests no changes'); return 0 }
+  if ($parts.Kind -eq 'section' -and $parts.Before.Trim() -ne '') { Say (Paint muted (T "Your text above float-ai's section moves below it, where install puts your rules.")) }
   foreach ($line in $diff) { Say $(if ($line.SideIndicator -eq '<=') { Paint muted "  - $($line.InputObject)" } else { "  + $($line.InputObject)" }) }
   if ([Console]::IsInputRedirected -and -not $script:Scripted) { Say (T 'Run float-ai optimize in a terminal to apply it.'); return 0 }
   $options = @(
@@ -1094,6 +1100,9 @@ function Install-Files([string] $Only = '') {
     $target = Join-Path $ClaudeDir $relative
     Step "copy $relative"
     if ($DryRun) { continue }
+    if ($relative -eq 'CLAUDE.md' -and (Test-Path -LiteralPath $target) -and (Split-ClaudeMd (Read-Text $target)).Kind -eq 'old') {
+      Warn "CLAUDE.md was written whole by an older float-ai: float-ai's section replaces it now. Rules you had added to it are in the backup under $BackupDir; copy them below the section to keep them."
+    }
     Backup $target
     $wanted = Get-WantedText $relative
     if ($null -ne $wanted) { Write-Text $target $wanted; continue }
