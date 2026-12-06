@@ -5,7 +5,8 @@
 $script:RepoRoot = Split-Path -Parent $PSScriptRoot
 
 # The claude shim: logs every call and keeps `claude mcp add-json/remove --scope user`
-# in <CLAUDE_CONFIG_DIR>/.claude.json, as the real CLI does, so doctor can check the result.
+# in <CLAUDE_CONFIG_DIR>/.claude.json and `claude plugin install/uninstall` in
+# plugins/installed_plugins.json, as the real CLI does, so doctor can check the result.
 $script:ClaudeShim = @'
 $log = $env:FLOAT_TEST_CLAUDE_LOG
 if ($log) { Add-Content -LiteralPath $log -Value ($args -join ' ') }
@@ -18,6 +19,14 @@ if ($args.Count -ge 3 -and $args[0] -eq 'mcp') {
     'add-json' { $data['mcpServers'][$args[2]] = $args[3] | ConvertFrom-Json -AsHashtable }
     'remove' { $data['mcpServers'].Remove($args[2]) }
   }
+  Set-Content -LiteralPath $file -Value ($data | ConvertTo-Json -Depth 100)
+}
+if ($args.Count -ge 3 -and $args[0] -eq 'plugin' -and $args[1] -eq 'install') {
+  $file = Join-Path $env:CLAUDE_CONFIG_DIR 'plugins/installed_plugins.json'
+  $data = if (Test-Path -LiteralPath $file) { Get-Content -Raw -LiteralPath $file | ConvertFrom-Json -AsHashtable } else { [ordered]@{ version = 2 } }
+  if (-not $data.Contains('plugins')) { $data['plugins'] = [ordered]@{} }
+  $data['plugins'][$args[2]] = @([ordered]@{ scope = 'user'; installPath = 'x' })
+  New-Item -ItemType Directory -Force -Path (Split-Path -Parent $file) | Out-Null
   Set-Content -LiteralPath $file -Value ($data | ConvertTo-Json -Depth 100)
 }
 if ($args.Count -ge 3 -and $args[0] -eq 'plugin' -and $args[1] -in @('uninstall', 'remove')) {

@@ -229,9 +229,13 @@ Describe 'menus fit the window' {
     (Invoke-Float $sb -Environment @{ FLOAT_KEYS = 'Escape'; FLOAT_LANG = 'es' }).Text | Should -Match 'Qué quieres hacer'
   }
 
-  It 'saves setup choices and keeps the language and skill updates already saved' {
+  It 'saves setup choices and keeps the language, skill updates and install record already saved' {
     $local = Join-Path $sb.Repo 'float.local.json'
-    Write-TestJson $local ([ordered]@{ language = 'es'; skillRefs = [ordered]@{ demo = [ordered]@{ ref = $sb.Refs[2]; base = $sb.Refs[0] } } })
+    Write-TestJson $local ([ordered]@{
+        language = 'es'
+        skillRefs = [ordered]@{ demo = [ordered]@{ ref = $sb.Refs[2]; base = $sb.Refs[0] } }
+        installed = [ordered]@{ plugins = @('p@m'); mcp = @('engram') }
+      })
     # Setup, through its eight steps, then "Save only" on the summary.
     $keys = Join-Keys @('Enter', 9, 'Down', 2, 'Enter', 'Enter', 'Escape', 2)
     $run = Invoke-Float $sb -Environment @{ FLOAT_KEYS = $keys; FLOAT_LINES = '40'; FLOAT_COLUMNS = '100' }
@@ -241,6 +245,7 @@ Describe 'menus fit the window' {
     @($saved.Keys) | Should -Contain 'skills'
     $saved['language'] | Should -Be 'es'
     $saved['skillRefs']['demo']['ref'] | Should -Be $sb.Refs[2]
+    @($saved['installed']['plugins']) | Should -Be @('p@m')
   }
 }
 
@@ -590,6 +595,79 @@ Describe 'extras in a project' {
     $run.ExitCode | Should -Be 0 -Because $run.Text
     @((Read-TestJson $mcp)['mcpServers'].Keys) | Should -Be @('Gamma')
   }
+}
+
+Describe 'what the repository dropped' {
+  BeforeAll {
+    $sb = New-FloatSandbox (Join-Path $TestDrive 'dropped')
+    $settingsFile = Join-Path $sb.Repo 'manifest/settings.json'
+    $mcpFile = Join-Path $sb.Repo 'manifest/mcp.json'
+    $claudeJson = Join-Path $sb.Home '.claude.json'
+    $installedFile = Join-Path $sb.Home 'plugins/installed_plugins.json'
+    $settings = Read-TestJson $settingsFile
+    $settings['enabledPlugins'] = [ordered]@{ 'keep@m' = $true; 'gone@m' = $true }
+    $settings['extraKnownMarketplaces'] = [ordered]@{ m = [ordered]@{ source = [ordered]@{ source = 'github'; repo = 'someone/m' } } }
+    Write-TestJson $settingsFile $settings
+    # A plugin the user installed alone: float-ai never recorded it.
+    Write-TestJson $installedFile ([ordered]@{ version = 2; plugins = [ordered]@{ 'mine@x' = @([ordered]@{ scope = 'user'; installPath = 'x' }) } })
+    $first = Invoke-Float $sb @('install')
+  }
+
+  It 'records the plugins and MCP servers it installs' {
+    $first.ExitCode | Should -Be 0 -Because $first.Text
+    $installed = (Read-TestJson (Join-Path $sb.Repo 'float.local.json'))['installed']
+    @($installed['plugins']) | Should -Be @('gone@m', 'keep@m')
+    @($installed['mcp']) | Should -Contain 'codegraph'
+    @($installed['mcp']) | Should -Contain 'engram'
+  }
+
+  It 'points out what the repository dropped, and removes nothing without -Prune' {
+    $settings = Read-TestJson $settingsFile
+    $settings['enabledPlugins'].Remove('gone@m')
+    Write-TestJson $settingsFile $settings
+    $mcp = Read-TestJson $mcpFile
+    $mcp['mcpServers'].Remove('codegraph')
+    Write-TestJson $mcpFile $mcp
+    $run = Invoke-Float $sb @('install')
+    $run.ExitCode | Should -Be 0 -Because $run.Text
+    $run.Text | Should -Match 'no longer in the repository: plugin gone@m \(use -Prune to remove it\)'
+    $run.Text | Should -Match 'no longer in the repository: mcp codegraph \(use -Prune to remove it\)'
+    $run.Text | Should -Not -Match 'mine@x'
+    (Read-TestJson $installedFile)['plugins'].Keys | Should -Contain 'gone@m'
+    (Read-TestJson $claudeJson)['mcpServers'].Keys | Should -Contain 'codegraph'
+  }
+
+  It 'counts them as differences in doctor' {
+    $doctor = Invoke-Float $sb @('doctor', '-Offline')
+    $doctor.ExitCode | Should -Be 1
+    $doctor.Text | Should -Match 'no longer in the repository: plugin gone@m'
+    $doctor.Text | Should -Match 'no longer in the repository: mcp codegraph'
+    $doctor.Text | Should -Match 'float-ai extras plugin:mine@x'
+  }
+
+  It 'removes nothing with -Prune -DryRun' {
+    (Invoke-Float $sb @('install', '-Prune', '-DryRun')).ExitCode | Should -Be 0
+    (Read-TestJson $installedFile)['plugins'].Keys | Should -Contain 'gone@m'
+    (Read-TestJson $claudeJson)['mcpServers'].Keys | Should -Contain 'codegraph'
+  }
+
+  It 'removes them with -Prune, after a backup, and leaves the rest' {
+    $run = Invoke-Float $sb @('install', '-Prune')
+    $run.ExitCode | Should -Be 0 -Because $run.Text
+    Get-Content $sb.Log | Should -Contain 'plugin uninstall gone@m --scope user --keep-data'
+    $plugins = (Read-TestJson $installedFile)['plugins'].Keys
+    $plugins | Should -Not -Contain 'gone@m'
+    $plugins | Should -Contain 'keep@m'
+    $plugins | Should -Contain 'mine@x'
+    (Read-TestJson $claudeJson)['mcpServers'].Keys | Should -Not -Contain 'codegraph'
+    $copies = @(Get-ChildItem -Recurse -Force -File (Join-Path $sb.Home 'backups') | Where-Object { $_.Name -match '^\.claude(-\d+)?\.json$' })
+    @($copies | Where-Object { (Read-TestJson $_.FullName)['mcpServers'].Contains('codegraph') }).Count | Should -BeGreaterThan 0
+    $installed = (Read-TestJson (Join-Path $sb.Repo 'float.local.json'))['installed']
+    @($installed['plugins']) | Should -Be @('keep@m')
+    @($installed['mcp']) | Should -Not -Contain 'codegraph'
+    (Invoke-Float $sb @('doctor', '-Offline')).ExitCode | Should -Be 0
+  }
+
 }
 
 Describe 'old backups' {
