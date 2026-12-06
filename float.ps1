@@ -21,8 +21,11 @@
            commit and whether a newer one exists), subagent models, MCP servers, tools.
   tools    Shows the version of each program the setup uses (claude, codegraph, engram, git,
            node) and whether a newer one exists. With names, updates those: tools codegraph.
-  update   Moves catalog skills (manifest/skills.json) to their repository's latest commit
-           and installs them. Review the new refs with git diff.
+  skills   Shows each selected skill from another repository: the commit installed and
+           whether a newer one exists. With names, installs those at their newest commit
+           for this machine only (kept in float.local.json): skills archify.
+  update   For float-ai maintainers: moves catalog skills (manifest/skills.json) to their
+           repository's latest commit and installs them. Review the new refs with git diff.
   upgrade  Pulls the latest float-ai (git pull --ff-only) and installs it with your choices.
   link     Adds a float-ai command to your PATH, so the menu opens from any folder.
 
@@ -44,7 +47,7 @@
 [CmdletBinding()]
 param(
   [Parameter(Position = 0)]
-  [ValidateSet('', 'setup', 'models', 'install', 'export', 'doctor', 'list', 'update', 'upgrade', 'link', 'tools')]
+  [ValidateSet('', 'setup', 'models', 'install', 'export', 'doctor', 'list', 'update', 'upgrade', 'link', 'tools', 'skills')]
   [string] $Command = '',
   # Show what install would change, and change nothing.
   [switch] $DryRun,
@@ -57,7 +60,7 @@ param(
   # Work on a project instead of the whole machine: its .claude folder and .mcp.json.
   # '.' is the current folder.
   [string] $Project,
-  # For update: the catalog skills to update (default: all of them). For tools: the tools to update.
+  # For update and skills: the catalog skills to update (update: default all of them). For tools: the tools to update.
   [Parameter(Position = 1, ValueFromRemainingArguments)]
   [string[]] $Names
 )
@@ -396,6 +399,20 @@ function Get-RepoSkillNames {
 }
 
 function Test-SkillWanted($Skill) { return (Test-Chosen 'skills' $Skill.name ([bool] $Skill.install)) }
+
+# A catalog skill as this machine installs it. "Update skills" keeps the commit it chose in
+# float.local.json (skillRefs: name -> ref, and base: the commit the repository pinned then).
+# That choice holds while the repository still pins base; once float-ai pins another
+# commit, the repository's wins.
+function Resolve-Skill($Skill) {
+  $pins = Get-Choice 'skillRefs' $null
+  if ($pins -isnot [System.Collections.IDictionary] -or -not $pins.Contains($Skill.name)) { return $Skill }
+  $pin = $pins[$Skill.name]
+  if ($pin -isnot [System.Collections.IDictionary] -or $pin['base'] -ne $Skill.ref -or -not $pin['ref']) { return $Skill }
+  $out = Copy-Dict $Skill
+  $out['ref'] = [string] $pin['ref']
+  return $out
+}
 
 # Whether a file under claude/ (relative, with '/') belongs to what this machine selected.
 function Test-Selected([string] $Relative) {
@@ -1133,7 +1150,8 @@ function Install-Skill($Skill) {
 
 function Install-Skills {
   Section 'Skills from their repositories'
-  foreach ($skill in $Catalog) {
+  foreach ($entry in $Catalog) {
+    $skill = Resolve-Skill $entry
     if (-not (Test-SkillWanted $skill)) { continue }
     if ((Get-SkillState $skill) -eq 'ok') {
       $dir = Join-Path $ClaudeDir "skills/$($skill.name)"
@@ -1166,6 +1184,79 @@ function Update-Skills {
   }
 }
 
+# Where a selected catalog skill stands on this machine: the commit installed, the newest
+# one in its repository, and whether this machine updated it past the repository's pin.
+function Get-SkillUpdateState($Entry) {
+  $skill = Resolve-Skill $Entry
+  $dir = Join-Path $ClaudeDir "skills/$($skill.name)"
+  $marker = Read-Json (Join-Path $dir $SourceMarker)
+  $installed = if ($marker.Contains('ref')) { [string] $marker['ref'] } else { $null }
+  $latest = if ($Offline) { $null } else { Get-LatestRef $skill.repo }
+  $status = if (-not (Test-Path -LiteralPath $dir)) { 'missing' }
+    elseif (-not $installed) { 'untracked' }
+    elseif (-not $latest) { 'unknown' }
+    elseif ($latest -ne $installed) { 'update' }
+    else { 'latest' }
+  return [pscustomobject]@{ Skill = $skill; Name = $skill.name; Pinned = $Entry.ref; Local = ($skill.ref -ne $Entry.ref); Installed = $installed; Latest = $latest; Status = $status }
+}
+
+function Format-SkillUpdateState($State) {
+  $short = { param($ref) if ($ref) { $ref.Substring(0, [Math]::Min(7, $ref.Length)) } else { '' } }
+  $text = switch ($State.Status) {
+    'missing' { T 'not installed' }
+    'untracked' { T 'installed by hand, not by float-ai' }
+    'update' { T '{0} -> {1} available' @((& $short $State.Installed), (& $short $State.Latest)) }
+    'latest' { T '{0}, the latest' @(& $short $State.Installed) }
+    default { "$(& $short $State.Installed)$(if ($Offline) { '' } else { T ', newest commit not checked' })" }
+  }
+  if ($State.Local) { $text += T ' (updated on this machine)' }
+  return $text
+}
+
+function Show-Skills {
+  Section 'Skills from their repositories (manifest/skills.json)'
+  foreach ($entry in $Catalog) {
+    if (-not (Test-SkillWanted $entry)) { continue }
+    $state = Get-SkillUpdateState $entry
+    $line = "  {0,-16} {1}" -f $state.Name, (Format-SkillUpdateState $state)
+    if ($state.Status -eq 'update') { Say (Paint ok $line) } else { Say $line }
+  }
+  Say "Update one with: float-ai skills <name>"
+}
+
+# Installs each named catalog skill at its repository's newest commit, for this machine only:
+# the commit goes to float.local.json (skillRefs), manifest/skills.json is left as it is.
+# Returns how many could not be updated.
+function Update-LocalSkills([string[]] $Only) {
+  $failed = 0
+  foreach ($name in $Only) {
+    $entry = $Catalog | Where-Object { $_.name -eq $name } | Select-Object -First 1
+    if ($null -eq $entry) { Warn "$name is not a skill in manifest/skills.json"; $failed++; continue }
+    if (-not (Test-SkillWanted $entry)) { Warn "$name is not selected: choose it in setup first"; $failed++; continue }
+    $state = Get-SkillUpdateState $entry
+    if (-not $state.Latest) { Warn "skill $($name): could not reach $($entry.repo)"; $failed++; continue }
+    if ($state.Status -eq 'latest') { Ok "$name is at the latest commit"; continue }
+    $target = Copy-Dict $entry
+    $target['ref'] = $state.Latest
+    Install-Skill $target
+    if ($DryRun) { continue }
+    if ((Get-SkillState $target) -ne 'ok') { Warn "skill $($name): not updated"; $failed++; continue }
+    $local = Copy-Dict $script:Local
+    $pins = Copy-Dict (Get-Choice 'skillRefs' $null)
+    # At the repository's own pin, nothing needs keeping.
+    if ($state.Latest -eq $entry.ref) { $pins.Remove($name) } else { $pins[$name] = [ordered]@{ ref = $state.Latest; base = $entry.ref } }
+    if ($pins.Count -gt 0 -or $local.Contains('skillRefs')) {
+      if ($pins.Count -gt 0) { $local['skillRefs'] = $pins } else { $local.Remove('skillRefs') }
+      Write-Json $LocalPath $local
+      $script:Local = Read-Json $LocalPath
+      # In a project, the choices file stays out of git, as install leaves it.
+      Protect-LocalFiles
+    }
+    Ok "$name updated to $($state.Latest.Substring(0, 7))"
+  }
+  return $failed
+}
+
 function Show-List {
   $settings = Get-RepoSettings
   Section 'Plugins and mods (manifest/settings.json)'
@@ -1174,7 +1265,8 @@ function Show-List {
     Say ("  {0,-48} {1}" -f $id, $state)
   }
   Section 'Skills from their repositories (manifest/skills.json)'
-  foreach ($skill in $Catalog) {
+  foreach ($entry in $Catalog) {
+    $skill = Resolve-Skill $entry
     $state = Get-SkillState $skill
     if (-not (Test-SkillWanted $skill)) { $state = 'not selected' }
     elseif (-not $Offline) {
@@ -1369,14 +1461,15 @@ function Test-All {
   }
 
   Section 'Skills from their repositories'
-  foreach ($skill in $Catalog) {
+  foreach ($entry in $Catalog) {
+    $skill = Resolve-Skill $entry
     if (-not (Test-SkillWanted $skill)) { continue }
     $state = Get-SkillState $skill
     if ($state -ne 'ok') { Drift-Note "skill $($skill.name): $state"; continue }
     if ($Offline) { Ok $skill.name; continue }
     $latest = Get-LatestRef $skill.repo
     if ($null -eq $latest) { Warn "skill $($skill.name): could not reach $($skill.repo)" }
-    elseif ($latest -ne $skill.ref) { Write-Host ('    ' + (Paint ok "^ skill $($skill.name): update available $($skill.ref.Substring(0, 7)) -> $($latest.Substring(0, 7))") + ' ' + (Paint muted "(float-ai update $($skill.name))")) }
+    elseif ($latest -ne $skill.ref) { Write-Host ('    ' + (Paint ok "^ skill $($skill.name): update available $($skill.ref.Substring(0, 7)) -> $($latest.Substring(0, 7))") + ' ' + (Paint muted "(float-ai skills $($skill.name))")) }
     else { Ok "$($skill.name) (latest)" }
   }
 
@@ -1870,6 +1963,8 @@ function Save-Choices($Choices) {
     modelPreset = $Choices.modelPreset
   }
   if ($Choices.modelPreset -eq 'custom') { $local['models'] = $Choices.models }
+  # Skills updated on this machine stay at the commit chosen.
+  if ($script:Local.Contains('skillRefs')) { $local['skillRefs'] = $script:Local['skillRefs'] }
   # The menu language lives in this file too, in global scope: keep it.
   if ($script:Local.Contains('language')) { $local.Insert(0, 'language', $script:Local['language']) }
   Write-Json $LocalPath $local
@@ -2097,6 +2192,28 @@ function Invoke-ToolsMenu {
   if ($failed -gt 0) { Warn (T '{0} tool(s) could not be updated' @($failed)) } else { Say (T 'Done. Restart Claude Code so it uses the new versions.') }
 }
 
+function Invoke-SkillsMenu {
+  Show-Page (T 'Update skills')
+  Say (Paint muted (T 'Checking versions...'))
+  $states = @(foreach ($entry in $Catalog) { if (Test-SkillWanted $entry) { Get-SkillUpdateState $entry } })
+  if ($states.Count -eq 0) { Say (T 'No skill from another repository is selected.'); return }
+  $options = @(foreach ($state in $states) {
+      $detail = (T 'Repository: {0}' @($state.Skill.repo -replace '\.git$', '')) + "`n" + (T 'Pinned by float-ai: {0}' @($state.Pinned.Substring(0, 7)))
+      if ($state.Local) { $detail += "`n" + (T 'Updated on this machine: {0}' @($state.Skill.ref.Substring(0, 7))) }
+      New-Option $state.Name $state.Name (Format-SkillUpdateState $state) $detail
+    })
+  $checked = @($states | Where-Object Status -eq 'update' | ForEach-Object Name)
+  $script:Crumbs = @(T 'Update skills')
+  try { $chosen = Select-Many (T 'Update skills') $options $checked @(T 'Skills installed from their own repositories. Marked: the ones with a newer commit. The update stays on this machine until float-ai pins another commit.') }
+  finally { $script:Crumbs = @() }
+  if ($null -eq $chosen) { return }
+  Show-Page (T 'Update skills')
+  if ($chosen.Count -eq 0) { Say (T 'Nothing to update.'); return }
+  if (-not $DryRun) { Say "Backups go to $BackupDir" }
+  $failed = Update-LocalSkills $chosen
+  if ($failed -gt 0) { Warn (T '{0} skill(s) could not be updated' @($failed)) } else { Say (T 'Done. Restart Claude Code so it loads the new skills.') }
+}
+
 # The menu language, saved for this machine. Returns the language, or $null on esc.
 function Select-Language {
   $value = Select-One 'Language / Idioma' @(
@@ -2123,6 +2240,7 @@ function Invoke-Menu {
       New-Option 'models' (T 'Subagent models') (T 'a preset, or a model and effort per agent') '' $setUp
       New-Option 'upgrade' (T 'Update float-ai') (T 'get the latest version and reinstall with your choices') '' $keep
       New-Option 'tools' (T 'Update tools') (T 'claude, codegraph, engram, git, node: see versions and update them') '' $keep
+      New-Option 'skills' (T 'Update skills') (T 'skills from their own repositories: see commits and update them') '' $keep
       New-Option 'doctor' (T 'Check') (T 'what differs from your choices') '' $keep
       New-Option 'list' (T 'List everything') (T 'what float-ai can install and what is installed') '' $keep
     )
@@ -2147,6 +2265,7 @@ function Invoke-Menu {
         elseif (-not $DryRun) { Say (T 'Updated. Quit and reopen float-ai so the new version runs: this menu is still running the old one.') }
       }
       'tools' { Invoke-ToolsMenu }
+      'skills' { Invoke-SkillsMenu }
       'doctor' { Test-All }
       'export' { Export-All }
       'list' { Show-List }
@@ -2296,6 +2415,13 @@ try {
     'upgrade' { exit (Invoke-Upgrade) }
     'link' { exit (Install-Link) }
     'tools' { if ($Names) { exit ([int] ((Update-Tools $Names) -gt 0)) } else { Show-Tools } }
+    'skills' {
+      if (-not $Names) { Show-Skills }
+      else {
+        if (-not $DryRun) { Say "Backups go to $BackupDir" }
+        exit ([int] ((Update-LocalSkills $Names) -gt 0))
+      }
+    }
   }
 }
 finally {

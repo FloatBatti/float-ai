@@ -60,7 +60,7 @@ This repository is also my own setup: fork it to change the defaults, the catalo
 
 | Command | What it does |
 | --- | --- |
-| `float-ai` or `./float.ps1` | Opens the menu: set up, change models, update float-ai or its tools, check, list, switch between global and this project. |
+| `float-ai` or `./float.ps1` | Opens the menu: set up, change models, update float-ai, its tools or its skills, check, list, switch between global and this project. |
 | `float-ai setup` | Goes straight to the nine setup steps. |
 | `float-ai upgrade` | Updates float-ai (`git pull`) and reinstalls it with your choices. Also in the menu as **Update float-ai**. |
 | `./float.ps1 models` | Changes the subagents' models: a preset, or a model and effort per agent. |
@@ -69,6 +69,8 @@ This repository is also my own setup: fork it to change the defaults, the catalo
 | `./float.ps1 export` | Brings this machine's changes back into the repository; your personal choices (persona, response length, permissions mode, models, deselected items) stay out of it. Review with `git diff` and commit. |
 | `./float.ps1 list` | Lists everything float-ai manages and whether it is installed here. |
 | `float-ai tools` | Shows the version of each program the setup uses (Claude Code, CodeGraph, Engram, git, Node.js) and whether a newer one exists. `float-ai tools codegraph` updates it. Also in the menu as **Update tools**, where you mark which ones to update. |
+| `float-ai skills` | Shows each selected third-party skill: the commit installed and whether its repository has a newer one. `float-ai skills archify` installs the newest commit for this machine only: it is kept in `float.local.json`, so `manifest/skills.json` and your float-ai folder stay clean, until float-ai pins another commit. Also in the menu as **Update skills**. |
+| `./float.ps1 update` | For float-ai maintainers: moves the pinned commits in `manifest/skills.json` to each repository's newest one and installs them. Review with `git diff` and commit. |
 | `./float.ps1 link` | Adds the `float-ai` command to your PATH. Every install already does it when the command is missing. Exits with 3 when the command was written but its folder is not on your PATH, and prints the line to add. |
 | `-Project <folder>` | Makes `setup`, `models`, `install`, `doctor` and `list` work on one project instead of the whole machine, for example `float-ai install -Project .` |
 | `/inventory` | Inside Claude Code: browse your mods, plugins and skills, see their versions, ask Haiku what one does, and check for and apply skill updates. Keys: `m` `p` `s` switch tabs, `c` checks for updates, `u` updates, `e` explains, `b` goes back. |
