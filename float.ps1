@@ -14,7 +14,7 @@
            adds the MCP servers in manifest/mcp.json, clones the local marketplaces in
            manifest/clones.json, and installs every enabled plugin. Everything it is about
            to overwrite is backed up first under ~/.claude/backups/float-<time>/; the 10
-           newest of those folders and the first one are kept. Only what float.local.json
+           newest of those folders and the first one (float-ai's first run) are kept. Only what float.local.json
            selects is installed; without it, everything. It records the plugins and MCP
            servers it installs (float.local.json, installed) and points out the ones the
            repository no longer lists; -Prune removes them.
@@ -603,9 +603,9 @@ function Get-ManagedFiles([string] $Base) {
 
 function Get-Hash([string] $Path) { return (Get-FileHash -LiteralPath $Path -Algorithm SHA256).Hash }
 
-# How many float-<stamp> backup folders to keep, besides the oldest one, which holds the
-# setup as it was before float-ai first changed it. Only a run that wrote a backup removes
-# the others; this run's folder and folders other tools keep under backups/ are never touched.
+# How many float-<stamp> backup folders to keep, besides the oldest one: float-ai's first run,
+# with the files that run changed as they were before it. Only a run that wrote a backup
+# removes the others; this run's folder and folders other tools keep under backups/ are never touched.
 $KeepBackups = 10
 
 function Limit-Backups {
@@ -999,23 +999,27 @@ function Install-Mcp {
   $file = Get-McpFile
   if (-not $DryRun) { Backup $file }
   $project = if ($script:ProjectDir) { Read-Json $file } else { $null }
+  $added = [System.Collections.Generic.List[string]]::new()
   foreach ($name in @($repo.Keys)) {
     $current = if ($machine.Contains($name)) { $machine[$name] } else { $null }
     $wanted = Resolve-Mcp $name $repo[$name] $current
     if ($null -eq $wanted) { continue }
     if ($null -ne $current -and (Same (Complete-McpType $current) (Complete-McpType $wanted))) { Ok $name; continue }
-    Add-InstalledRecord 'mcp' $name
     if ($null -ne $project) {
       # A project's servers are a plain file Claude Code asks about on first use.
       Step "add $name to .mcp.json"
       if (-not $project.Contains('mcpServers')) { $project['mcpServers'] = [ordered]@{} }
       $project['mcpServers'][$name] = $wanted
+      $added.Add($name)
       continue
     }
     if ($null -ne $current) { Invoke-Claude @('mcp', 'remove', $name, '--scope', 'user') }
     Invoke-Claude @('mcp', 'add-json', $name, (ConvertTo-JsonText $wanted -Compress), '--scope', 'user')
+    Add-InstalledRecord 'mcp' $name
   }
   if ($null -ne $project -and -not $DryRun -and -not (Same (Read-Json $file) $project)) { Write-Json $file $project }
+  # A project's servers are recorded once .mcp.json holds them.
+  foreach ($name in $added) { Add-InstalledRecord 'mcp' $name }
 }
 
 function Install-Clones {
