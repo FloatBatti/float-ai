@@ -55,7 +55,6 @@
   "agentPushNotifEnabled": true,
   "tui": "fullscreen",
   "enabledPlugins": {
-    "brag@brag": true,
     "frontend-design@anthropic-plugin-directory": true,
     "unreal-engine-skills-for-claude-code@claude-plugins-official": false,
     "logo-design@logo-design-skill": true,
@@ -73,12 +72,6 @@
     "prompt-polish@float-ai": true
   },
   "extraKnownMarketplaces": {
-    "brag": {
-      "source": {
-        "source": "github",
-        "repo": "latent-spaces/brag"
-      }
-    },
     "claude-plugins-official": {
       "source": {
         "source": "github",
