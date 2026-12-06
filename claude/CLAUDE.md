@@ -102,11 +102,8 @@ Permission to work locally does not authorize remote execution or file transfer.
 
 ## CodeGraph
 
-For structural questions (repository maps, architecture, call flow, dependencies, references, impact), use CodeGraph before broad Read/Glob/Grep.
+Use it before broad Read/Glob/Grep for structural questions; its MCP server explains the tool. These rules add to it:
 
-1. The project root is the working directory you were given; for an existing repository, `git rev-parse --show-toplevel`. Do not initialize CodeGraph in `$HOME`, temp folders or non-project folders, and do not create a Git repository just to answer a question.
-2. If `<root>/.codegraph/` is missing in a real project, run `codegraph init <root>` once, without asking.
-3. Use the `codegraph_explore` MCP tool, passing the project path. Without MCP, use the read-only CLI (`codegraph status`, `query`, `explore`, `node`, `files`, `callers`, `callees`, `impact`, `affected`), after `codegraph sync -q <root>`, including after edits.
-4. Fall back to normal file tools only when CodeGraph fails, and say so briefly.
-
-Never run `codegraph uninit`, `install`, `uninstall` or `upgrade`; use `codegraph index` only to recover a corrupted index. Worktrees that need CodeGraph go under the home folder, as `<repo-parent>/<repo>-worktrees/<name>`, each with its own index.
+- The project root is the working directory you were given, or `git rev-parse --show-toplevel`. If `<root>/.codegraph/` is missing in a real project, run `codegraph init <root>` once, without asking. Never initialize it in `$HOME`, temp or non-project folders, and never create a Git repository just to answer a question.
+- Without the MCP tool, use the read-only CLI (`codegraph explore`, `query`, `callers`, `impact`...) after `codegraph sync -q <root>`, including after edits. Fall back to plain file tools only when CodeGraph fails, and say so.
+- Never run `codegraph uninit`, `install`, `uninstall` or `upgrade`; use `codegraph index` only to recover a corrupted index. Worktrees that need CodeGraph go under the home folder, as `<repo-parent>/<repo>-worktrees/<name>`, each with its own index.
