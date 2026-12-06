@@ -193,6 +193,8 @@ function Warn([string] $Text) { if ($script:Live) { Add-LiveLog (Paint warn "$([
 function Drift-Note([string] $Text) { $script:Drift++; Write-Host ('    ' + (Paint warn '~') + ' ' + (Paint text $Text)) }
 function Ok([string] $Text) { if ($script:Live) { Add-LiveLog ((Paint ok ([string] [char] 0x2713)) + ' ' + (Paint muted $Text)) "ok $Text"; return }; Write-Host ('    ' + (Paint ok ([string] [char] 0x2713)) + ' ' + (Paint muted $Text)) }
 function Done([string] $Text) { if ($script:Live) { Stop-Live $Text; return }; Write-Host ''; Write-Host ('  ' + (Paint ok "$([char] 0x2714) $Text" -Bold)) }
+# Something the person has to do or know after the run: a plain line, or a line of the live summary box.
+function Note([string] $Text) { if ($script:Live) { $script:Live.Notes.Add($Text); Add-LiveLog (Paint muted $Text) "   $Text"; return }; Say $Text }
 
 # ------------------------------------------------------------------ live install
 # In a terminal, install draws one screen that it keeps redrawing: a bar, each section with
@@ -219,6 +221,7 @@ function Start-Live([string] $Title, [string[]] $Sections) {
     Lines = [System.Collections.Generic.List[string]]::new()
     Plain = [System.Collections.Generic.List[string]]::new()
     Warnings = [System.Collections.Generic.List[string]]::new()
+    Notes = [System.Collections.Generic.List[string]]::new()
     # Redrawn on every line only on a real terminal; elsewhere once per section.
     Terminal = -not [Console]::IsOutputRedirected
     LogPath = Join-Path ([IO.Path]::GetTempPath()) 'float-ai-install.log'
@@ -348,9 +351,12 @@ function Stop-Live([string] $Text) {
     else { $line = if ($line) { "$line  $([char] 0x00B7)  $part" } else { $part } }
   }
   if ($line) { $rows.Add((Paint text $line)) }
+  # A path longer than the box breaks across lines instead of losing its end.
   foreach ($warning in $live.Warnings) {
-    $parts = @(Format-Wrap "$([char] 0x26A0) $warning" $inner)
-    foreach ($part in $parts) { $rows.Add((Paint warn $part)) }
+    foreach ($part in (Format-Wrap "$([char] 0x26A0) $warning" $inner -Break)) { $rows.Add((Paint warn $part)) }
+  }
+  foreach ($note in $live.Notes) {
+    foreach ($part in (Format-Wrap $note $inner -Break)) { $rows.Add((Paint text $part)) }
   }
   # A path keeps its end (the folder's date, the file's name) when it has to be cut.
   $addPath = {
@@ -1485,7 +1491,7 @@ function Install-Clones {
     if (-not (Test-Path -LiteralPath $dir)) {
       Step "clone $($clone.repo)"
       if (-not $DryRun) {
-        $code = if ($script:Live) { Invoke-LiveNative 'git' @('clone', '--depth', '1', $clone.repo, $dir) } else { git clone --depth 1 $clone.repo $dir; $LASTEXITCODE }
+        $code = if ($script:Live) { Invoke-LiveNative 'git' @('clone', '--depth', '1', $clone.repo, $dir) } else { git clone --depth 1 $clone.repo $dir | Out-Host; $LASTEXITCODE }
         if ($code -ne 0) { Warn "could not clone $($clone.repo)"; continue }
       }
     }
@@ -1619,10 +1625,11 @@ function Get-Checkout([string] $Repo, [string] $Ref) {
   $key = "$Repo@$Ref"
   if ($script:Checkouts.ContainsKey($key)) { return $script:Checkouts[$key] }
   $dir = Join-Path ([IO.Path]::GetTempPath()) "float-ai-$([guid]::NewGuid().ToString('N').Substring(0, 8))"
-  git init -q $dir
-  $code = if ($script:Live) { Invoke-LiveNative 'git' @('-C', $dir, 'fetch', '-q', '--depth', '1', $Repo, $Ref) } else { git -C $dir fetch -q --depth 1 $Repo $Ref; $LASTEXITCODE }
-  if ($code -ne 0) { Warn "could not fetch $Repo at $Ref"; return $null }
-  git -C $dir -c advice.detachedHead=false checkout -q FETCH_HEAD
+  # Under the live screen, git's lines go to its log instead of over the screen.
+  $git = { param([string[]] $Arguments) if ($script:Live) { Invoke-LiveNative 'git' $Arguments } else { git @Arguments | Out-Host; $LASTEXITCODE } }
+  if ((& $git -Arguments @('init', '-q', $dir)) -ne 0) { Warn "could not create $dir"; return $null }
+  if ((& $git -Arguments @('-C', $dir, 'fetch', '-q', '--depth', '1', $Repo, $Ref)) -ne 0) { Warn "could not fetch $Repo at $Ref"; return $null }
+  if ((& $git -Arguments @('-C', $dir, '-c', 'advice.detachedHead=false', 'checkout', '-q', 'FETCH_HEAD')) -ne 0) { Warn "could not check out $Repo at $Ref"; return $null }
   $script:Checkouts[$key] = $dir
   return $dir
 }
@@ -2363,10 +2370,15 @@ function New-Option([string] $Value, [string] $Label, [string] $Hint = '', [stri
 $script:Progress = $null
 
 # Splits $Text into lines of at most $Width characters.
-function Format-Wrap([string] $Text, [int] $Width = 72) {
+function Format-Wrap([string] $Text, [int] $Width = 72, [switch] $Break) {
   $lines = [System.Collections.Generic.List[string]]::new()
   $line = ''
-  foreach ($word in ($Text -split '\s+' | Where-Object { $_ })) {
+  $words = @($Text -split '\s+' | Where-Object { $_ })
+  # -Break cuts a word longer than a line (a path) into pieces that fit.
+  if ($Break -and $Width -gt 0) {
+    $words = @(foreach ($word in $words) { for ($i = 0; $i -lt $word.Length; $i += $Width) { $word.Substring($i, [Math]::Min($Width, $word.Length - $i)) } })
+  }
+  foreach ($word in $words) {
     if ($line -and ($line.Length + 1 + $word.Length) -gt $Width) { $lines.Add($line); $line = $word }
     else { $line = if ($line) { "$line $word" } else { $word } }
   }
@@ -2541,6 +2553,9 @@ function Start-UpdateCheck {
     $start.RedirectStandardError = $true
     $process = [Diagnostics.Process]::Start($start)
     $process.StandardInput.Close()
+    # Read and dropped in the background, so a full pipe never stalls the check.
+    $process.BeginOutputReadLine()
+    $process.BeginErrorReadLine()
     $script:CheckStarted = $true
     return $true
   }
@@ -3463,15 +3478,17 @@ function Install-Link {
     if (@($env:Path -split [regex]::Escape($separator)) -notcontains $bin) { $env:Path = "$env:Path$separator$bin" }
   } elseif (@($env:PATH -split [regex]::Escape($separator)) -notcontains $bin) {
     Warn "$bin is not on your PATH."
-    if ($onWindows) { Say "Add $bin to your PATH, or run $script directly." }
+    if ($onWindows) { Note "Add $bin to your PATH, or run $script directly." }
     else {
       $folder = if ($bin -eq (Join-Path $HomeDir '.local/bin')) { '$HOME/.local/bin' } else { $bin }
-      Say 'Add this line to ~/.zshrc or ~/.bashrc, then open a new terminal:'
-      Say "  export PATH=`"${folder}:`$PATH`""
+      Note 'Add this line to ~/.zshrc or ~/.bashrc, then open a new terminal:'
+      Note "  export PATH=`"${folder}:`$PATH`""
     }
     return 3
   }
-  Done 'Done. Open a new terminal and run float-ai from any folder (float-ai setup -Project . for one project).'
+  # Inside a live install, the line joins install's summary box: Done there would close the screen early.
+  $next = 'Open a new terminal and run float-ai from any folder (float-ai setup -Project . for one project).'
+  if ($script:Live) { Note $next } else { Done "Done. $next" }
   return 0
 }
 
