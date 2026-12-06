@@ -42,7 +42,17 @@ async function polish($: EngineInterface, draft: string, signal?: AbortSignal): 
     )
   }
   if (!reply.isAnswered) {
-    return { error: reply.reason === 'aborted' ? 'Cancelled.' : `Could not refine the prompt (${reply.reason}).` }
+    if (reply.reason === 'aborted') return { error: 'Cancelled.' }
+    if (reply.reason === 'api-error') {
+      // The kind and status say whether waiting helps: a rate limit is the account's usage limit.
+      if (reply.status === null) return { error: 'Could not refine the prompt: the API sent no response. Try again.' }
+      const why = reply.error === 'rate_limit' ? 'the usage limit is reached, try again when it resets'
+        : reply.error === 'overloaded' ? 'the API is overloaded, try again in a moment'
+        : reply.error === 'authentication_failed' ? 'the login failed, run /login'
+        : reply.error
+      return { error: `Could not refine the prompt: ${why} (API error ${reply.status}).` }
+    }
+    return { error: `Could not refine the prompt (${reply.reason}).` }
   }
   const text = clean(reply.text)
   return text === '' ? { error: 'The model sent back an empty prompt.' } : { text }

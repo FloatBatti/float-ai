@@ -152,4 +152,19 @@ for (const surface of SURFACES) {
     const empty = await command.run({ command: 'refine', args: '' })
     expect(empty.text).toContain('/refine <your draft>')
   })
+
+  test(`${surface}: an API error says which one, and a rate limit says it is the usage limit`, async ($, on) => {
+    const usage = { input_tokens: 0, output_tokens: 0 }
+    let error = { isAnswered: false, reason: 'api-error', status: 429, error: 'rate_limit', usage }
+    on('model.fork', () => ({ value: error }) as never)
+    const command = ($ as unknown as { command: { run: (e: unknown) => Promise<{ text?: string }> } }).command
+
+    const limited = await command.run({ command: 'refine', args: DRAFT })
+    expect(limited.text).toContain('usage limit')
+    expect(limited.text).toContain('429')
+
+    error = { isAnswered: false, reason: 'api-error', status: null, error: 'unknown', usage }
+    const dropped = await command.run({ command: 'refine', args: DRAFT })
+    expect(dropped.text).toContain('no response')
+  })
 }
