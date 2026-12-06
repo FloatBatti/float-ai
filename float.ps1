@@ -33,8 +33,8 @@
            for this machine only (kept in float.local.json): skills archify.
   extras   Lists the plugins, MCP servers and skills (folders with a SKILL.md) here that
            float-ai does not manage. With names, removes those, with backups: extras
-           higgsfield skill:my-skill. A removed one leaves float-ai's install record, so a
-           later one of that name is yours and never pruned.
+           higgsfield skill:my-skill. A removed one is dropped from float-ai's install record,
+           so a later one of that name is yours and never pruned.
   optimize Asks Claude (claude -p, which uses your Claude account's usage) to say your own part of
            CLAUDE.md in fewer words and to name the rules in it that contradict float-ai's. Shows the
            changes and writes them only if you answer y, after a backup. Claude runs with no
@@ -1822,6 +1822,7 @@ function Remove-Extras([string[]] $Only, [switch] $BackupsSaid) {
     # A name given twice is removed once.
     if (-not $done.Add("$($extra.Kind):$($extra.Name)")) { continue }
     if (-not $DryRun -and -not $backups) { Say "Backups go to $BackupDir"; $backups = $true }
+    $moveFailed = $false
     switch ($extra.Kind) {
       'plugin' {
         # Every file the uninstall may change: the scope's settings and the list of installed plugins.
@@ -1844,16 +1845,18 @@ function Remove-Extras([string[]] $Only, [switch] $BackupsSaid) {
           $source = Join-Path $ClaudeDir "skills/$($extra.Name)"
           # A folder of that name already moved in this run (removed, made again, removed) keeps its place.
           $target = (Get-BackupCopies (Get-BackupPath $source) -Folder).Next
-          # A move that fails leaves the folder where it was: the check below counts it, and the next name still runs.
+          # A move that fails, even partway (a copy to another drive that stops), is a failure:
+          # it is counted, the record keeps the name, and the next name still runs.
           try {
             New-Item -ItemType Directory -Path (Split-Path -Parent $target) -Force | Out-Null
             Move-Item -LiteralPath $source -Destination $target -Force
           }
-          catch { Warn "could not move skill $($extra.Name) to the backups: $($_.Exception.Message)" }
+          catch { Warn "could not move skill $($extra.Name) to the backups: $($_.Exception.Message)"; $moveFailed = $true }
         }
       }
     }
     if ($DryRun) { continue }
+    if ($moveFailed) { $failed++; continue }
     $now = Get-Extras
     if (@($now | Where-Object { $_.Kind -eq $extra.Kind -and $_.Name -ceq $extra.Name }).Count -gt 0) { Warn "$($extra.Kind) $($extra.Name) is still here"; $failed++ }
     else {
