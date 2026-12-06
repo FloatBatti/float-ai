@@ -749,6 +749,17 @@ Describe 'the install record' {
     @((Read-TestJson (Join-Path $project '.claude/float.local.json'))['installed']['plugins']) | Should -Not -Contain 'new@m'
   }
 
+  It 'records a server it adds to a project once .mcp.json holds it' {
+    $project = Join-Path $TestDrive 'record/app'
+    $mcpFile = Join-Path $sb.Repo 'manifest/mcp.json'
+    $mcp = Read-TestJson $mcpFile
+    $mcp['mcpServers']['later'] = [ordered]@{ type = 'http'; url = 'https://example.com/later' }
+    Write-TestJson $mcpFile $mcp
+    (Invoke-Float $sb @('install', '-SkipPlugins', '-Project', $project)).ExitCode | Should -Be 0
+    (Read-TestJson (Join-Path $project '.mcp.json'))['mcpServers'].Keys | Should -Contain 'later'
+    @((Read-TestJson (Join-Path $project '.claude/float.local.json'))['installed']['mcp']) | Should -Contain 'later'
+  }
+
   It 'keeps the record an upgrade wrote when the models menu saves in the same menu session' {
     $sb2 = New-FloatSandbox (Join-Path $TestDrive 'record-upgrade')
     # The sandbox's repository as a clone, so upgrade can pull (nothing new) and install.
