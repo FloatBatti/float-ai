@@ -485,7 +485,9 @@ Describe 'the console: header, update stars, live install and its summary' {
     if ($onPath) { $flat | Should -Match 'Openanewterminal' }
     else {
       $flat | Should -Match ([regex]::Escape("$($first.Bin)isnotonyourPATH"))
-      $flat | Should -Match ([regex]::Escape("Add$($first.Bin)toyourPATH,orrun"))
+      # Windows says where to add it; Linux and macOS give the line for the shell profile.
+      $advice = if ($IsWindows) { "Add$($first.Bin)toyourPATH,orrun" } else { "exportPATH=`"$($first.Bin):`$PATH`"" }
+      $flat | Should -Match ([regex]::Escape($advice))
     }
   }
 
