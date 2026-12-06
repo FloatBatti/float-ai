@@ -336,12 +336,26 @@ Describe 'extras: what float-ai does not manage' {
     (Read-TestJson $claudeJson)['mcpServers'].Keys | Should -Not -Contain 'alpha'
     # The first copy holds the file as it was before the first removal; the copy taken before
     # the second removal goes beside it with a number, so neither overwrites the other.
-    $copies = @(Get-ChildItem -Recurse -Force -File (Join-Path $sb.Home 'backups') | Where-Object { $_.Name -like '.claude.json*' })
+    # The number goes before the extension (.claude-2.json), so a copy still opens as JSON.
+    $copies = @(Get-ChildItem -Recurse -Force -File (Join-Path $sb.Home 'backups') | Where-Object { $_.Name -match '^\.claude(-\d+)?\.json$' })
     $both = @($copies | Where-Object { $servers = (Read-TestJson $_.FullName)['mcpServers']; $servers.Contains('alpha') -and $servers.Contains('beta') })
     $both.Count | Should -BeGreaterThan 0
-    $numbered = @($copies | Where-Object { $_.DirectoryName -eq $both[0].DirectoryName -and $_.Name -match '^\.claude\.json\.\d+$' })
-    $numbered.Count | Should -BeGreaterThan 0
-    (Read-TestJson $numbered[-1].FullName)['mcpServers'].Keys | Should -Contain 'beta'
+    $after = @($copies | Where-Object { $servers = (Read-TestJson $_.FullName)['mcpServers']; $servers.Contains('beta') -and -not $servers.Contains('alpha') })
+    $after.Count | Should -BeGreaterThan 0
+    $after[-1].Name | Should -Match '^\.claude-\d+\.json$'
+  }
+
+  It 'writes no second copy of a file that did not change' {
+    Write-TestJson (Join-Path $sb.Home 'plugins/installed_plugins.json') ([ordered]@{
+        version = 2
+        plugins = [ordered]@{ 'one@market' = @([ordered]@{ scope = 'user' }); 'two@market' = @([ordered]@{ scope = 'user' }) }
+      })
+    $run = Invoke-Float $sb @('extras', 'one@market', 'two@market')
+    $run.ExitCode | Should -Be 0 -Because $run.Text
+    $files = @(Get-ChildItem -Recurse -Force -File (Join-Path $sb.Home 'backups') | ForEach-Object Name)
+    # The uninstall changes installed_plugins.json between the two removals, and not settings.json.
+    $files | Should -Contain 'installed_plugins-2.json'
+    @($files | Where-Object { $_ -match '^settings-\d+\.json$' }).Count | Should -Be 0
   }
 
   It 'removes only what is marked in the menu' {

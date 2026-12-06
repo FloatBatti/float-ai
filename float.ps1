@@ -609,16 +609,30 @@ function Get-BackupPath([string] $Path) {
   return Join-Path $BackupDir $relative
 }
 
+# The copies of $First already in the backups and the name for one more, numbered before
+# the extension so it still opens as what it is: settings.json, settings-2.json... A
+# folder's number goes at the end of its name: mine, mine-2...
+function Get-BackupCopies([string] $First, [switch] $Folder) {
+  $dir = Split-Path -Parent $First
+  $leaf = Split-Path -Leaf $First
+  $ext = if ($Folder) { '' } else { [IO.Path]::GetExtension($leaf) }
+  $stem = $leaf.Substring(0, $leaf.Length - $ext.Length)
+  $last = $null
+  $next = $First
+  for ($n = 2; Test-Path -LiteralPath $next; $n++) { $last = $next; $next = Join-Path $dir "$stem-$n$ext" }
+  return [pscustomobject]@{ Last = $last; Next = $next }
+}
+
 # A copy never replaces an earlier one: the first holds the file as it was before anything
 # this run did, and a later copy (a second removal, a second install from the menu, another
-# run started in the same second) goes beside it as <name>.2, <name>.3...
+# run started in the same second) goes beside it with a number. A file that has not changed
+# since its last copy is not copied again.
 function Backup([string] $Path) {
   if ($DryRun -or -not (Test-Path -LiteralPath $Path)) { return }
-  $first = Get-BackupPath $Path
-  $target = $first
-  for ($n = 2; Test-Path -LiteralPath $target; $n++) { $target = "$first.$n" }
-  New-Item -ItemType Directory -Path (Split-Path -Parent $target) -Force | Out-Null
-  Copy-Item -LiteralPath $Path -Destination $target -Force
+  $copies = Get-BackupCopies (Get-BackupPath $Path)
+  if ($null -ne $copies.Last -and (Get-Hash $copies.Last) -eq (Get-Hash $Path)) { return }
+  New-Item -ItemType Directory -Path (Split-Path -Parent $copies.Next) -Force | Out-Null
+  Copy-Item -LiteralPath $Path -Destination $copies.Next
 }
 
 function Test-Tool([string] $Name) { return $null -ne (Get-Command $Name -ErrorAction SilentlyContinue) }
@@ -1393,10 +1407,8 @@ function Remove-Extras([string[]] $Only) {
         if (-not $DryRun) {
           # Kept under its own path, so a project's skill shows which project it came from.
           $source = Join-Path $ClaudeDir "skills/$($extra.Name)"
-          $target = Get-BackupPath $source
           # A folder of that name already moved in this run (removed, made again, removed) keeps its place.
-          $first = $target
-          for ($n = 2; Test-Path -LiteralPath $target; $n++) { $target = "$first-$n" }
+          $target = (Get-BackupCopies (Get-BackupPath $source) -Folder).Next
           New-Item -ItemType Directory -Path (Split-Path -Parent $target) -Force | Out-Null
           Move-Item -LiteralPath $source -Destination $target -Force
         }
