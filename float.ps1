@@ -408,7 +408,7 @@ function Resolve-Skill($Skill) {
   $pins = Get-Choice 'skillRefs' $null
   if ($pins -isnot [System.Collections.IDictionary] -or -not $pins.Contains($Skill.name)) { return $Skill }
   $pin = $pins[$Skill.name]
-  if ($pin -isnot [System.Collections.IDictionary] -or $pin['base'] -ne $Skill.ref -or -not $pin['ref']) { return $Skill }
+  if ($pin -isnot [System.Collections.IDictionary] -or $pin['base'] -ne $Skill.ref -or $pin['ref'] -isnot [string] -or $pin['ref'] -notmatch '^[0-9a-f]{40}$') { return $Skill }
   $out = Copy-Dict $Skill
   $out['ref'] = [string] $pin['ref']
   return $out
@@ -1196,6 +1196,8 @@ function Get-SkillUpdateState($Entry) {
     elseif (-not $installed) { 'untracked' }
     elseif (-not $latest) { 'unknown' }
     elseif ($latest -ne $installed) { 'update' }
+    # The newest commit is installed, but this setup pins another one: install would replace it.
+    elseif ($installed -ne $skill.ref) { 'replaced' }
     else { 'latest' }
   return [pscustomobject]@{ Skill = $skill; Name = $skill.name; Pinned = $Entry.ref; Local = ($skill.ref -ne $Entry.ref); Installed = $installed; Latest = $latest; Status = $status }
 }
@@ -1207,6 +1209,7 @@ function Format-SkillUpdateState($State) {
     'untracked' { T 'installed by hand, not by float-ai' }
     'update' { T '{0} -> {1} available' @((& $short $State.Installed), (& $short $State.Latest)) }
     'latest' { T '{0}, the latest' @(& $short $State.Installed) }
+    'replaced' { T '{0}, the latest, but install would change it to {1}' @((& $short $State.Installed), (& $short $State.Skill.ref)) }
     default { "$(& $short $State.Installed)$(if ($Offline) { '' } else { T ', newest commit not checked' })" }
   }
   if ($State.Local) { $text += T ' (updated on this machine)' }
@@ -1219,7 +1222,7 @@ function Show-Skills {
     if (-not (Test-SkillWanted $entry)) { continue }
     $state = Get-SkillUpdateState $entry
     $line = "  {0,-16} {1}" -f $state.Name, (Format-SkillUpdateState $state)
-    if ($state.Status -eq 'update') { Say (Paint ok $line) } else { Say $line }
+    if ($state.Status -in @('update', 'replaced')) { Say (Paint ok $line) } else { Say $line }
   }
   Say "Update one with: float-ai skills <name>"
 }
@@ -1229,6 +1232,7 @@ function Show-Skills {
 # Returns how many could not be updated.
 function Update-LocalSkills([string[]] $Only) {
   $failed = 0
+  $backups = $false
   foreach ($name in $Only) {
     $entry = $Catalog | Where-Object { $_.name -eq $name } | Select-Object -First 1
     if ($null -eq $entry) { Warn "$name is not a skill in manifest/skills.json"; $failed++; continue }
@@ -1238,11 +1242,23 @@ function Update-LocalSkills([string[]] $Only) {
     if ($state.Status -eq 'latest') { Ok "$name is at the latest commit"; continue }
     $target = Copy-Dict $entry
     $target['ref'] = $state.Latest
-    Install-Skill $target
-    if ($DryRun) { continue }
-    if ((Get-SkillState $target) -ne 'ok') { Warn "skill $($name): not updated"; $failed++; continue }
+    # The newest commit may be installed already (this setup pinned another one): then only the choice is kept.
+    if ($state.Installed -ne $state.Latest) {
+      if (-not $DryRun -and -not $backups) { Say "Backups go to $BackupDir"; $backups = $true }
+      Install-Skill $target
+      if ($DryRun) { continue }
+      if ((Get-SkillState $target) -ne 'ok') { Warn "skill $($name): not updated"; $failed++; continue }
+    } elseif ($DryRun) { Step "keep skill $name at $($state.Latest.Substring(0, 7))"; continue }
     $local = Copy-Dict $script:Local
-    $pins = Copy-Dict (Get-Choice 'skillRefs' $null)
+    $saved = Get-Choice 'skillRefs' $null
+    $pins = [ordered]@{}
+    # Pins the repository moved past are dropped; so is a value that is not a list of pins.
+    if ($saved -is [System.Collections.IDictionary]) {
+      foreach ($key in @($saved.Keys)) {
+        $other = $Catalog | Where-Object { $_.name -eq $key } | Select-Object -First 1
+        if ($null -ne $other -and $saved[$key] -is [System.Collections.IDictionary] -and $saved[$key]['base'] -eq $other.ref) { $pins[$key] = $saved[$key] }
+      }
+    }
     # At the repository's own pin, nothing needs keeping.
     if ($state.Latest -eq $entry.ref) { $pins.Remove($name) } else { $pins[$name] = [ordered]@{ ref = $state.Latest; base = $entry.ref } }
     if ($pins.Count -gt 0 -or $local.Contains('skillRefs')) {
@@ -2202,14 +2218,13 @@ function Invoke-SkillsMenu {
       if ($state.Local) { $detail += "`n" + (T 'Updated on this machine: {0}' @($state.Skill.ref.Substring(0, 7))) }
       New-Option $state.Name $state.Name (Format-SkillUpdateState $state) $detail
     })
-  $checked = @($states | Where-Object Status -eq 'update' | ForEach-Object Name)
+  $checked = @($states | Where-Object Status -in @('update', 'replaced') | ForEach-Object Name)
   $script:Crumbs = @(T 'Update skills')
   try { $chosen = Select-Many (T 'Update skills') $options $checked @(T 'Skills installed from their own repositories. Marked: the ones with a newer commit. The update stays on this machine until float-ai pins another commit.') }
   finally { $script:Crumbs = @() }
   if ($null -eq $chosen) { return }
   Show-Page (T 'Update skills')
   if ($chosen.Count -eq 0) { Say (T 'Nothing to update.'); return }
-  if (-not $DryRun) { Say "Backups go to $BackupDir" }
   $failed = Update-LocalSkills $chosen
   if ($failed -gt 0) { Warn (T '{0} skill(s) could not be updated' @($failed)) } else { Say (T 'Done. Restart Claude Code so it loads the new skills.') }
 }
@@ -2417,10 +2432,7 @@ try {
     'tools' { if ($Names) { exit ([int] ((Update-Tools $Names) -gt 0)) } else { Show-Tools } }
     'skills' {
       if (-not $Names) { Show-Skills }
-      else {
-        if (-not $DryRun) { Say "Backups go to $BackupDir" }
-        exit ([int] ((Update-LocalSkills $Names) -gt 0))
-      }
+      else { exit ([int] ((Update-LocalSkills $Names) -gt 0)) }
     }
   }
 }

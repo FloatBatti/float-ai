@@ -138,6 +138,7 @@
     "installed by hand, not by float-ai": "instalada a mano, no por float-ai",
     ", newest commit not checked": ", sin consultar el último commit",
     " (updated on this machine)": " (actualizada en esta máquina)",
+    "{0}, the latest, but install would change it to {1}": "{0}, la última, pero la instalación la cambiaría a {1}",
     "Repository: {0}": "Repositorio: {0}",
     "Pinned by float-ai: {0}": "Fijado por float-ai: {0}",
     "Updated on this machine: {0}": "Actualizado en esta máquina: {0}",
