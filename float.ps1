@@ -609,9 +609,13 @@ function Get-BackupPath([string] $Path) {
   return Join-Path $BackupDir $relative
 }
 
+# The first copy of a file in a run is the one kept: it holds the file as it was before
+# anything this run did, while later changes (a second removal, a second install from the
+# menu) would only copy what the run already changed.
 function Backup([string] $Path) {
   if ($DryRun -or -not (Test-Path -LiteralPath $Path)) { return }
   $target = Get-BackupPath $Path
+  if (Test-Path -LiteralPath $target) { return }
   New-Item -ItemType Directory -Path (Split-Path -Parent $target) -Force | Out-Null
   Copy-Item -LiteralPath $Path -Destination $target -Force
 }
@@ -1389,6 +1393,9 @@ function Remove-Extras([string[]] $Only) {
           # Kept under its own path, so a project's skill shows which project it came from.
           $source = Join-Path $ClaudeDir "skills/$($extra.Name)"
           $target = Get-BackupPath $source
+          # A folder of that name already moved in this run (removed, made again, removed) keeps its place.
+          $first = $target
+          for ($n = 2; Test-Path -LiteralPath $target; $n++) { $target = "$first-$n" }
           New-Item -ItemType Directory -Path (Split-Path -Parent $target) -Force | Out-Null
           Move-Item -LiteralPath $source -Destination $target -Force
         }
