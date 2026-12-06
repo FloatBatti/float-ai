@@ -327,6 +327,21 @@ Describe 'extras: what float-ai does not manage' {
     @(Get-Content $sb.Log | Where-Object { $_ -eq 'mcp remove twice --scope user' }).Count | Should -Be 1
   }
 
+  It 'keeps every removed server in the backup when it removes several at once' {
+    $json = Read-TestJson $claudeJson
+    foreach ($name in 'alpha', 'beta') { $json['mcpServers'][$name] = [ordered]@{ type = 'http'; url = "https://example.com/$name" } }
+    Write-TestJson $claudeJson $json
+    $run = Invoke-Float $sb @('extras', 'alpha', 'beta')
+    $run.ExitCode | Should -Be 0 -Because $run.Text
+    (Read-TestJson $claudeJson)['mcpServers'].Keys | Should -Not -Contain 'alpha'
+    # The backup holds the file as it was before the first removal, not after it.
+    $kept = @(Get-ChildItem -Recurse -Force -File -Filter '.claude.json' (Join-Path $sb.Home 'backups') | Where-Object {
+        $servers = (Read-TestJson $_.FullName)['mcpServers']
+        $servers.Contains('alpha') -and $servers.Contains('beta')
+      })
+    $kept.Count | Should -BeGreaterThan 0
+  }
+
   It 'removes only what is marked in the menu' {
     foreach ($name in 'first', 'second') {
       New-Item -ItemType Directory -Force -Path (Join-Path $sb.Home "skills/$name") | Out-Null
