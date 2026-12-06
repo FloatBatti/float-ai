@@ -22,8 +22,9 @@
            float-ai's section, from <!-- float:start --> to <!-- float:end -->: your own
            text around it stays as it is. In a terminal it draws one live screen (a bar,
            each section, the last lines) and ends with a summary box; the whole listing
-           goes to a log file. Output that is not a terminal keeps the plain listing.
-           FLOAT_PLAIN=1 always keeps it.
+           goes to ~/.claude/float-ai-install.log (only you can read it; MCP secrets are
+           masked there and on screen). Output that is not a terminal keeps the plain
+           listing. FLOAT_PLAIN=1 always keeps it.
   export   Copies this machine's state back into the repository (the reverse of install);
            from CLAUDE.md, only float-ai's section.
   doctor   Reports what differs between the repository and this machine. Changes nothing.
@@ -181,20 +182,34 @@ function Limit-Text([string] $Text, [int] $Width) {
 
 # ------------------------------------------------------------------ output
 
+# The secret values Resolve-Mcp filled in this run, raw and as JSON writes them: whatever
+# shows or logs install's output masks them first.
+$script:Secrets = [System.Collections.Generic.List[string]]::new()
+function Add-Secret([string] $Value) {
+  if (-not $Value) { return }
+  foreach ($form in @($Value, (ConvertTo-Json -InputObject $Value -Compress).Trim('"'))) { if ($form -and -not $script:Secrets.Contains($form)) { $script:Secrets.Add($form) } }
+}
+function Hide-Secrets([string] $Text) {
+  if (-not $Text -or $script:Secrets.Count -eq 0) { return $Text }
+  # Longest first, so a secret that holds another is masked whole.
+  foreach ($value in @($script:Secrets | Sort-Object Length -Descending)) { $Text = $Text.Replace($value, '***') }
+  return $Text
+}
+
 # While install draws its live screen ($script:Live), these feed it instead of printing.
-function Say([string] $Text) { if ($script:Live) { Add-LiveLog (Paint muted $Text) $Text; return }; if ($Text) { Write-Host "  $Text" } else { Write-Host '' } }
+function Say([string] $Text) { $Text = Hide-Secrets $Text; if ($script:Live) { Add-LiveLog (Paint muted $Text) $Text; return }; if ($Text) { Write-Host "  $Text" } else { Write-Host '' } }
 function Section([string] $Text) { if ($script:Live) { Enter-LiveSection $Text; return }; Write-Host ''; Write-Host ('  ' + (Paint accent ([string] [char] 0x25C6)) + ' ' + (Paint text $Text -Bold)) }
 function Step([string] $Text) {
-  $text = "$(if ($DryRun) { 'would ' } else { '' })$Text"
+  $text = Hide-Secrets "$(if ($DryRun) { 'would ' } else { '' })$Text"
   if ($script:Live) { Add-LiveLog ((Paint accent2 ([string] [char] 0x2192)) + ' ' + (Paint text $text)) "-> $text" -Step; return }
   Write-Host ('    ' + (Paint accent2 ([string] [char] 0x2192)) + ' ' + (Paint text $text))
 }
-function Warn([string] $Text) { if ($script:Live) { Add-LiveLog (Paint warn "$([char] 0x26A0) $Text") "! $Text" -Warning $Text; return }; Write-Host ('    ' + (Paint warn "$([char] 0x26A0) $Text")) }
+function Warn([string] $Text) { $Text = Hide-Secrets $Text; if ($script:Live) { Add-LiveLog (Paint warn "$([char] 0x26A0) $Text") "! $Text" -Warning $Text; return }; Write-Host ('    ' + (Paint warn "$([char] 0x26A0) $Text")) }
 function Drift-Note([string] $Text) { $script:Drift++; Write-Host ('    ' + (Paint warn '~') + ' ' + (Paint text $Text)) }
-function Ok([string] $Text) { if ($script:Live) { Add-LiveLog ((Paint ok ([string] [char] 0x2713)) + ' ' + (Paint muted $Text)) "ok $Text"; return }; Write-Host ('    ' + (Paint ok ([string] [char] 0x2713)) + ' ' + (Paint muted $Text)) }
+function Ok([string] $Text) { $Text = Hide-Secrets $Text; if ($script:Live) { Add-LiveLog ((Paint ok ([string] [char] 0x2713)) + ' ' + (Paint muted $Text)) "ok $Text"; return }; Write-Host ('    ' + (Paint ok ([string] [char] 0x2713)) + ' ' + (Paint muted $Text)) }
 function Done([string] $Text) { if ($script:Live) { Stop-Live $Text; return }; Write-Host ''; Write-Host ('  ' + (Paint ok "$([char] 0x2714) $Text" -Bold)) }
 # Something the person has to do or know after the run: a plain line, or a line of the live summary box.
-function Note([string] $Text) { if ($script:Live) { $script:Live.Notes.Add($Text); Add-LiveLog (Paint muted $Text) "   $Text"; return }; Say $Text }
+function Note([string] $Text) { $Text = Hide-Secrets $Text; if ($script:Live) { $script:Live.Notes.Add($Text); Add-LiveLog (Paint muted $Text) "   $Text"; return }; Say $Text }
 
 # ------------------------------------------------------------------ live install
 # In a terminal, install draws one screen that it keeps redrawing: a bar, each section with
@@ -224,7 +239,8 @@ function Start-Live([string] $Title, [string[]] $Sections) {
     Notes = [System.Collections.Generic.List[string]]::new()
     # Redrawn on every line only on a real terminal; elsewhere once per section.
     Terminal = -not [Console]::IsOutputRedirected
-    LogPath = Join-Path ([IO.Path]::GetTempPath()) 'float-ai-install.log'
+    # In the user's own Claude folder, readable only by them: never a shared temp folder.
+    LogPath = Join-Path $GlobalClaudeDir 'float-ai-install.log'
   }
   Clear-Screen
   Show-Live
@@ -246,6 +262,7 @@ function Enter-LiveSection([string] $Text) {
 # a change in the current section; -Warning keeps the text for the summary.
 function Add-LiveLog([string] $Line, [string] $Plain, [switch] $Step, [string] $Warning = '') {
   $live = $script:Live
+  $Line = Hide-Secrets $Line; $Plain = Hide-Secrets $Plain; $Warning = Hide-Secrets $Warning
   $live.Lines.Add($Line)
   $live.Plain.Add($Plain)
   if ($Step -and $live.Current) { $live.Current.Steps++ }
@@ -374,12 +391,26 @@ function Stop-Live([string] $Text) {
   foreach ($line in (Format-BoxLines $rows.ToArray() $width $(if ($warnings -gt 0) { 'warn' } else { 'ok' }))) { Write-Host "  $line" }
 }
 
+# Writes $Lines to $Path, created readable and writable by its owner only on Linux and macOS.
+function Write-PrivateLog([string] $Path, [string[]] $Lines) {
+  New-Item -ItemType Directory -Path (Split-Path -Parent $Path) -Force | Out-Null
+  $options = [IO.FileStreamOptions]::new()
+  $options.Mode = [IO.FileMode]::Create
+  $options.Access = [IO.FileAccess]::Write
+  $private = [IO.UnixFileMode] 'UserRead, UserWrite'
+  if (-not $IsWindows) { $options.UnixCreateMode = $private }
+  $writer = [IO.StreamWriter]::new($Path, [Text.UTF8Encoding]::new($false), $options)
+  try { foreach ($line in $Lines) { $writer.WriteLine($line) } } finally { $writer.Dispose() }
+  # A file an older run left keeps its mode on create: set it again.
+  if (-not $IsWindows) { [IO.File]::SetUnixFileMode($Path, $private) }
+}
+
 # Leaves the live screen: writes the log file and gives the terminal back.
 function Exit-Live {
   $live = $script:Live
   if (-not $live) { return }
   $script:Live = $null
-  try { [IO.File]::WriteAllLines($live.LogPath, $live.Plain, [Text.UTF8Encoding]::new($false)) } catch { }
+  try { Write-PrivateLog $live.LogPath $live.Plain } catch { }
   Show-Cursor
 }
 
@@ -1196,6 +1227,7 @@ function Resolve-Mcp([string] $Name, $Repo, $Machine) {
       $known = $null
       if ($null -ne $Machine -and $Machine.Contains($field) -and $Machine[$field].Contains($key)) { $known = $Machine[$field][$key] }
       if ($null -eq $known) { Warn "MCP server '$Name' needs $field.${key}: add it by hand with 'claude mcp add-json'"; return $null }
+      Add-Secret ([string] $known)
       $values[$key] = $known
     }
     $server[$field] = $values
@@ -3375,7 +3407,7 @@ function Invoke-Install([switch] $Preview) {
   }
   finally {
     # A run that stopped early leaves the live screen as it was, with its log written.
-    if ($script:Live) { Exit-Live; Write-Host ''; Say "Full log: $(Join-Path ([IO.Path]::GetTempPath()) 'float-ai-install.log')" }
+    if ($script:Live) { $log = $script:Live.LogPath; Exit-Live; Write-Host ''; Say "Full log: $log" }
     $script:DryRun = $was
   }
 }

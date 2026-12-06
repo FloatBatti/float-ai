@@ -401,7 +401,40 @@ Describe 'the console: header, update stars, live install and its summary' {
     $summary | Should -Match "$([char] 0x2714) Done"
     $summary | Should -Match 'Files \d+'
     $summary | Should -Match 'Restart Claude Code'
-    $summary | Should -Match 'Full log: .+\.log'
+    # The log lives in the Claude folder; a long path wraps onto the next line of the box.
+    ($summary -replace "[\s$([char] 0x2502)]", '') | Should -Match ([regex]::Escape('Fulllog:') + '.+' + [regex]::Escape((Join-Path 'home' '.claude') + [IO.Path]::DirectorySeparatorChar + 'float-ai-install.log'))
+  }
+
+  It 'never shows or logs an MCP secret it fills in, and keeps the log in the Claude folder (live: <live>)' -TestCases @(
+    @{ live = $true }
+    @{ live = $false }
+  ) {
+    $sb2 = New-FloatSandbox (Join-Path $TestDrive "look-secret-$live")
+    $value = 'tok-9f3k2-very-secret'
+    # The repository's server needs a secret this machine already has, and differs in its args,
+    # so install adds it again through claude with the secret filled in.
+    $mcpFile = Join-Path $sb2.Repo 'manifest/mcp.json'
+    $mcp = Read-TestJson $mcpFile
+    $mcp['mcpServers']['vault'] = [ordered]@{ command = 'vault'; args = @('serve', '--v2'); env = [ordered]@{ TOKEN = '{{SECRET}}' } }
+    Write-TestJson $mcpFile $mcp
+    Write-TestJson (Join-Path $sb2.Home '.claude.json') ([ordered]@{ mcpServers = [ordered]@{ vault = [ordered]@{ command = 'vault'; args = @('serve'); env = [ordered]@{ TOKEN = $value } } } })
+    $environment = if ($live) { @{ FLOAT_LIVE = '1'; FLOAT_COLUMNS = '100'; FLOAT_LINES = '40' } } else { @{ FLOAT_PLAIN = '1' } }
+    $run = Invoke-Float $sb2 @('install', '-SkipPlugins') -Environment $environment
+    $run.ExitCode | Should -Be 0 -Because $run.Text
+    # The server did get its secret.
+    (Read-TestJson (Join-Path $sb2.Home '.claude.json'))['mcpServers']['vault']['env']['TOKEN'] | Should -Be $value
+    $run.Text | Should -Match 'mcp add-json vault'
+    $run.Text | Should -Not -Match ([regex]::Escape($value))
+    if ($live) {
+      $log = Join-Path $sb2.Home 'float-ai-install.log'
+      Test-Path -LiteralPath $log | Should -BeTrue
+      [IO.File]::ReadAllText($log) | Should -Match 'mcp add-json vault'
+      [IO.File]::ReadAllText($log) | Should -Not -Match ([regex]::Escape($value))
+      if (-not $IsWindows) { [IO.File]::GetUnixFileMode($log) | Should -Be ([IO.UnixFileMode] 'UserRead, UserWrite') }
+      $flat = (Get-Summary $run.Text) -replace "[\s$([char] 0x2502)]", ''
+      $flat | Should -Match 'Fulllog:'
+      $flat | Should -Match ([regex]::Escape((Join-Path 'home' '.claude') + [IO.Path]::DirectorySeparatorChar + 'float-ai-install.log'))
+    }
   }
 
   It 'lists every warning in the summary box, and runs the plugin commands under the live screen' {
