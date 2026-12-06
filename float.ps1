@@ -1163,7 +1163,10 @@ function Install-Files([string] $Only = '') {
     $target = Join-Path $ClaudeDir $relative
     Step "copy $relative"
     if ($relative -eq 'CLAUDE.md' -and (Test-Path -LiteralPath $target) -and (Split-ClaudeMd (Read-Text $target)).Kind -eq 'old') {
-      Warn "CLAUDE.md was written whole by an older float-ai: install replaces it with float-ai's section, and rules you added to it go to the backup under $BackupDir; copy them below the section to keep them."
+      # The copy Backup keeps: an identical earlier one in this run's backups, or the one it is about to make.
+      $copies = Get-BackupCopies (Get-BackupPath $target)
+      $copy = if ($null -ne $copies.Last -and (Get-Hash $copies.Last) -eq (Get-Hash $target)) { $copies.Last } else { $copies.Next }
+      Warn "CLAUDE.md was written whole by an older float-ai: install replaces it with float-ai's section. If you added rules to it, the backup at $copy keeps them; copy them below the section to keep them."
     }
     if ($DryRun) { continue }
     Backup $target

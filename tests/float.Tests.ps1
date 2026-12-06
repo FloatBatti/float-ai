@@ -126,6 +126,9 @@ Describe "CLAUDE.md: float-ai's own section" {
     $run.ExitCode | Should -Be 0
     $run.Text | Should -Match 'CLAUDE\.md was written whole by an older float-ai'
     @(Get-ChildItem -Recurse -Force -Filter 'CLAUDE.md' (Join-Path $other.Home 'backups') | Where-Object { (Get-Content -Raw $_.FullName) -match 'A rule added by hand' }) | Should -Not -BeNullOrEmpty
+    # The warning names the backup file itself, not only its folder.
+    $run.Text -match 'the backup at (\S+?CLAUDE(?:-\d+)?\.md)' | Should -BeTrue -Because $run.Text
+    Get-Content -Raw $Matches[1] | Should -Match 'A rule added by hand'
     $text = Get-Content -Raw $old
     $text | Should -Not -Match 'A rule added by hand'
     $text | Should -Match '^<!-- float:start -->'
