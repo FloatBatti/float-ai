@@ -1408,18 +1408,80 @@ function Show-Extras {
   Section 'Not managed by float-ai'
   $extras = Get-Extras
   if ($extras.Count -eq 0) { Ok 'nothing: everything here comes from float-ai'; return }
-  foreach ($extra in $extras) { Say ("  {0,-7} {1}" -f $extra.Kind, $extra.Name) }
+  $dropped = Get-Dropped
+  foreach ($extra in $extras) { Say ("  {0,-7} {1}{2}" -f $extra.Kind, $extra.Name, $(if (Test-Dropped $extra $dropped) { '  (float-ai installed it; no longer in the repository)' } else { '' })) }
   Say "Remove one with: float-ai extras <name>$(Get-ProjectArgument)"
+}
+
+# ------------------------------------------------------------------ dropped
+# float.local.json's `installed` records the plugins and MCP servers float-ai installed in
+# this scope. One the repository no longer lists is "dropped": install and doctor point it
+# out, and install -Prune removes it, after a backup, as it deletes a file the repository
+# no longer has. A plugin or server installed by hand is never recorded, so never dropped.
+
+function Get-InstalledRecord([string] $Kind) {
+  $record = Get-Choice 'installed' $null
+  if ($record -isnot [System.Collections.IDictionary] -or -not $record.Contains($Kind)) { return @() }
+  return @($record[$Kind] | Where-Object { $_ -is [string] })
+}
+
+# The extras float-ai installed itself, by its record: what the repository dropped.
+function Get-Dropped {
+  $plugins = @(Get-InstalledRecord 'plugins')
+  $mcp = @(Get-InstalledRecord 'mcp')
+  $extras = Get-Extras
+  return , @($extras | Where-Object { ($_.Kind -eq 'plugin' -and $plugins -ccontains $_.Name) -or ($_.Kind -eq 'mcp' -and $mcp -ccontains $_.Name) })
+}
+
+function Test-Dropped($Extra, $Dropped) {
+  return @($Dropped | Where-Object { $_.Kind -eq $Extra.Kind -and $_.Name -ceq $Extra.Name }).Count -gt 0
+}
+
+# Install's part: say what the repository dropped, or remove it with -Prune.
+function Resolve-Dropped {
+  $all = Get-Dropped
+  $dropped = @($all | Where-Object { -not $SkipPlugins -or $_.Kind -ne 'plugin' })
+  if ($dropped.Count -eq 0) { return }
+  Section 'No longer in the repository'
+  if (-not $Prune) {
+    foreach ($extra in $dropped) { Warn "no longer in the repository: $($extra.Kind) $($extra.Name) (use -Prune to remove it)" }
+    return
+  }
+  [void] (Remove-Extras @($dropped | ForEach-Object { "$($_.Kind):$($_.Name)" }) -BackupsSaid)
+}
+
+# Records what float-ai installed in this scope: what it recorded before and the plugins and
+# MCP servers it was asked for, as far as they are here now. With -SkipPlugins the plugins
+# recorded stay as they were.
+function Save-InstalledRecord {
+  if ($DryRun) { return }
+  $settings = Get-WantedSettings
+  $plugins = @(Get-InstalledRecord 'plugins')
+  if (-not $SkipPlugins) {
+    $asked = @($settings['enabledPlugins'].Keys | Where-Object { $settings['enabledPlugins'][$_] })
+    $plugins = @(@($plugins) + $asked | Where-Object { Test-PluginInstalled $_ })
+  }
+  $machine = Get-MachineMcp
+  $mcp = @(@(Get-InstalledRecord 'mcp') + @((Get-WantedMcp).Keys) | Where-Object { $machine.Contains($_) })
+  $record = [ordered]@{
+    plugins = [string[]] @($plugins | Sort-Object -Unique -CaseSensitive)
+    mcp = [string[]] @($mcp | Sort-Object -Unique -CaseSensitive)
+  }
+  if ($script:Local.Contains('installed') -and (Same $script:Local['installed'] $record)) { return }
+  $local = Copy-Dict $script:Local
+  $local['installed'] = $record
+  Write-Json $LocalPath $local
+  $script:Local = Read-Json $LocalPath
 }
 
 # Removes each named extra: a plugin is uninstalled (its data kept), an MCP server removed,
 # a skill folder moved to the backups. A name may carry its kind: plugin:, mcp: or skill:.
-# Returns how many could not be removed.
-function Remove-Extras([string[]] $Only) {
+# -BackupsSaid: the caller already said where backups go. Returns how many could not be removed.
+function Remove-Extras([string[]] $Only, [switch] $BackupsSaid) {
   $extras = Get-Extras
   $managed = Get-ManagedNames
   $failed = 0
-  $backups = $false
+  $backups = [bool] $BackupsSaid
   $done = [System.Collections.Generic.HashSet[string]]::new([StringComparer]::Ordinal)
   foreach ($name in $Only) {
     $kind, $bare = if ($name -match '^(plugin|mcp|skill):(.+)$') { $Matches[1], $Matches[2] } else { '', $name }
@@ -1708,8 +1770,16 @@ function Test-All {
     if (Test-PluginInstalled $id) { Ok $id } else { Drift-Note "not installed: $id" }
   }
 
+  # Differences: what float-ai installed and the repository dropped.
+  $dropped = Get-Dropped
+  if ($dropped.Count -gt 0) {
+    Section 'No longer in the repository'
+    foreach ($extra in $dropped) { Drift-Note "no longer in the repository: $($extra.Kind) $($extra.Name) (float-ai install -Prune$(Get-ProjectArgument) removes it)" }
+  }
+
   # Not differences: things this machine has on its own. Shown so they can be removed on purpose.
   $extras = Get-Extras
+  $extras = @($extras | Where-Object { -not (Test-Dropped $_ $dropped) })
   if ($extras.Count -gt 0) {
     Section 'Not managed by float-ai'
     foreach ($extra in $extras) { Say ((Paint muted "  $($extra.Kind) $($extra.Name)") + ' ' + (Paint faint "(float-ai extras $(Format-Argument "$($extra.Kind):$($extra.Name)")$(Get-ProjectArgument))")) }
@@ -2200,6 +2270,8 @@ function Save-Choices($Choices) {
   if ($Choices.modelPreset -eq 'custom') { $local['models'] = $Choices.models }
   # Skills updated on this machine stay at the commit chosen.
   if ($script:Local.Contains('skillRefs')) { $local['skillRefs'] = $script:Local['skillRefs'] }
+  # What install recorded as its own, so it can still tell what the repository dropped.
+  if ($script:Local.Contains('installed')) { $local['installed'] = $script:Local['installed'] }
   # The menu language lives in this file too, in global scope: keep it.
   if ($script:Local.Contains('language')) { $local.Insert(0, 'language', $script:Local['language']) }
   Write-Json $LocalPath $local
@@ -2550,6 +2622,8 @@ function Invoke-Install([switch] $Preview) {
     if (-not $SkipPlugins) { Install-Clones; Install-Plugins }
     Install-Skills
     Install-Mcp
+    Resolve-Dropped
+    Save-InstalledRecord
     Install-LinkIfMissing
     Done $(if ($DryRun) { 'Preview done: nothing was changed.' } else { 'Done. Restart Claude Code so it reads the new settings.' })
   }
