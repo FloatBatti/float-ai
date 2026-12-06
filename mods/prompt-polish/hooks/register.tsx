@@ -48,6 +48,13 @@ async function polish($: EngineInterface, draft: string, signal?: AbortSignal): 
   return text === '' ? { error: 'The model sent back an empty prompt.' } : { text }
 }
 
+// Back to the Refine button, with no draft to restore and no error.
+async function reset($: EngineInterface) {
+  await update($, status, () => 'idle' as PolishStatus)
+  await update($, original, () => null)
+  await update($, error, () => null)
+}
+
 export const register: Register = on => {
   // Each refinement gets a number; Cancel or a newer one makes an older reply stale.
   let run = 0
@@ -78,13 +85,19 @@ export const register: Register = on => {
     }
   })
 
+  // A sent prompt ends the Undo offer, any old error and a refinement still running: the
+  // next draft is a new one. The desktop app reports no edits to the box, so this is the
+  // only reset it gets.
+  on('prompt.submit', async ($, e, next) => {
+    run++
+    stop.abort()
+    await reset($)
+    return next(e)
+  })
+
   on('prompt.change', async ($, e, next) => {
-    // A sent or cleared draft ends the Undo offer and any old error.
-    if (e.text.trim() === '' && (await read($, status)) !== 'working') {
-      await update($, status, () => 'idle' as PolishStatus)
-      await update($, original, () => null)
-      await update($, error, () => null)
-    }
+    // A cleared draft ends the Undo offer and any old error.
+    if (e.text.trim() === '' && (await read($, status)) !== 'working') await reset($)
     return next(e)
   })
 

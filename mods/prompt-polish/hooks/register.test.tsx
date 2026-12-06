@@ -63,6 +63,30 @@ for (const surface of SURFACES) {
     await ui.unmount()
   })
 
+  test(`${surface}: sending the refined prompt ends the Undo offer`, async ($, on) => {
+    let box = DRAFT
+    on('prompt.submit', (_, e) => ({ text: e.text }))
+    on('prompt.change', (_, e) => ({ text: e.text }))
+    on('prompt.read', () => ({ value: { text: box, cursor: box.length } }) as never)
+    on('prompt.fill', (_, e) => {
+      box = e.text
+      return { isFilled: true, text: e.text, cursor: e.text.length }
+    })
+    on('model.fork', () => ({ value: { isAnswered: true, text: REFINED, usage: { input_tokens: 1, output_tokens: 1 } } }) as never)
+
+    await type($, DRAFT)
+    const ui = await $.ui.mount(band(surface))
+    await ui.press({ key: 'refine' })
+    expect(await ui.find({ key: 'undo' })).toBeDefined()
+
+    // The desktop app reports no edits to the box, so the send is all the mod hears.
+    const prompt = ($ as unknown as { prompt: { submit: (e: unknown) => Promise<unknown> } }).prompt
+    await prompt.submit({ text: REFINED })
+    expect(await ui.find({ key: 'undo' })).toBeUndefined()
+    expect(await ui.find({ key: 'refine' })).toBeDefined()
+    await ui.unmount()
+  })
+
   test(`${surface}: falls back to haiku when there is no transcript yet`, async ($, on) => {
     let box = DRAFT
     const models: string[] = []
