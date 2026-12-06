@@ -82,6 +82,8 @@ $RepoClaude = Join-Path $Root 'claude'
 $Secret = '{{SECRET}}'
 $Stamp = Get-Date -Format 'yyyyMMdd-HHmmss'
 $BackupDir = Join-Path $ClaudeDir "backups/float-$Stamp"
+# A folder with this run's name made by an earlier run in the same second is not this run's backup.
+$BackupDirBefore = Test-Path -LiteralPath $BackupDir
 # Plugins and local marketplaces always live in the user's folder, whatever the scope.
 $GlobalClaudeDir = $ClaudeDir
 $PluginsDir = Join-Path $ClaudeDir 'plugins'
@@ -609,7 +611,7 @@ function Get-Hash([string] $Path) { return (Get-FileHash -LiteralPath $Path -Alg
 $KeepBackups = 10
 
 function Limit-Backups {
-  if ($DryRun -or -not (Test-Path -LiteralPath $BackupDir)) { return }
+  if ($DryRun -or $BackupDirBefore -or -not (Test-Path -LiteralPath $BackupDir)) { return }
   $parent = Split-Path -Parent $BackupDir
   $current = Split-Path -Leaf $BackupDir
   $all = @(Get-ChildItem -LiteralPath $parent -Directory -Force | Where-Object { $_.Name -cmatch '^float-\d{8}-\d{6}$' } | Sort-Object Name -Descending)

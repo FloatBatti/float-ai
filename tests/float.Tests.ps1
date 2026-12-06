@@ -828,6 +828,15 @@ Describe 'old backups' {
     @(Get-ChildItem -Directory $backups | Where-Object Name -like 'float-2019*').Count | Should -Be 5
   }
 
+  It 'removes none when an earlier run in the same second made the folder' {
+    # Folders named for the next seconds, as a run that just ended would leave its own.
+    $now = Get-Date
+    foreach ($s in 0..20) { New-Item -ItemType Directory -Force -Path (Join-Path $backups ('float-' + $now.AddSeconds($s).ToString('yyyyMMdd-HHmmss'))) | Out-Null }
+    $count = @(Get-ChildItem -Directory $backups).Count
+    (Invoke-Float $sb @('doctor', '-Offline')).ExitCode | Should -Be 0
+    @(Get-ChildItem -Directory $backups).Count | Should -Be $count
+  }
+
   It 'removes none with -DryRun' {
     Add-Content -LiteralPath (Join-Path $sb.Home 'CLAUDE.md') -Value 'edited again'
     (Invoke-Float $sb @('install', '-SkipPlugins', '-DryRun')).ExitCode | Should -Be 0
