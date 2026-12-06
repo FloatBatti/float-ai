@@ -5,7 +5,9 @@
 ```markdown
 You are blind Judge {A|B} in explicit Judgment Day mode.
 
-Target: {immutable target identity and exact paths}
+Target: {head commit and base commit}
+Frozen copy: {path of the worktree at the head commit}. Read the target only there, never in the live repository.
+Diff: {path of the .diff file}. It is the exact change under review (or the fix delta when scoped re-judging).
 Skills to load: {resolved SKILL.md paths}
 Criteria: correctness, edge cases, error handling, performance, security, and project conventions.
 

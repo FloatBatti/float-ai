@@ -34,10 +34,10 @@ ODD is how the agent handles every request, without you asking for a workflow or
 RDD is gentle-ai's review of a finished change. It freezes the exact change before anyone reads it, chooses how deep to look from the change's risk, allows one bounded correction, and never commits, pushes or opens a pull request for you. gentle-ai runs it through its own program; float-ai has no program, so it keeps the idea as the **Judgment Day** skill:
 
 - **When:** the change's Risk line names a high-risk item (data, security, contracts others use, concurrency, delivery, or nothing that would catch a regression), or you ask for a review. Say "review off" to skip it for the rest of the session.
-- **How:** two blind judges review the same commits, each on its own, through RDD's four lenses: risk, resilience, readability and reliability. Only critical problems both judges confirm are fixed, after asking you, in at most two rounds.
+- **How:** the change is frozen first: float-ai checks out its commit in a temporary git worktree, so nothing you or another session edit meanwhile reaches the review. Two blind judges then read that copy, each on its own, through RDD's four lenses: risk, resilience, readability and reliability. Only critical problems both judges confirm are fixed, after asking you, in at most two rounds.
 - **Result:** APPROVED or ESCALATED. It is information, not permission: commit, push and merge stay your decision.
 
-Compared with gentle-ai's RDD, Judgment Day has no middle level with a single lens (a change gets the full review or none), pins the change by its commits instead of freezing it with a program, and allows two correction rounds instead of one.
+Compared with gentle-ai's RDD, Judgment Day has no middle level with a single lens (a change gets the full review or none), freezes the change with git instead of its own program, and allows two correction rounds instead of one.
 
 ## Get started
 
