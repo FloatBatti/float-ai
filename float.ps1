@@ -1494,7 +1494,7 @@ function Show-List {
   Say "Persona: $(Get-Persona)   Responses: $(Get-Verbosity)   Permissions: $(Get-PermissionMode)"
   # float.local.json may hold only the menu language or skill updates (skillRefs): nothing chosen yet.
   if (-not @('components', 'mcp', 'plugins', 'skills' | Where-Object { $script:Local.Contains($_) })) {
-    Say 'Nothing chosen in float.local.json: everything in the repository is selected. Run ./float.ps1 setup to choose.'
+    Say 'Nothing chosen in float.local.json: everything in the repository is selected. Run float-ai setup to choose.'
   }
   Show-Tools
 }
@@ -2645,7 +2645,7 @@ $Interactive = $Command -in @('', 'setup', 'models') -and -not $script:Scripted 
 try {
   switch ($Command) {
     '' {
-      if ([Console]::IsInputRedirected -and -not $script:Scripted) { Say 'The menu needs a terminal. Run ./float.ps1 install, doctor, export or list instead.'; exit 2 }
+      if ([Console]::IsInputRedirected -and -not $script:Scripted) { Say 'The menu needs a terminal. Run float-ai install, doctor, export or list instead.'; exit 2 }
       Clear-Screen
       Confirm-Language
       Invoke-Menu
