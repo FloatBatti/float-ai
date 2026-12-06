@@ -395,19 +395,34 @@ Describe 'extras: what float-ai does not manage' {
     (Invoke-Float $sb @('extras', "mcp:it's`$x")).ExitCode | Should -Be 0
   }
 
-  It 'refuses a name typed exactly as a managed one, even when an extra differs from it only in case' {
+  It 'removes an extra named like a managed one only by its exact name' {
     $json = Read-TestJson $claudeJson
     $json['mcpServers']['Engram'] = [ordered]@{ type = 'http'; url = 'https://example.com/Engram' }
     Write-TestJson $claudeJson $json
-    $run = Invoke-Float $sb @('extras', 'engram')
-    $run.ExitCode | Should -Be 1
-    $run.Text | Should -Match 'engram is managed by float-ai'
-    $run.Text | Should -Match 'type mcp:Engram'
+    # engram is the managed server's name; ENGRAM matches both: neither is the extra's own.
+    foreach ($typed in 'engram', 'ENGRAM') {
+      $run = Invoke-Float $sb @('extras', $typed)
+      $run.ExitCode | Should -Be 1
+      $run.Text | Should -Match 'mcp engram \(managed by float-ai\)'
+      $run.Text | Should -Match 'type mcp:Engram'
+    }
     $servers = @((Read-TestJson $claudeJson)['mcpServers'].Keys)
     $servers -ccontains 'Engram' | Should -BeTrue
     $servers -ccontains 'engram' | Should -BeTrue
     (Invoke-Float $sb @('extras', 'Engram')).ExitCode | Should -Be 0
     @((Read-TestJson $claudeJson)['mcpServers'].Keys) -ccontains 'Engram' | Should -BeFalse
+  }
+
+  It 'asks for the kind when float-ai manages the name under another kind' {
+    New-Item -ItemType Directory -Force -Path (Join-Path $sb.Home 'skills/engram') | Out-Null
+    Set-Content -LiteralPath (Join-Path $sb.Home 'skills/engram/SKILL.md') -Value "---`nname: engram`n---"
+    $run = Invoke-Float $sb @('extras', 'engram')
+    $run.ExitCode | Should -Be 1
+    $run.Text | Should -Match 'add the kind, such as skill:engram'
+    Join-Path $sb.Home 'skills/engram/SKILL.md' | Should -Exist
+    (Invoke-Float $sb @('extras', 'skill:engram')).ExitCode | Should -Be 0
+    Join-Path $sb.Home 'skills/engram' | Should -Not -Exist
+    (Read-TestJson $claudeJson)['mcpServers'].Keys | Should -Contain 'engram'
   }
 
   It 'asks for the kind even when only one of the two kinds matches the case typed' {

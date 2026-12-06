@@ -1406,21 +1406,26 @@ function Remove-Extras([string[]] $Only) {
   foreach ($name in $Only) {
     $kind, $bare = if ($name -match '^(plugin|mcp|skill):(.+)$') { $Matches[1], $Matches[2] } else { '', $name }
     $found = @($extras | Where-Object { $_.Name -eq $bare -and (-not $kind -or $_.Kind -eq $kind) })
-    $list = @($found | ForEach-Object { "$($_.Kind) $($_.Name)" }) -join ', '
-    # A name in two kinds needs its kind, whatever the case it was typed in.
-    if (@($found | ForEach-Object Kind | Sort-Object -Unique).Count -gt 1) {
-      Warn "$name names more than one thing here ($list): add the kind, such as $(Format-Argument "$($found[0].Kind):$bare")"; $failed++; continue
+    if ($found.Count -eq 0) { Warn "$name is not something float-ai leaves unmanaged here (see float-ai extras)"; $failed++; continue }
+    # What float-ai manages under that name, in any case and of the kind typed, if one was.
+    $owned = @(foreach ($k in 'plugin', 'mcp', 'skill') {
+        if ($kind -and $k -ne $kind) { continue }
+        foreach ($m in $managed[$k]) { if ($m -eq $bare) { [pscustomobject]@{ Kind = $k; Name = $m } } }
+      })
+    $list = @(@($found | ForEach-Object { "$($_.Kind) $($_.Name)" }) + @($owned | ForEach-Object { "$($_.Kind) $($_.Name) (managed by float-ai)" })) -join ', '
+    # A name in two kinds, counting what float-ai manages, needs its kind, whatever the case it was typed in.
+    if (@(@($found) + @($owned) | ForEach-Object Kind | Sort-Object -Unique).Count -gt 1) {
+      Warn "$name names more than one thing here ($list): add the kind, such as $(Format-Argument "$($found[0].Kind):$($found[0].Name)")"; $failed++; continue
     }
     # Within one kind, names may differ only in case (keys in a JSON file, folders on Linux): the one typed exactly wins.
     if ($found.Count -gt 1) { $exact = @($found | Where-Object { $_.Name -ceq $bare }); if ($exact.Count -gt 0) { $found = $exact } }
-    if ($found.Count -eq 0) { Warn "$name is not something float-ai leaves unmanaged here (see float-ai extras)"; $failed++; continue }
     if ($found.Count -gt 1) {
       Warn "$name names more than one thing here ($list): type one exactly: $(@($found | ForEach-Object { Format-Argument "$($_.Kind):$($_.Name)" }) -join ', ')"; $failed++; continue
     }
     $extra = $found[0]
-    # A name typed exactly as something float-ai manages never removes another spelled in another case.
-    if ($extra.Name -cne $bare -and $managed[$extra.Kind] -ccontains $bare) {
-      Warn "$name is managed by float-ai; to remove $($extra.Kind) $($extra.Name), type $(Format-Argument "$($extra.Kind):$($extra.Name)")"; $failed++; continue
+    # When float-ai manages that name in some case, only the extra's exact name removes the extra.
+    if ($owned.Count -gt 0 -and $extra.Name -cne $bare) {
+      Warn "$name names more than one thing here ($list): to remove $($extra.Kind) $($extra.Name), type $(Format-Argument "$($extra.Kind):$($extra.Name)")"; $failed++; continue
     }
     # A name given twice is removed once.
     if (-not $done.Add("$($extra.Kind):$($extra.Name)")) { continue }
