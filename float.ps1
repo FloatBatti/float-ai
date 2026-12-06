@@ -599,6 +599,24 @@ function Get-ManagedFiles([string] $Base) {
 
 function Get-Hash([string] $Path) { return (Get-FileHash -LiteralPath $Path -Algorithm SHA256).Hash }
 
+# How many float-<stamp> backup folders to keep. Only a run that wrote a backup removes the
+# older ones; folders other tools keep under backups/ are never touched.
+$KeepBackups = 10
+
+function Limit-Backups {
+  if ($DryRun -or -not (Test-Path -LiteralPath $BackupDir)) { return }
+  $parent = Split-Path -Parent $BackupDir
+  $all = @(Get-ChildItem -LiteralPath $parent -Directory -Force | Where-Object { $_.Name -cmatch '^float-\d{8}-\d{6}$' } | Sort-Object Name -Descending)
+  $old = @($all | Select-Object -Skip $KeepBackups | Where-Object { $_.FullName -ne $BackupDir })
+  if ($old.Count -eq 0) { return }
+  $removed = 0
+  foreach ($dir in $old) {
+    try { Remove-Item -LiteralPath $dir.FullName -Recurse -Force; $removed++ }
+    catch { Warn "could not remove the old backup $($dir.Name): $($_.Exception.Message)" }
+  }
+  if ($removed -gt 0) { Say "Kept the $KeepBackups newest float-ai backups in $parent; removed $removed old backups." }
+}
+
 # Where $Path's backup goes: its path under the home folder, inside this run's backups folder.
 function Get-BackupPath([string] $Path) {
   $relative = [IO.Path]::GetRelativePath($HomeDir, $Path)
@@ -2668,6 +2686,7 @@ try {
   }
 }
 finally {
+  try { Limit-Backups } catch { Warn "could not tidy the old backups: $($_.Exception.Message)" }
   if ($Interactive) { [Console]::Out.Write("$Esc[?25h") }
   if ($OutputEncodingWas) { try { [Console]::OutputEncoding = $OutputEncodingWas } catch { } }
   foreach ($dir in $script:Checkouts.Values) { Remove-Item -LiteralPath $dir -Recurse -Force -ErrorAction SilentlyContinue }
