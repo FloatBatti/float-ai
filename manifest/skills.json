@@ -26,17 +26,9 @@
     },
     {
       "name": "brag",
-      "description": "Launch videos from a project with Hyperframes",
+      "description": "Launch videos from a project with Hyperframes, or its bundled slim mode on recent models",
       "repo": "https://github.com/latent-spaces/brag.git",
       "path": "skills/brag",
-      "ref": "06379432a9243c951dfcc051153be18d2d261044",
-      "install": true
-    },
-    {
-      "name": "brag-slim",
-      "description": "Launch videos from a project or URL, no bundled assets",
-      "repo": "https://github.com/latent-spaces/brag.git",
-      "path": "skills/brag-slim",
       "ref": "06379432a9243c951dfcc051153be18d2d261044",
       "install": true
     },
