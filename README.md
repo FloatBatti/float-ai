@@ -1,5 +1,11 @@
 # float-ai
 
+[![tests](https://img.shields.io/github/actions/workflow/status/FloatBatti/float-ai/tests.yml?branch=main&label=tests&logo=github)](https://github.com/FloatBatti/float-ai/actions/workflows/tests.yml)
+[![license](https://img.shields.io/badge/license-MIT-blue)](LICENSE)
+[![PowerShell](https://img.shields.io/badge/PowerShell-7.5%2B-blue?logo=powershell&logoColor=white)](https://learn.microsoft.com/powershell/scripting/install/installing-powershell)
+
+[Leer en castellano](README.es.md)
+
 **A Claude Code setup you can carry around.** float-ai keeps everything that makes Claude Code work the way you like (instructions, workflow, subagents, skills, plugins, mods, MCP servers, settings) in one git repository, and puts it on any machine with one command.
 
 It is plain files and one PowerShell script, for Claude Code only: no binary to install and no background hooks. Inspired by [gentle-ai](https://github.com/Gentleman-Programming/gentle-ai), with which it is not affiliated; see [NOTICE](NOTICE) for the material it reuses.
