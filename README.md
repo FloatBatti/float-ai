@@ -13,6 +13,32 @@ It is plain files and one PowerShell script, for Claude Code only: no binary to 
 - **prompt-polish**, a mod with a **✦ Refine prompt** button above the prompt box (and `/refine`) that rewrites a rough draft into a clear, structured prompt before you send it, with Undo.
 - **Backups and a dry run.** Nothing is overwritten without a copy first, and every change can be previewed. float-ai keeps its 10 newest backups and the first one, from its first run: the files that run changed, as they were before.
 
+## How the workflow works: ODD and RDD
+
+Both ideas come from [gentle-ai](https://github.com/Gentleman-Programming/gentle-ai), created by Alan Buscaglia ([Gentleman Programming](https://github.com/Gentleman-Programming)). float-ai keeps his workflow in `CLAUDE.md` and adapts his review to Claude Code subagents.
+
+### ODD: Organic Driven Development
+
+ODD is how the agent handles every request, without you asking for a workflow or a plan. It replaced gentle-ai's earlier Spec Driven Development (SDD), which ran the same planning phases for a one-line fix as for a new feature. With ODD the effort matches the request:
+
+1. **Authorize.** Decide whether the request asks for a change. Questions, explanations, reviews and plans stay read-only.
+2. **Explore.** Read the code and requirements the decision needs, and no more.
+3. **Resolve uncertainty.** Ask one question only for a real product decision, then wait for the answer.
+4. **Size.** A task is small when it is understood, touches nothing risky, and could be finished from the request and `git diff` alone. Otherwise it is large. Counts of files, tests or commands never decide it.
+5. **Track, for large tasks only.** Before the first change, write `odd/tasks/<feature>.md`: your exact words as numbered specs, one line per task, and a log of decisions. A copy goes to Engram memory, so the work can resume in another session.
+6. **Implement.** Test first when a test fits: one failing test per rule you asked for, one test per existing command the change touches, and the output of those commands compared before and after the change. Large tasks are committed in units of about 400 changed lines on a feature branch.
+7. **Close.** Report what was verified, every check that failed or was skipped, the next step, and a Risk line that names what could go wrong.
+
+### RDD: Receipt-Driven Development
+
+RDD is gentle-ai's review of a finished change. It freezes the exact change before anyone reads it, chooses how deep to look from the change's risk, allows one bounded correction, and never commits, pushes or opens a pull request for you. gentle-ai runs it through its own program; float-ai has no program, so it keeps the idea as the **Judgment Day** skill:
+
+- **When:** the change's Risk line names a high-risk item (data, security, contracts others use, concurrency, delivery, or nothing that would catch a regression), or you ask for a review. Say "review off" to skip it for the rest of the session.
+- **How:** two blind judges review the same commits, each on its own, through RDD's four lenses: risk, resilience, readability and reliability. Only critical problems both judges confirm are fixed, after asking you, in at most two rounds.
+- **Result:** APPROVED or ESCALATED. It is information, not permission: commit, push and merge stay your decision.
+
+Compared with gentle-ai's RDD, Judgment Day has no middle level with a single lens (a change gets the full review or none), pins the change by its commits instead of freezing it with a program, and allows two correction rounds instead of one.
+
 ## Get started
 
 You need [Claude Code](https://code.claude.com/docs/en/setup). The installer checks for git and PowerShell 7.5 or later and offers to install them on Windows.
