@@ -368,6 +368,26 @@ Describe 'extras: what float-ai does not manage' {
     (Read-TestJson $claudeJson)['mcpServers'].Keys | Should -Not -Contain 'my server'
   }
 
+  It 'puts a name a shell would expand in single quotes' {
+    $json = Read-TestJson $claudeJson
+    $json['mcpServers']['a$b'] = [ordered]@{ type = 'http'; url = 'https://example.com/dollar' }
+    Write-TestJson $claudeJson $json
+    (Invoke-Float $sb @('doctor', '-Offline')).Text | Should -Match ([regex]::Escape("float-ai extras 'mcp:a`$b'"))
+    (Invoke-Float $sb @('extras', 'mcp:a$b')).ExitCode | Should -Be 0
+  }
+
+  It 'quotes the name in the hint that asks for the kind' {
+    $json = Read-TestJson $claudeJson
+    $json['mcpServers']['my thing'] = [ordered]@{ type = 'http'; url = 'https://example.com/thing' }
+    Write-TestJson $claudeJson $json
+    New-Item -ItemType Directory -Force -Path (Join-Path $sb.Home 'skills/my thing') | Out-Null
+    Set-Content -LiteralPath (Join-Path $sb.Home 'skills/my thing/SKILL.md') -Value "---`nname: my-thing`n---"
+    $run = Invoke-Float $sb @('extras', 'my thing')
+    $run.ExitCode | Should -Be 1
+    $run.Text | Should -Match ([regex]::Escape('add the kind, such as "mcp:my thing"'))
+    (Invoke-Float $sb @('extras', 'mcp:my thing', 'skill:my thing')).ExitCode | Should -Be 0
+  }
+
   It 'tells apart names that differ only in case' {
     # Keys in .claude.json keep their case, so both servers exist on every system.
     $json = Read-TestJson $claudeJson
@@ -495,6 +515,15 @@ Describe 'extras in a project' {
     foreach ($file in 'app/.claude/settings.local.json', 'plugins/installed_plugins.json', 'app/.mcp.json', 'app/.claude/skills/loose/SKILL.md') {
       @($backups | Where-Object { $_.EndsWith($file) }).Count | Should -BeGreaterThan 0 -Because "$file must be backed up"
     }
+  }
+
+  It 'removes only the server typed exactly when two differ only in case' {
+    $mcp = Join-Path $project '.mcp.json'
+    # As text: a PowerShell hashtable literal cannot hold two keys that differ only in case.
+    Set-Content -LiteralPath $mcp -Value '{"mcpServers":{"Gamma":{"type":"http","url":"https://example.com/G"},"gamma":{"type":"http","url":"https://example.com/g"}}}'
+    $run = Invoke-Float $sb @('extras', 'gamma', '-Project', $project)
+    $run.ExitCode | Should -Be 0 -Because $run.Text
+    @((Read-TestJson $mcp)['mcpServers'].Keys) | Should -Be @('Gamma')
   }
 }
 
