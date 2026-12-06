@@ -600,7 +600,7 @@ Describe 'list: the hint to choose' {
   }
 
   It 'shows it without float.local.json' {
-    (Invoke-Float $sb @('list', '-Offline')).Text | Should -Match $hint
+    (Invoke-Float $sb @('list', '-Offline')).Text | Should -Match "$hint\. Run float-ai setup to choose\."
   }
 
   It 'still shows it when float.local.json holds only a skill update and the language' {
@@ -625,6 +625,12 @@ Describe 'other commands' {
 
   It 'shows the tools' {
     (Invoke-Float $sb @('tools', '-Offline')).ExitCode | Should -Be 0
+  }
+
+  It 'names the float-ai commands when the menu has no terminal' {
+    $run = Invoke-Float $sb -PipedInput
+    $run.ExitCode | Should -Be 2
+    $run.Text | Should -Match 'The menu needs a terminal\. Run float-ai install, doctor, export or list instead\.'
   }
 
   It 'rejects an unknown command' {

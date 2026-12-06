@@ -118,7 +118,7 @@ function Set-SkillPin($Sandbox, [string] $Ref) {
 
 # Runs float.ps1 from the sandbox in a fresh pwsh. Returns the exit code and the output
 # without colors. $Environment adds or overrides variables (FLOAT_KEYS, FLOAT_LINES...).
-function Invoke-Float($Sandbox, [string[]] $Arguments = @(), [hashtable] $Environment = @{}, [string] $In) {
+function Invoke-Float($Sandbox, [string[]] $Arguments = @(), [hashtable] $Environment = @{}, [string] $In, [switch] $PipedInput) {
   $values = [ordered]@{
     CLAUDE_CONFIG_DIR = $Sandbox.Home
     FLOAT_AI_BIN = $Sandbox.Bin
@@ -138,7 +138,9 @@ function Invoke-Float($Sandbox, [string[]] $Arguments = @(), [hashtable] $Enviro
   [Console]::OutputEncoding = [Text.UTF8Encoding]::new($false)
   Push-Location -LiteralPath $(if ($In) { $In } else { $Sandbox.Work })
   try {
-    $out = & pwsh -NoProfile -NonInteractive -File (Join-Path $Sandbox.Repo 'float.ps1') @Arguments 2>&1 | ForEach-Object { "$_" }
+    # -PipedInput runs it with its input from a pipe, as a script or CI job would.
+    $out = if ($PipedInput) { '' | & pwsh -NoProfile -NonInteractive -File (Join-Path $Sandbox.Repo 'float.ps1') @Arguments 2>&1 | ForEach-Object { "$_" } }
+      else { & pwsh -NoProfile -NonInteractive -File (Join-Path $Sandbox.Repo 'float.ps1') @Arguments 2>&1 | ForEach-Object { "$_" } }
     $code = $LASTEXITCODE
   }
   finally {
