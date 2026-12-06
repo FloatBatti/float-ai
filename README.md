@@ -11,7 +11,7 @@ It is plain files and one PowerShell script, for Claude Code only: no binary to 
 - **Your skills, plugins and mods, reproducible.** Skills written here are kept in the repository. Third-party skills install from their own repositories at a pinned commit, so they only change when you update them. Plugins and marketplaces are listed in a manifest.
 - **`/inventory`**, a mod that lists every mod, plugin and skill you have, explains any of them with Haiku, shows versions, and checks for and applies skill updates.
 - **prompt-polish**, a mod with a **✦ Refine prompt** button above the prompt box (and `/refine`) that rewrites a rough draft into a clear, structured prompt before you send it, with Undo.
-- **Backups and a dry run.** Nothing is overwritten without a copy first, and every change can be previewed.
+- **Backups and a dry run.** Nothing is overwritten without a copy first, and every change can be previewed. Only the 10 newest float-ai backups are kept.
 
 ## Get started
 

@@ -592,6 +592,41 @@ Describe 'extras in a project' {
   }
 }
 
+Describe 'old backups' {
+  BeforeAll {
+    $sb = New-FloatSandbox (Join-Path $TestDrive 'old-backups')
+    Invoke-Float $sb @('install', '-SkipPlugins') | Out-Null
+    $backups = Join-Path $sb.Home 'backups'
+  }
+
+  It 'keeps the 10 newest float-ai backups once a run writes one, and leaves other folders alone' {
+    Remove-Item -Recurse -Force $backups -ErrorAction SilentlyContinue
+    foreach ($day in 1..12) { New-Item -ItemType Directory -Force -Path (Join-Path $backups ('float-202001{0:00}-120000' -f $day)) | Out-Null }
+    New-Item -ItemType Directory -Force -Path (Join-Path $backups 'manual-20200101') | Out-Null
+    Add-Content -LiteralPath (Join-Path $sb.Home 'CLAUDE.md') -Value 'edited by hand'
+    $run = Invoke-Float $sb @('install', '-SkipPlugins')
+    $run.ExitCode | Should -Be 0 -Because $run.Text
+    $run.Text | Should -Match 'removed 3 old backups'
+    $left = @(Get-ChildItem -Directory $backups | ForEach-Object Name)
+    @($left | Where-Object { $_ -like 'float-*' }).Count | Should -Be 10
+    $left | Should -Contain 'manual-20200101'
+    $left | Should -Not -Contain 'float-20200101-120000'
+    $left | Should -Contain 'float-20200112-120000'
+  }
+
+  It 'removes none when the run wrote no backup' {
+    foreach ($day in 1..5) { New-Item -ItemType Directory -Force -Path (Join-Path $backups ('float-201901{0:00}-120000' -f $day)) | Out-Null }
+    (Invoke-Float $sb @('doctor', '-Offline')).ExitCode | Should -Be 0
+    @(Get-ChildItem -Directory $backups | Where-Object Name -like 'float-2019*').Count | Should -Be 5
+  }
+
+  It 'removes none with -DryRun' {
+    Add-Content -LiteralPath (Join-Path $sb.Home 'CLAUDE.md') -Value 'edited again'
+    (Invoke-Float $sb @('install', '-SkipPlugins', '-DryRun')).ExitCode | Should -Be 0
+    @(Get-ChildItem -Directory $backups | Where-Object Name -like 'float-2019*').Count | Should -Be 5
+  }
+}
+
 Describe 'list: the hint to choose' {
   BeforeAll {
     $sb = New-FloatSandbox (Join-Path $TestDrive 'list-hint')
