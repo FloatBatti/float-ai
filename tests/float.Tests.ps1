@@ -868,6 +868,70 @@ Describe 'skills made by hand and skills the repository dropped' {
   }
 }
 
+Describe 'the skills record: installing, removing by name, and a move that fails' {
+  BeforeAll {
+    $sb = New-FloatSandbox (Join-Path $TestDrive 'record-edges')
+    $local = Join-Path $sb.Repo 'float.local.json'
+    function Get-Recorded { return @((Read-TestJson $local)['installed']['skills']) }
+    function Set-Recorded([string[]] $Names) {
+      $json = Read-TestJson $local
+      $json['installed']['skills'] = $Names
+      Write-TestJson $local $json
+    }
+    $first = Invoke-Float $sb @('install', '-SkipPlugins')
+  }
+
+  It 'records a catalog skill as soon as install installs it' {
+    $first.ExitCode | Should -Be 0 -Because $first.Text
+    Set-Recorded @(Get-Recorded | Where-Object { $_ -ne 'demo' })
+    Remove-Item -Recurse -Force -LiteralPath (Join-Path $sb.Home 'skills/demo')
+    $run = Invoke-Float $sb @('install', '-SkipPlugins')
+    $run.ExitCode | Should -Be 0 -Because $run.Text
+    Join-Path $sb.Home 'skills/demo/SKILL.md' | Should -Exist
+    Get-Recorded | Should -Contain 'demo'
+  }
+
+  It 'forgets an extra removed by name, so a folder of yours made later with that name is never pruned' {
+    Write-TestJson (Join-Path $sb.Repo 'manifest/skills.json') ([ordered]@{ skills = @() })
+    $run = Invoke-Float $sb @('extras', 'skill:demo')
+    $run.ExitCode | Should -Be 0 -Because $run.Text
+    Join-Path $sb.Home 'skills/demo' | Should -Not -Exist
+    Get-Recorded | Should -Not -Contain 'demo'
+    $mine = Join-Path $sb.Home 'skills/demo'
+    New-Item -ItemType Directory -Force -Path $mine | Out-Null
+    Set-Content -LiteralPath (Join-Path $mine 'SKILL.md') -Value "---`nname: demo`ndescription: Mine`n---"
+    $run = Invoke-Float $sb @('install', '-SkipPlugins', '-Prune')
+    $run.ExitCode | Should -Be 0 -Because $run.Text
+    $run.Text | Should -Not -Match 'skill demo'
+    Join-Path $mine 'SKILL.md' | Should -Exist
+  }
+
+  It 'reports a skill it cannot move to the backups, goes on to the next one, and exits 1' {
+    foreach ($name in 'judgment-day', 'skill-improver') { Remove-Item -Recurse -Force -LiteralPath (Join-Path $sb.Repo "claude/skills/$name") }
+    # A file where the backups' skills folder would go makes every move fail. The run's stamp
+    # is not known in advance, so every second ahead is taken.
+    $skills = Join-Path $sb.Home 'skills'
+    $relative = [IO.Path]::GetRelativePath([Environment]::GetFolderPath('UserProfile'), $skills)
+    if ([IO.Path]::IsPathRooted($relative) -or $relative.StartsWith('..')) {
+      $relative = 'outside-home/' + ([IO.Path]::GetFullPath($skills).Replace(':', '').TrimStart('\', '/'))
+    }
+    $start = Get-Date
+    foreach ($second in 0..60) {
+      $blocker = Join-Path $sb.Home "backups/float-$($start.AddSeconds($second).ToString('yyyyMMdd-HHmmss'))/$relative"
+      # An earlier step in the same second may have backed up a skill there already.
+      if (Test-Path -LiteralPath $blocker -PathType Container) { Remove-Item -Recurse -Force -LiteralPath $blocker }
+      New-Item -ItemType Directory -Force -Path (Split-Path -Parent $blocker) | Out-Null
+      Set-Content -LiteralPath $blocker -Value 'not a folder'
+    }
+    $run = Invoke-Float $sb @('install', '-SkipPlugins', '-Prune')
+    $run.ExitCode | Should -Be 1 -Because $run.Text
+    $run.Text | Should -Match 'could not move skill judgment-day to the backups'
+    $run.Text | Should -Match 'could not move skill skill-improver to the backups'
+    foreach ($name in 'judgment-day', 'skill-improver') { Join-Path $sb.Home "skills/$name/SKILL.md" | Should -Exist }
+    Join-Path $sb.Home 'skills/demo/SKILL.md' | Should -Exist
+  }
+}
+
 Describe 'the install record' {
   BeforeAll {
     $sb = New-FloatSandbox (Join-Path $TestDrive 'record')

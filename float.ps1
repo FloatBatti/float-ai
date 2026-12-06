@@ -31,8 +31,10 @@
   skills   Shows each selected skill from another repository: the commit installed and
            whether a newer one exists. With names, installs those at their newest commit
            for this machine only (kept in float.local.json): skills archify.
-  extras   Lists the plugins, MCP servers and skills here that float-ai does not manage.
-           With names, removes those, with backups: extras higgsfield skill:my-skill.
+  extras   Lists the plugins, MCP servers and skills (folders with a SKILL.md) here that
+           float-ai does not manage. With names, removes those, with backups: extras
+           higgsfield skill:my-skill. A removed one leaves float-ai's install record, so a
+           later one of that name is yours and never pruned.
   optimize Asks Claude (claude -p, which uses your Claude account's usage) to say your own part of
            CLAUDE.md in fewer words and to name the rules in it that contradict float-ai's. Shows the
            changes and writes them only if you answer y, after a backup. Claude runs with no
@@ -1716,6 +1718,15 @@ function Add-InstalledRecord([string] $Kind, [string] $Name) {
   Write-InstalledRecord $Kind (@(Get-InstalledRecord $Kind) + $Name)
 }
 
+# The note dropped once a plugin, server or skill is removed: a later one of that name, such
+# as a skill folder you make yourself, was not installed by float-ai and is never pruned.
+function Remove-InstalledRecord([string] $Kind, [string] $Name) {
+  if ($DryRun -or -not (Test-InstalledRecord $Kind)) { return }
+  $names = @(Get-InstalledRecord $Kind)
+  if ($names -cnotcontains $Name) { return }
+  Write-InstalledRecord $Kind @($names | Where-Object { $_ -cne $Name })
+}
+
 # The end of install: each kind's record keeps only what is here now, and a kind with no
 # record yet gets its first one. With -SkipPlugins the plugins' record is left as it is.
 function Save-InstalledRecord {
@@ -1830,15 +1841,22 @@ function Remove-Extras([string[]] $Only, [switch] $BackupsSaid) {
           $source = Join-Path $ClaudeDir "skills/$($extra.Name)"
           # A folder of that name already moved in this run (removed, made again, removed) keeps its place.
           $target = (Get-BackupCopies (Get-BackupPath $source) -Folder).Next
-          New-Item -ItemType Directory -Path (Split-Path -Parent $target) -Force | Out-Null
-          Move-Item -LiteralPath $source -Destination $target -Force
+          # A move that fails leaves the folder where it was: the check below counts it, and the next name still runs.
+          try {
+            New-Item -ItemType Directory -Path (Split-Path -Parent $target) -Force | Out-Null
+            Move-Item -LiteralPath $source -Destination $target -Force
+          }
+          catch { Warn "could not move skill $($extra.Name) to the backups: $($_.Exception.Message)" }
         }
       }
     }
     if ($DryRun) { continue }
     $now = Get-Extras
     if (@($now | Where-Object { $_.Kind -eq $extra.Kind -and $_.Name -ceq $extra.Name }).Count -gt 0) { Warn "$($extra.Kind) $($extra.Name) is still here"; $failed++ }
-    else { Ok "removed $($extra.Kind) $($extra.Name)" }
+    else {
+      Remove-InstalledRecord @{ plugin = 'plugins'; mcp = 'mcp'; skill = 'skills' }[$extra.Kind] $extra.Name
+      Ok "removed $($extra.Kind) $($extra.Name)"
+    }
   }
   return $failed
 }
