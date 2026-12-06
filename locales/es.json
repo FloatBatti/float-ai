@@ -164,7 +164,6 @@
     "Uninstalled with claude plugin uninstall; its data is kept.": "Se desinstala con claude plugin uninstall; sus datos se conservan.",
     "Removed from the MCP servers; the file is backed up first.": "Se quita de los servidores MCP; antes se respalda el archivo.",
     "Its folder moves to the backups.": "Su carpeta se mueve a los backups.",
-    "Plugins": "Plugins",
     "MCP servers": "Servidores MCP",
     "skills from their own repositories: see commits and update them": "skills de sus propios repositorios: ver commits y actualizarlas",
     "Skills installed from their own repositories. Marked: the ones with a newer commit. The update stays on this machine until float-ai pins another commit.": "Skills instaladas desde sus propios repositorios. Marcadas: las que tienen un commit más nuevo. La actualización queda en esta máquina hasta que float-ai fije otro commit.",
@@ -219,7 +218,12 @@
     "Keep up to date": "Mantener al día",
     "More": "Más",
     "Kept in float-ai": "Mantenidas en float-ai",
-    "From their own repositories": "Desde sus propios repositorios"
+    "From their own repositories": "Desde sus propios repositorios",
+    "update available": "hay una actualización",
+    "up to date": "al día",
+    "new version": "versión nueva",
+    "{0} update": "{0} actualización",
+    "{0} updates": "{0} actualizaciones"
   },
   "skills": {
     "anatomy": "Figuras SVG isométricas e interactivas que explican ideas técnicas",

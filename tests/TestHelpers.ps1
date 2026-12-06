@@ -175,7 +175,7 @@ function Invoke-Float($Sandbox, [string[]] $Arguments = @(), [hashtable] $Enviro
 function Get-MenuFrames([string] $Text) {
   $lines = $Text -split "`n"
   $starts = @(for ($i = 1; $i -lt $lines.Count; $i++) {
-      if ($lines[$i - 1].Trim() -eq '' -and ($lines[$i].StartsWith("  $([char] 0x25C6) float-ai") -or $lines[$i].StartsWith("   $([char] 0x250C)"))) { $i - 1 }
+      if ($lines[$i - 1].Trim() -eq '' -and ($lines[$i].StartsWith("  $([char] 0x25C6) float-ai") -or $lines[$i].StartsWith("  $([char] 0x2554)"))) { $i - 1 }
     }) + $lines.Count
   $frames = [System.Collections.Generic.List[object]]::new()
   for ($n = 0; $n -lt $starts.Count - 1; $n++) {

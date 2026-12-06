@@ -312,7 +312,8 @@ Describe 'menus fit the window' {
     $short[0].Count | Should -BeLessOrEqual 23
     ($short[0] -join "`n") | Should -Match 'Update skills'
     $tall = Get-MenuFrames (Invoke-Float $sb -Environment @{ FLOAT_KEYS = 'Escape'; FLOAT_LINES = '31'; FLOAT_COLUMNS = '100' }).Text
-    ($tall[0] -join "`n") | Should -Match ([regex]::Escape([string] [char] 0x250C))
+    ($tall[0] -join "`n") | Should -Match ([regex]::Escape([string] [char] 0x2554))
+    ($tall[0] -join "`n") | Should -Match ([regex]::Escape([string] [char] 0x2588))
     ($tall[0] -join "`n") | Should -Match 'Quit'
     ($tall[0] -join "`n") | Should -Not -Match '\d+ more'
   }
@@ -338,6 +339,52 @@ Describe 'menus fit the window' {
     $saved['language'] | Should -Be 'es'
     $saved['skillRefs']['demo']['ref'] | Should -Be $sb.Refs[2]
     @($saved['installed']['plugins']) | Should -Be @('p@m')
+  }
+}
+
+Describe 'the console: header and update stars' {
+  BeforeAll {
+    $sb = New-FloatSandbox (Join-Path $TestDrive 'look')
+    $cache = Join-Path $sb.Repo 'float.cache.json'
+    $star = [string] [char] 0x2605
+    function Get-MainFrame { return (Get-MenuFrames (Invoke-Float $sb -Environment @{ FLOAT_KEYS = 'Escape'; FLOAT_LINES = '31'; FLOAT_COLUMNS = '100' }).Text)[0] -join "`n" }
+  }
+
+  It 'frames the logo with the version and the scope' {
+    & git -C $sb.Repo init -q
+    & git -C $sb.Repo add -A
+    & git -C $sb.Repo -c user.name=test -c user.email=test@example.com commit -q -m init
+    $sha = "$(& git -C $sb.Repo rev-parse --short HEAD)".Trim()
+    $frame = Get-MainFrame
+    $frame | Should -Match ([regex]::Escape("  $([char] 0x2554)"))
+    $frame | Should -Match ([regex]::Escape([string] [char] 0x2588))
+    $frame | Should -Match ([regex]::Escape("@ $sha"))
+    $frame | Should -Match 'global'
+  }
+
+  It 'says whether float-ai is up to date, and stars what has an update, from the saved check' {
+    Write-TestJson $cache ([ordered]@{ checked = (Get-Date).ToUniversalTime().ToString('o'); floatAi = [ordered]@{ behind = 0 }; tools = @(); skills = @() })
+    $frame = Get-MainFrame
+    $frame | Should -Match 'up to date'
+    $frame | Should -Not -Match $star
+    Write-TestJson $cache ([ordered]@{ checked = (Get-Date).ToUniversalTime().ToString('o'); floatAi = [ordered]@{ behind = 3 }; tools = @('git'); skills = @('demo', 'other') })
+    $frame = Get-MainFrame
+    $frame | Should -Match "Update float-ai\s+$star new version"
+    $frame | Should -Match "Update tools\s+$star 1 update"
+    $frame | Should -Match "Update skills\s+$star 2 updates"
+    $frame | Should -Match "$star update available"
+  }
+
+  It 'check-updates saves which skills have a newer commit' {
+    Remove-Item -LiteralPath $cache -Force -ErrorAction SilentlyContinue
+    # No tools to ask: the tests never use the network. demo is installed at its first commit.
+    Write-TestJson (Join-Path $sb.Repo 'manifest/tools.json') ([ordered]@{ tools = @() })
+    (Invoke-Float $sb @('install', '-SkipPlugins')).ExitCode | Should -Be 0
+    $run = Invoke-Float $sb @('check-updates')
+    $run.ExitCode | Should -Be 0 -Because $run.Text
+    $saved = Read-TestJson $cache
+    $saved.Contains('checked') | Should -BeTrue
+    @($saved['skills']) | Should -Contain 'demo'
   }
 }
 

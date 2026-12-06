@@ -95,7 +95,7 @@ This repository is also my own setup: fork it to change the defaults, the catalo
 
 | Command | What it does |
 | --- | --- |
-| `float-ai` or `./float.ps1` | Opens the menu: set up, change models, update float-ai, its tools or its skills, remove what it does not manage, check, list, see the backups and optimize your `CLAUDE.md`, switch between global and this project. |
+| `float-ai` or `./float.ps1` | Opens the menu: set up, change models, update float-ai, its tools or its skills, remove what it does not manage, check, list, see the backups and optimize your `CLAUDE.md`, switch between global and this project. Its header shows float-ai's branch and commit, the scope, and whether float-ai is up to date; a ★ marks float-ai, the tools or the skills when something newer exists, from a check the menu runs in the background (`check-updates`). |
 | `float-ai setup` | Goes straight to the nine setup steps. |
 | `float-ai upgrade` | Updates float-ai (`git pull`) and reinstalls it with your choices. Also in the menu as **Update float-ai**. |
 | `./float.ps1 models` | Changes the subagents' models: a preset, or a model and effort per agent. |
@@ -109,6 +109,7 @@ This repository is also my own setup: fork it to change the defaults, the catalo
 | `float-ai skills` | Shows each selected third-party skill: the commit installed and whether its repository has a newer one. `float-ai skills archify` installs the newest commit for this machine only: it is kept in `float.local.json`, so `manifest/skills.json` and your float-ai folder stay clean, until float-ai pins another commit. Also in the menu as **Update skills**. |
 | `float-ai extras` | Lists the plugins, MCP servers and skills (folders with a `SKILL.md`) on this machine that float-ai does not manage (they still use context in every session). `float-ai extras higgsfield skill:my-skill` removes those: plugins are uninstalled keeping their data, MCP servers removed after a backup of their file, skill folders moved to the backups. A removed one is also dropped from float-ai's record of what it installed, so a folder you later make with that name is yours and never pruned. A name in two kinds needs its kind (`mcp:`, `plugin:`, `skill:`), counting what float-ai manages; names that differ only in case need the exact one, and when float-ai manages that name (in the kind typed, or in any kind if none is), the extra goes only by its own exact name. Folders in `float.json`'s `exclude` list and the app's synced skills are never listed. `doctor` shows them too, without counting them as differences. Also in the menu as **Remove extras**, where nothing is marked until you mark it. |
 | `./float.ps1 update` | For float-ai maintainers: moves the pinned commits in `manifest/skills.json` to each repository's newest one and installs them. Review with `git diff` and commit. |
+| `float-ai check-updates` | Saves which of float-ai, its tools and the selected skills have something newer, in `float.cache.json`. The menu runs it in the background when the saved answer is older than 6 hours, so you rarely need it by hand. `-Offline` asks only the skills' repositories; `FLOAT_NO_UPDATE_CHECK=1` keeps the menu from running it. |
 | `./float.ps1 link` | Adds the `float-ai` command to your PATH. Every install already does it when the command is missing. Exits with 3 when the command was written but its folder is not on your PATH, and prints the line to add. |
 | `-Project <folder>` | Makes `setup`, `models`, `install`, `doctor`, `list`, `skills` and `extras` work on one project instead of the whole machine, for example `float-ai install -Project .` |
 | `/inventory` | Inside Claude Code: browse your mods, plugins and skills, see their versions, ask Haiku what one does, and check for and apply skill updates. Keys: `m` `p` `s` switch tabs, `c` checks for updates, `u` updates, `e` explains, `b` goes back. |
@@ -130,6 +131,7 @@ This repository is also my own setup: fork it to change the defaults, the catalo
 | `locales/` | Menu translations: `es.json` maps each English text to Spanish |
 | `tests/` | The Pester tests for `float.ps1`, and `Compare-Output.ps1` |
 | `float.json` | Which files and settings float-ai manages, and the descriptions the menu shows |
+| `float.cache.json` | The last update check (`check-updates`). Not committed |
 | `float.local.json` | Your choices from the menu, and the plugins, MCP servers and skills float-ai installed (`installed`; the first record also counts the ones the repository asks for that were already here). Not committed |
 
 Settings are merged, not replaced: float-ai only touches the keys listed in `float.json`, and keeps plugins and marketplaces the machine has beyond the repository's. Paths are stored as `{{HOME}}` and `{{WORKSPACE}}`, so the repository works under any user name and folder.
