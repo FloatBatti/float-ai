@@ -524,12 +524,47 @@ Describe 'the console: header, update stars, live install and its summary' {
     ($frames[-1] -join "`n") | Should -Not -Match $star
   }
 
-  It 'keeps the saved check when an update from the command line fails' {
+  It 'keeps the saved check when an upgrade cannot pull' {
     Write-TestJson $cache ([ordered]@{ checked = (Get-Date).ToUniversalTime().ToString('o'); scope = ''; floatAi = [ordered]@{ behind = 2 }; tools = @(); skills = @() })
     # The sandbox's repository follows no remote branch, so the pull cannot run.
     $run = Invoke-Float $sb @('upgrade')
     $run.ExitCode | Should -Be 1 -Because $run.Text
     $cache | Should -Exist
+  }
+
+  It 'forgets the saved check once the pull went through, even when the install after it fails' {
+    $up = New-FloatSandbox (Join-Path $TestDrive 'look-pulled')
+    $remote = Join-Path $TestDrive 'look-pulled/remote.git'
+    Invoke-TestGit $up.Repo @('init', '-q') | Out-Null
+    Invoke-TestGit $up.Repo @('add', '-A') | Out-Null
+    Invoke-TestGit $up.Repo @('commit', '-q', '-m', 'sandbox') | Out-Null
+    Invoke-TestGit $TestDrive @('clone', '-q', '--bare', $up.Repo, $remote) | Out-Null
+    Invoke-TestGit $up.Repo @('remote', 'add', 'origin', $remote) | Out-Null
+    Invoke-TestGit $up.Repo @('fetch', '-q', 'origin') | Out-Null
+    $branch = "$(Invoke-TestGit $up.Repo @('rev-parse', '--abbrev-ref', 'HEAD'))".Trim()
+    Invoke-TestGit $up.Repo @('branch', '-q', '-u', "origin/$branch") | Out-Null
+    $upCache = Join-Path $up.Repo 'float.cache.json'
+    Write-TestJson $upCache ([ordered]@{ checked = (Get-Date).ToUniversalTime().ToString('o'); scope = ''; floatAi = [ordered]@{ behind = 1 }; tools = @(); skills = @() })
+    # The pull has nothing to bring and succeeds; the install after it cannot read its MCP manifest.
+    Set-Content -LiteralPath (Join-Path $up.Repo 'manifest/mcp.json') -Value '{'
+    $run = Invoke-Float $up @('upgrade')
+    $run.ExitCode | Should -Not -Be 0 -Because $run.Text
+    $upCache | Should -Not -Exist
+  }
+
+  It 'forgets the saved check when a tool update stops with an error' {
+    $toolsFile = Join-Path $sb.Repo 'manifest/tools.json'
+    $saved = [IO.File]::ReadAllText($toolsFile)
+    # git is on every test machine; its updater here is a program that does not exist.
+    $git = [ordered]@{ name = 'git'; neededBy = 'tests'; install = 'git'; version = @('git', '--version'); update = [ordered]@{ windows = @('float-ai-no-such-updater'); other = @('float-ai-no-such-updater') } }
+    Write-TestJson $toolsFile ([ordered]@{ tools = @($git) })
+    try {
+      Write-TestJson $cache ([ordered]@{ checked = (Get-Date).ToUniversalTime().ToString('o'); scope = ''; floatAi = [ordered]@{ behind = 0 }; tools = @('git'); skills = @() })
+      $run = Invoke-Float $sb @('tools', 'git')
+      $run.ExitCode | Should -Not -Be 0 -Because $run.Text
+      $cache | Should -Not -Exist
+    }
+    finally { [IO.File]::WriteAllText($toolsFile, $saved) }
   }
 
   It 'keeps the plain listing when the output is not a terminal' {
