@@ -15,9 +15,10 @@
            manifest/clones.json, and installs every enabled plugin. Everything it is about
            to overwrite is backed up first under ~/.claude/backups/float-<time>/; the 10
            newest of those folders and the first one (float-ai's first run) are kept. Only what float.local.json
-           selects is installed; without it, everything. It records the plugins and MCP
-           servers it installs (float.local.json, installed) and points out the ones the
-           repository no longer lists; -Prune removes them. In CLAUDE.md it only replaces
+           selects is installed; without it, everything. It records the plugins, MCP
+           servers and skills it installs (float.local.json, installed) and points out the
+           ones the repository no longer lists; -Prune removes them. Skill folders it did
+           not install (your own) are left to extras. In CLAUDE.md it only replaces
            float-ai's section, from <!-- float:start --> to <!-- float:end -->: your own
            text around it stays as it is.
   export   Copies this machine's state back into the repository (the reverse of install);
@@ -66,7 +67,7 @@ param(
   # Show what install would change, and change nothing.
   [switch] $DryRun,
   # On install, also delete files under the managed folders that the repository does not have,
-  # and remove the plugins and MCP servers float-ai installed that it no longer lists (backed up first).
+  # and remove the plugins, MCP servers and skills float-ai installed that it no longer lists (backed up first).
   [switch] $Prune,
   # On install, skip marketplaces and plugins.
   [switch] $SkipPlugins,
