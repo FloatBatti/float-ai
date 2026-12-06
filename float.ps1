@@ -29,6 +29,8 @@
            for this machine only (kept in float.local.json): skills archify.
   extras   Lists the plugins, MCP servers and skills here that float-ai does not manage.
            With names, removes those, with backups: extras higgsfield skill:my-skill.
+  backups  Lists float-ai's backup folders, newest first, with the full path of every .md file
+           each holds (CLAUDE.md, output styles, agents, skills). The first one is always kept.
   update   For float-ai maintainers: moves catalog skills (manifest/skills.json) to their
            repository's latest commit and installs them. Review the new refs with git diff.
   upgrade  Pulls the latest float-ai (git pull --ff-only) and installs it with your choices.
@@ -52,7 +54,7 @@
 [CmdletBinding()]
 param(
   [Parameter(Position = 0)]
-  [ValidateSet('', 'setup', 'models', 'install', 'export', 'doctor', 'list', 'update', 'upgrade', 'link', 'tools', 'skills', 'extras')]
+  [ValidateSet('', 'setup', 'models', 'install', 'export', 'doctor', 'list', 'update', 'upgrade', 'link', 'tools', 'skills', 'extras', 'backups')]
   [string] $Command = '',
   # Show what install would change, and change nothing.
   [switch] $DryRun,
@@ -677,6 +679,26 @@ function Get-Hash([string] $Path) { return (Get-FileHash -LiteralPath $Path -Alg
 # with the files that run changed as they were before it. Only a run that wrote a backup
 # removes the others; this run's folder and folders other tools keep under backups/ are never touched.
 $KeepBackups = 10
+
+# Lists float-ai's backup folders, newest first, each with the full path of every .md file it
+# holds: the CLAUDE.md, output styles, agents and skills a run replaced.
+function Show-Backups {
+  $parent = Split-Path -Parent $BackupDir
+  Section (T 'Backups of .md files')
+  $all = @(if (Test-Path -LiteralPath $parent) {
+      Get-ChildItem -LiteralPath $parent -Directory -Force | Where-Object { $_.Name -cmatch '^float-\d{8}-\d{6}$' } | Sort-Object Name -Descending
+    })
+  if ($all.Count -eq 0) { Ok (T 'none yet in {0}' @($parent)); return }
+  $first = $all[-1].Name
+  foreach ($dir in $all) {
+    $when = [datetime]::ParseExact($dir.Name.Substring(6), 'yyyyMMdd-HHmmss', [Globalization.CultureInfo]::InvariantCulture).ToString('yyyy-MM-dd HH:mm:ss')
+    $note = if ($dir.Name -ceq $first) { '  ' + (T "(float-ai's first run, always kept)") } else { '' }
+    $files = @(Get-ChildItem -LiteralPath $dir.FullName -Recurse -File -Force | Where-Object { $_.Extension -eq '.md' } | Sort-Object FullName)
+    if ($files.Count -eq 0) { Say ("  {0}  {1}" -f $when, (T 'no .md files')); continue }
+    Say "  $when$note"
+    foreach ($file in $files) { Say "    $($file.FullName)" }
+  }
+}
 
 function Limit-Backups {
   if ($DryRun -or $BackupDirBefore -or -not (Test-Path -LiteralPath $BackupDir)) { return }
@@ -2619,6 +2641,21 @@ function Invoke-ToolsMenu {
   if ($failed -gt 0) { Warn (T '{0} tool(s) could not be updated' @($failed)) } else { Say (T 'Done. Restart Claude Code so it uses the new versions.') }
 }
 
+# CLAUDE.md and backups: the .md files float-ai saved.
+function Invoke-ClaudeMdMenu {
+  $options = @(
+    New-Option 'backups' (T 'Show backups') (T 'the .md files float-ai saved before replacing them, with their paths')
+  )
+  $script:Crumbs = @(T 'CLAUDE.md and backups')
+  try { $choice = Select-One (T 'CLAUDE.md and backups') $options 'backups' }
+  finally { $script:Crumbs = @() }
+  if ($null -eq $choice) { return }
+  Show-Page ($options | Where-Object Value -eq $choice | Select-Object -First 1).Label
+  switch ($choice) {
+    'backups' { Show-Backups }
+  }
+}
+
 function Invoke-ExtrasMenu {
   Show-Page (T 'Remove extras')
   $extras = Get-Extras
@@ -2693,6 +2730,7 @@ function Invoke-Menu {
       New-Option 'doctor' (T 'Check') (T 'what differs from your choices') '' $keep
       New-Option 'list' (T 'List everything') (T 'what float-ai can install and what is installed') '' $keep
     )
+    $options += New-Option 'claudemd' (T 'CLAUDE.md and backups') (T 'the .md files float-ai saved, with their paths') '' $more
     if (-not $script:ProjectDir) { $options += New-Option 'export' (T "Save this machine's changes") (T 'copy them into the repository, then review with git diff') '' $more }
     if ($script:ProjectDir) { $options += New-Option 'global' (T 'Switch to global') (T 'work on the setup for every project') '' $more }
     elseif ($StartDir -ne $Root -and -not (Test-HomeFolder $StartDir)) { $options += New-Option 'project' (T 'Switch to this project') (Format-Home $StartDir) '' $more }
@@ -2719,6 +2757,7 @@ function Invoke-Menu {
       'doctor' { Test-All }
       'export' { Export-All }
       'list' { Show-List }
+      'claudemd' { Invoke-ClaudeMdMenu }
       'link' { $null = Install-Link }
     }
     Wait-Menu
@@ -2867,6 +2906,7 @@ try {
     'export' { Export-All }
     'doctor' { Test-All; exit ([int]($script:Drift -gt 0)) }
     'list' { Show-List }
+    'backups' { Show-Backups }
     'update' { if (-not $DryRun) { Say "Backups go to $BackupDir" }; Update-Skills }
     'upgrade' { exit (Invoke-Upgrade) }
     'link' { exit (Install-Link) }
