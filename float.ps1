@@ -13,8 +13,11 @@
            into ~/.claude, merges manifest/settings.json into ~/.claude/settings.json,
            adds the MCP servers in manifest/mcp.json, clones the local marketplaces in
            manifest/clones.json, and installs every enabled plugin. Everything it is about
-           to overwrite is backed up first under ~/.claude/backups/float-<time>/.
-           Only what float.local.json selects is installed; without it, everything.
+           to overwrite is backed up first under ~/.claude/backups/float-<time>/; the 10
+           newest of those folders and the first one are kept. Only what float.local.json
+           selects is installed; without it, everything. It records the plugins and MCP
+           servers it installs (float.local.json, installed) and points out the ones the
+           repository no longer lists; -Prune removes them.
   export   Copies this machine's state back into the repository (the reverse of install).
   doctor   Reports what differs between the repository and this machine. Changes nothing.
   list     Lists everything float-ai can install: plugins and mods, skills (with their pinned
@@ -53,7 +56,8 @@ param(
   [string] $Command = '',
   # Show what install would change, and change nothing.
   [switch] $DryRun,
-  # On install, also delete files under the managed folders that the repository does not have.
+  # On install, also delete files under the managed folders that the repository does not have,
+  # and remove the plugins and MCP servers float-ai installed that it no longer lists (backed up first).
   [switch] $Prune,
   # On install, skip marketplaces and plugins.
   [switch] $SkipPlugins,
@@ -599,22 +603,26 @@ function Get-ManagedFiles([string] $Base) {
 
 function Get-Hash([string] $Path) { return (Get-FileHash -LiteralPath $Path -Algorithm SHA256).Hash }
 
-# How many float-<stamp> backup folders to keep. Only a run that wrote a backup removes the
-# older ones; folders other tools keep under backups/ are never touched.
+# How many float-<stamp> backup folders to keep, besides the oldest one, which holds the
+# setup as it was before float-ai first changed it. Only a run that wrote a backup removes
+# the others; this run's folder and folders other tools keep under backups/ are never touched.
 $KeepBackups = 10
 
 function Limit-Backups {
   if ($DryRun -or -not (Test-Path -LiteralPath $BackupDir)) { return }
   $parent = Split-Path -Parent $BackupDir
+  $current = Split-Path -Leaf $BackupDir
   $all = @(Get-ChildItem -LiteralPath $parent -Directory -Force | Where-Object { $_.Name -cmatch '^float-\d{8}-\d{6}$' } | Sort-Object Name -Descending)
-  $old = @($all | Select-Object -Skip $KeepBackups | Where-Object { $_.FullName -ne $BackupDir })
+  if ($all.Count -le $KeepBackups + 1) { return }
+  $first = $all[-1].Name
+  $old = @($all | Select-Object -Skip $KeepBackups | Where-Object { $_.Name -cne $current -and $_.Name -cne $first })
   if ($old.Count -eq 0) { return }
   $removed = 0
   foreach ($dir in $old) {
     try { Remove-Item -LiteralPath $dir.FullName -Recurse -Force; $removed++ }
     catch { Warn "could not remove the old backup $($dir.Name): $($_.Exception.Message)" }
   }
-  if ($removed -gt 0) { Say "Kept the $KeepBackups newest float-ai backups in $parent; removed $removed old backups." }
+  if ($removed -gt 0) { Say "Kept the $KeepBackups newest float-ai backups and the first one in $parent; removed $removed old backups." }
 }
 
 # Where $Path's backup goes: its path under the home folder, inside this run's backups folder.
@@ -996,7 +1004,7 @@ function Install-Mcp {
     $wanted = Resolve-Mcp $name $repo[$name] $current
     if ($null -eq $wanted) { continue }
     if ($null -ne $current -and (Same (Complete-McpType $current) (Complete-McpType $wanted))) { Ok $name; continue }
-    [void] $script:InstalledNow['mcp'].Add($name)
+    Add-InstalledRecord 'mcp' $name
     if ($null -ne $project) {
       # A project's servers are a plain file Claude Code asks about on first use.
       Step "add $name to .mcp.json"
@@ -1068,7 +1076,7 @@ function Install-Plugins {
   foreach ($id in @($settings.enabledPlugins.Keys)) {
     if ((Test-PluginInstalled $id) -or -not $settings.enabledPlugins[$id]) { continue }
     Invoke-Claude (@('plugin', 'install', $id) + (Get-PluginScope $id.Split('@')[-1]))
-    [void] $script:InstalledNow['plugins'].Add($id)
+    Add-InstalledRecord 'plugins' $id
   }
 }
 
@@ -1416,16 +1424,58 @@ function Show-Extras {
 }
 
 # ------------------------------------------------------------------ dropped
-# float.local.json's `installed` records the plugins and MCP servers float-ai installed in
+# float.local.json's `installed` records, per kind (plugins, mcp), what float-ai installed in
 # this scope. One the repository no longer lists is "dropped": install and doctor point it
-# out, and install -Prune removes it, after a backup, as it deletes a file the repository
-# no longer has. Once the record exists, a plugin or server float-ai did not install itself
-# never joins it, so one installed by hand is never dropped.
+# out, and install -Prune removes it, after a backup, as it deletes a file the repository no
+# longer has. A kind's first record, made over a setup float-ai installed before it kept one,
+# takes what the repository asks for that is here. After that a kind gains only what install
+# itself installs, written as it installs it, so one installed by hand is never dropped.
+
+function Test-InstalledRecord([string] $Kind) {
+  $record = Get-Choice 'installed' $null
+  return $record -is [System.Collections.IDictionary] -and $record.Contains($Kind) -and $record[$Kind] -is [System.Collections.IList]
+}
 
 function Get-InstalledRecord([string] $Kind) {
-  $record = Get-Choice 'installed' $null
-  if ($record -isnot [System.Collections.IDictionary] -or -not $record.Contains($Kind)) { return @() }
-  return @($record[$Kind] | Where-Object { $_ -is [string] })
+  if (-not (Test-InstalledRecord $Kind)) { return @() }
+  return @($script:Local['installed'][$Kind] | Where-Object { $_ -is [string] })
+}
+
+# Writes $Kind's record, read again from the file first, so a record another process wrote
+# (the install an upgrade starts) is kept.
+function Write-InstalledRecord([string] $Kind, [string[]] $Names) {
+  $local = Read-Json $LocalPath
+  $record = if ($local.Contains('installed') -and $local['installed'] -is [System.Collections.IDictionary]) { Copy-Dict $local['installed'] } else { [ordered]@{} }
+  $value = [string[]] @($Names | Sort-Object -Unique -CaseSensitive)
+  if ($record.Contains($Kind) -and (Same $record[$Kind] $value)) { $script:Local = $local; return }
+  $record[$Kind] = $value
+  $local['installed'] = $record
+  Write-Json $LocalPath $local
+  $script:Local = Read-Json $LocalPath
+}
+
+# Install's note of one plugin or server it just installed, kept at once: a run that stops
+# later still has it recorded. A kind with no record yet gets its first one at the end.
+function Add-InstalledRecord([string] $Kind, [string] $Name) {
+  if ($DryRun -or -not (Test-InstalledRecord $Kind)) { return }
+  Write-InstalledRecord $Kind (@(Get-InstalledRecord $Kind) + $Name)
+}
+
+# The end of install: each kind's record keeps only what is here now, and a kind with no
+# record yet gets its first one. With -SkipPlugins the plugins' record is left as it is.
+function Save-InstalledRecord {
+  if ($DryRun) { return }
+  $settings = Get-WantedSettings
+  $present = @{ plugins = @((Get-InstalledPlugins).Keys); mcp = @((Get-MachineMcp).Keys) }
+  $asked = @{
+    plugins = @($settings['enabledPlugins'].Keys | Where-Object { $settings['enabledPlugins'][$_] })
+    mcp = @((Get-WantedMcp).Keys)
+  }
+  foreach ($kind in 'plugins', 'mcp') {
+    if ($kind -eq 'plugins' -and $SkipPlugins) { continue }
+    $names = if (Test-InstalledRecord $kind) { @(Get-InstalledRecord $kind) } else { $asked[$kind] }
+    Write-InstalledRecord $kind @($names | Where-Object { $present[$kind] -ccontains $_ })
+  }
 }
 
 # The extras float-ai installed itself, by its record: what the repository dropped.
@@ -1440,6 +1490,9 @@ function Test-Dropped($Extra, $Dropped) {
   return @($Dropped | Where-Object { $_.Kind -eq $Extra.Kind -and $_.Name -ceq $Extra.Name }).Count -gt 0
 }
 
+# How many dropped items install -Prune could not remove: install then exits 1.
+$script:PruneFailed = 0
+
 # Install's part: say what the repository dropped, or remove it with -Prune.
 function Resolve-Dropped {
   $all = Get-Dropped
@@ -1450,40 +1503,7 @@ function Resolve-Dropped {
     foreach ($extra in $dropped) { Warn "no longer in the repository: $($extra.Kind) $($extra.Name) (use -Prune to remove it)" }
     return
   }
-  [void] (Remove-Extras @($dropped | ForEach-Object { "$($_.Kind):$($_.Name)" }) -BackupsSaid)
-}
-
-# What this run installed or rewrote, by kind: only these join a record that already exists.
-$script:InstalledNow = @{
-  plugins = [System.Collections.Generic.HashSet[string]]::new([StringComparer]::Ordinal)
-  mcp = [System.Collections.Generic.HashSet[string]]::new([StringComparer]::Ordinal)
-}
-
-# Records what float-ai installed in this scope, as far as it is here now: what it recorded
-# before and what this run installed. The first record, made by a setup float-ai installed
-# before it kept one, takes every plugin and server the repository asks for that is here.
-# With -SkipPlugins the plugins recorded stay as they were.
-function Save-InstalledRecord {
-  if ($DryRun) { return }
-  $first = -not ((Get-Choice 'installed' $null) -is [System.Collections.IDictionary])
-  $settings = Get-WantedSettings
-  $plugins = @(Get-InstalledRecord 'plugins')
-  if (-not $SkipPlugins) {
-    $asked = @($settings['enabledPlugins'].Keys | Where-Object { $settings['enabledPlugins'][$_] -and ($first -or $script:InstalledNow['plugins'].Contains($_)) })
-    $plugins = @(@($plugins) + $asked | Where-Object { Test-PluginInstalled $_ })
-  }
-  $machine = Get-MachineMcp
-  $askedMcp = @(@((Get-WantedMcp).Keys) | Where-Object { $first -or $script:InstalledNow['mcp'].Contains($_) })
-  $mcp = @(@(Get-InstalledRecord 'mcp') + $askedMcp | Where-Object { $machine.Contains($_) })
-  $record = [ordered]@{
-    plugins = [string[]] @($plugins | Sort-Object -Unique -CaseSensitive)
-    mcp = [string[]] @($mcp | Sort-Object -Unique -CaseSensitive)
-  }
-  if ($script:Local.Contains('installed') -and (Same $script:Local['installed'] $record)) { return }
-  $local = Copy-Dict $script:Local
-  $local['installed'] = $record
-  Write-Json $LocalPath $local
-  $script:Local = Read-Json $LocalPath
+  $script:PruneFailed += Remove-Extras @($dropped | ForEach-Object { "$($_.Kind):$($_.Name)" }) -BackupsSaid
 }
 
 # Removes each named extra: a plugin is uninstalled (its data kept), an MCP server removed,
@@ -2659,7 +2679,11 @@ function Invoke-Upgrade {
   if ($SkipPlugins) { $arguments += '-SkipPlugins' }
   if ($DryRun) { $arguments += '-DryRun' }
   & (Get-Process -Id $PID).Path @arguments | Out-Host
-  return [int] $LASTEXITCODE
+  $code = [int] $LASTEXITCODE
+  # The install wrote float.local.json (its record of what it installed): a menu that stays
+  # open must save its next choices over that file, not over what it read before.
+  $script:Local = Read-Json $script:LocalPath
+  return $code
 }
 
 # A float-ai command on the PATH that opens this checkout's menu from any folder.
@@ -2756,7 +2780,7 @@ try {
     }
     'setup' { Clear-Screen; Confirm-Language; Invoke-Setup }
     'models' { Clear-Screen; Confirm-Language; Invoke-ModelsMenu }
-    'install' { Invoke-Install }
+    'install' { Invoke-Install; if ($script:PruneFailed -gt 0) { exit 1 } }
     'export' { Export-All }
     'doctor' { Test-All; exit ([int]($script:Drift -gt 0)) }
     'list' { Show-List }

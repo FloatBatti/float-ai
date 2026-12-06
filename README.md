@@ -11,7 +11,7 @@ It is plain files and one PowerShell script, for Claude Code only: no binary to 
 - **Your skills, plugins and mods, reproducible.** Skills written here are kept in the repository. Third-party skills install from their own repositories at a pinned commit, so they only change when you update them. Plugins and marketplaces are listed in a manifest.
 - **`/inventory`**, a mod that lists every mod, plugin and skill you have, explains any of them with Haiku, shows versions, and checks for and applies skill updates.
 - **prompt-polish**, a mod with a **✦ Refine prompt** button above the prompt box (and `/refine`) that rewrites a rough draft into a clear, structured prompt before you send it, with Undo.
-- **Backups and a dry run.** Nothing is overwritten without a copy first, and every change can be previewed. Only the 10 newest float-ai backups are kept.
+- **Backups and a dry run.** Nothing is overwritten without a copy first, and every change can be previewed. float-ai keeps its 10 newest backups and the first one, which holds your setup from before float-ai changed it.
 
 ## Get started
 
@@ -65,7 +65,7 @@ This repository is also my own setup: fork it to change the defaults, the catalo
 | `float-ai setup` | Goes straight to the nine setup steps. |
 | `float-ai upgrade` | Updates float-ai (`git pull`) and reinstalls it with your choices. Also in the menu as **Update float-ai**. |
 | `./float.ps1 models` | Changes the subagents' models: a preset, or a model and effort per agent. |
-| `./float.ps1 install` | Makes this machine match your choices, without the menu. Backs up every file it replaces under `~/.claude/backups/`, keeping the 10 newest float-ai backups there. It points out the plugins and MCP servers it installed that the repository no longer lists (`doctor` counts them as differences). `-DryRun` previews it, `-Prune` also deletes managed files the repository no longer has and removes those plugins and servers, after a backup, `-SkipPlugins` leaves plugins alone. |
+| `./float.ps1 install` | Makes this machine match your choices, without the menu. Backs up every file it replaces under `~/.claude/backups/`, keeping the 10 newest float-ai backups there and the first one. It points out the plugins and MCP servers it installed that the repository no longer lists (`doctor` counts them as differences). `-DryRun` previews it, `-Prune` also deletes managed files the repository no longer has and removes those plugins and servers, after a backup, `-SkipPlugins` leaves plugins alone. |
 | `./float.ps1 doctor` | Reports what differs between your choices and this machine: files, settings, MCP servers, subagent models, plugins, missing tools. Changes nothing. |
 | `./float.ps1 export` | Brings this machine's changes back into the repository; your personal choices (persona, response length, permissions mode, models, deselected items) stay out of it. Review with `git diff` and commit. |
 | `./float.ps1 list` | Lists everything float-ai manages and whether it is installed here. |
