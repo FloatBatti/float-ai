@@ -80,13 +80,80 @@ $PluginsDir = Join-Path $ClaudeDir 'plugins'
 $script:ProjectDir = $null
 $script:Drift = 0
 
+# ------------------------------------------------------------------ look
+# True-color text when the console shows it. NO_COLOR turns color off; FLOAT_COLOR=1
+# forces it on (for previews of redirected output).
+
+$Esc = [char] 27
+$script:Color = ($env:FLOAT_COLOR -eq '1') -or (-not [Console]::IsOutputRedirected -and -not $env:NO_COLOR)
+$Palette = @{
+  accent = @(192, 132, 252)   # violet
+  accent2 = @(56, 214, 238)   # cyan
+  text = @(232, 232, 240)
+  muted = @(150, 150, 172)
+  faint = @(92, 92, 112)
+  ok = @(94, 226, 140)
+  warn = @(250, 204, 21)
+  bad = @(248, 113, 113)
+  selection = @(48, 38, 72)
+}
+
+function Paint([string] $Name, [string] $Text, [switch] $Bold, [string] $Back) {
+  if (-not $script:Color -or -not $Text) { return $Text }
+  $rgb = $Palette[$Name]
+  $code = "$Esc[38;2;$($rgb[0]);$($rgb[1]);$($rgb[2])m"
+  if ($Bold) { $code += "$Esc[1m" }
+  if ($Back) { $bg = $Palette[$Back]; $code += "$Esc[48;2;$($bg[0]);$($bg[1]);$($bg[2])m" }
+  return "$code$Text$Esc[0m"
+}
+
+# $Text with each character's color moving from accent to accent2.
+function Paint-Gradient([string] $Text) {
+  if (-not $script:Color) { return $Text }
+  $from = $Palette.accent; $to = $Palette.accent2
+  $last = [Math]::Max(1, $Text.Length - 1)
+  $out = [System.Text.StringBuilder]::new()
+  for ($i = 0; $i -lt $Text.Length; $i++) {
+    $t = $i / $last
+    $r = [int] ($from[0] + ($to[0] - $from[0]) * $t)
+    $g = [int] ($from[1] + ($to[1] - $from[1]) * $t)
+    $b = [int] ($from[2] + ($to[2] - $from[2]) * $t)
+    [void] $out.Append("$Esc[38;2;$r;$g;${b}m$($Text[$i])")
+  }
+  return "$($out.ToString())$Esc[0m"
+}
+
+function Get-VisibleLength([string] $Text) { return ($Text -replace "$Esc\[[0-9;]*m", '').Length }
+
+function Get-ScreenWidth {
+  $width = 0
+  try { $width = [Console]::WindowWidth } catch { }
+  if ($width -lt 40) { $width = 100 }
+  return [Math]::Min($width - 2, 108)
+}
+
+function Get-ScreenHeight {
+  $height = 0
+  try { $height = [Console]::WindowHeight } catch { }
+  if ($height -lt 16) { $height = 40 }
+  return $height
+}
+
+# $Text cut to $Width visible characters, ending in an ellipsis when cut.
+function Limit-Text([string] $Text, [int] $Width) {
+  if ($Text.Length -le $Width) { return $Text }
+  return $Text.Substring(0, [Math]::Max(0, $Width - 1)) + [char] 0x2026
+}
+
 # ------------------------------------------------------------------ output
 
-function Say([string] $Text) { Write-Host $Text }
-function Step([string] $Text) { Write-Host "  $(if ($DryRun) { 'would ' } else { '' })$Text" -ForegroundColor Cyan }
-function Warn([string] $Text) { Write-Host "  ! $Text" -ForegroundColor Yellow }
-function Drift-Note([string] $Text) { $script:Drift++; Write-Host "  ~ $Text" -ForegroundColor Yellow }
-function Ok([string] $Text) { Write-Host "  ok $Text" -ForegroundColor DarkGray }
+function Say([string] $Text) { if ($Text) { Write-Host "  $Text" } else { Write-Host '' } }
+function Section([string] $Text) { Write-Host ''; Write-Host ('  ' + (Paint accent ([string] [char] 0x25C6)) + ' ' + (Paint text $Text -Bold)) }
+function Step([string] $Text) { Write-Host ('    ' + (Paint accent2 ([string] [char] 0x2192)) + ' ' + (Paint text "$(if ($DryRun) { 'would ' } else { '' })$Text")) }
+function Warn([string] $Text) { Write-Host ('    ' + (Paint warn "$([char] 0x26A0) $Text")) }
+function Drift-Note([string] $Text) { $script:Drift++; Write-Host ('    ' + (Paint warn '~') + ' ' + (Paint text $Text)) }
+function Ok([string] $Text) { Write-Host ('    ' + (Paint ok ([string] [char] 0x2713)) + ' ' + (Paint muted $Text)) }
+function Done([string] $Text) { Write-Host ''; Write-Host ('  ' + (Paint ok "$([char] 0x2714) $Text" -Bold)) }
 
 # ------------------------------------------------------------------ json
 
@@ -738,7 +805,7 @@ function Test-FileMatches([string] $Relative) {
 
 # The default preset -> the repository's agent files.
 function Sync-Models {
-  Say 'Models'
+  Section 'Models'
   $models = Get-DefaultModels
   foreach ($name in @($models.Keys)) {
     $choice = $models[$name]
@@ -780,7 +847,7 @@ function Export-Models {
 # ------------------------------------------------------------------ install
 
 function Install-Files([string] $Only = '') {
-  Say 'Files'
+  Section 'Files'
   $all = Get-ManagedFiles $RepoClaude
   $repoFiles = @($all | Where-Object { $_.StartsWith($Only) })
   foreach ($relative in $repoFiles) {
@@ -809,11 +876,11 @@ function Install-Files([string] $Only = '') {
 function Install-Agents {
   if (-not $DryRun) { Say "Backups go to $BackupDir" }
   Install-Files 'agents/'
-  Say 'Done. Restart Claude Code so it reads the new models.'
+  Done 'Done. Restart Claude Code so it reads the new models.'
 }
 
 function Install-Settings {
-  Say 'Settings'
+  Section 'Settings'
   foreach ($target in (Get-SettingsTargets)) {
     $path = Join-Path $ClaudeDir $target.File
     $machine = Read-Json $path
@@ -855,7 +922,7 @@ function Protect-LocalFiles {
 }
 
 function Install-Mcp {
-  Say 'MCP servers'
+  Section 'MCP servers'
   $repo = Get-WantedMcp
   $machine = Get-MachineMcp
   $file = Get-McpFile
@@ -880,7 +947,7 @@ function Install-Mcp {
 }
 
 function Install-Clones {
-  Say 'Local marketplaces'
+  Section 'Local marketplaces'
   $base = Join-Path $GlobalClaudeDir 'local-marketplaces'
   $markets = (Get-WantedSettings)['extraKnownMarketplaces']
   $paths = @(foreach ($name in @($markets.Keys)) {
@@ -910,7 +977,7 @@ function Install-Clones {
 }
 
 function Install-Plugins {
-  Say 'Marketplaces and plugins'
+  Section 'Marketplaces and plugins'
   $settings = Get-WantedSettings
   $known = Read-Json (Join-Path $PluginsDir 'known_marketplaces.json')
   # Project scope records the plugins in the project's settings, which install already wrote.
@@ -958,7 +1025,7 @@ function Test-PluginInstalled([string] $Id) {
 
 function Export-All {
   if ($script:ProjectDir) { Warn 'export reads the global setup only: run it without -Project'; return }
-  Say 'Files'
+  Section 'Files'
   $machineFiles = Get-ManagedFiles $ClaudeDir
   # Every file under claude/, excluded ones too, so a newly excluded path leaves the repo.
   $repoFiles = @(Get-ChildItem -LiteralPath $RepoClaude -Recurse -File -Force |
@@ -983,23 +1050,23 @@ function Export-All {
   Get-ChildItem -LiteralPath $RepoClaude -Recurse -Directory | Sort-Object { $_.FullName.Length } -Descending |
     Where-Object { -not (Get-ChildItem -LiteralPath $_.FullName -Force) } | Remove-Item -Force
 
-  Say 'Models'
+  Section 'Models'
   Export-Models
   # Agent files taken from the machine carry its models; the repository keeps the default preset.
   Sync-Models
 
-  Say 'Settings'
+  Section 'Settings'
   [void] (Write-JsonIfChanged (Join-Path $Root 'manifest/settings.json') (Export-Settings (Read-Json (Join-Path $ClaudeDir 'settings.json')) (Expand-Tokens (Get-RepoSettings))))
   Ok 'manifest/settings.json'
 
-  Say 'MCP servers'
+  Section 'MCP servers'
   $servers = Export-Mcp (Get-MachineMcp)
   # Servers this machine did not select keep the repository's entry.
   $repoMcp = Get-RepoMcp
   foreach ($name in @($repoMcp.Keys)) { if (-not (Test-Chosen 'mcp' $name)) { $servers[$name] = $repoMcp[$name] } }
   [void] (Write-JsonIfChanged (Join-Path $Root 'manifest/mcp.json') ([ordered]@{ mcpServers = $servers }))
   Ok 'manifest/mcp.json'
-  Say 'Review the change with git diff before you commit it.'
+  Done 'Review the change with git diff before you commit it.'
 }
 
 # ------------------------------------------------------------------ catalog skills
@@ -1063,7 +1130,7 @@ function Install-Skill($Skill) {
 }
 
 function Install-Skills {
-  Say 'Skills from their repositories'
+  Section 'Skills from their repositories'
   foreach ($skill in $Catalog) {
     if (-not (Test-SkillWanted $skill)) { continue }
     if ((Get-SkillState $skill) -eq 'ok') {
@@ -1099,12 +1166,12 @@ function Update-Skills {
 
 function Show-List {
   $settings = Get-RepoSettings
-  Say 'Plugins and mods (manifest/settings.json)'
+  Section 'Plugins and mods (manifest/settings.json)'
   foreach ($id in @($settings.enabledPlugins.Keys | Sort-Object)) {
     $state = if (-not $settings.enabledPlugins[$id]) { 'off' } elseif (-not (Test-Chosen 'plugins' $id)) { 'not selected' } elseif (Test-PluginInstalled $id) { 'installed' } else { 'not installed' }
     Say ("  {0,-48} {1}" -f $id, $state)
   }
-  Say 'Skills from their repositories (manifest/skills.json)'
+  Section 'Skills from their repositories (manifest/skills.json)'
   foreach ($skill in $Catalog) {
     $state = Get-SkillState $skill
     if (-not (Test-SkillWanted $skill)) { $state = 'not selected' }
@@ -1115,12 +1182,12 @@ function Show-List {
     Say ("  {0,-16} {1,-12} {2,-9} {3}" -f $skill.name, $state, $skill.ref.Substring(0, 7), $skill.description)
     Say ("  {0,-16} {1}" -f '', ($skill.repo -replace '\.git$', ''))
   }
-  Say 'Skills kept in this repository (claude/skills)'
+  Section 'Skills kept in this repository (claude/skills)'
   foreach ($name in Get-RepoSkillNames) { Say ("  {0,-16} {1}" -f $name, $(if (Test-Chosen 'skills' $name) { '' } else { 'not selected' })) }
-  Say "Subagent models (preset: $(Get-ModelPreset))"
+  Section "Subagent models (preset: $(Get-ModelPreset))"
   $models = Get-WantedModels
   foreach ($name in @($models.Keys)) { Say ("  {0,-16} {1} {2}" -f $name, $models[$name].model, $models[$name].effort) }
-  Say 'MCP servers (manifest/mcp.json)'
+  Section 'MCP servers (manifest/mcp.json)'
   foreach ($name in @((Get-RepoMcp).Keys)) { Say ("  {0,-16} {1}" -f $name, $(if (Test-Chosen 'mcp' $name) { '' } else { 'not selected' })) }
   Say "Persona: $(Get-Persona)   Responses: $(Get-Verbosity)   Permissions: $(Get-PermissionMode)"
   if ($script:Local.Count -eq 0) { Say 'No float.local.json: everything in the repository is selected. Run ./float.ps1 setup to choose.' }
@@ -1205,11 +1272,11 @@ function Format-ToolState($State) {
 }
 
 function Show-Tools {
-  Say 'Tools (manifest/tools.json)'
+  Section 'Tools (manifest/tools.json)'
   foreach ($tool in Get-Tools) {
     $state = Get-ToolState $tool
     $line = "  {0,-12} {1}" -f $state.Name, (Format-ToolState $state)
-    if ($state.Status -eq 'update') { Write-Host $line -ForegroundColor Green } else { Say $line }
+    if ($state.Status -eq 'update') { Say (Paint ok $line) } else { Say $line }
   }
   Say "Update one with: float-ai tools <name>"
 }
@@ -1246,15 +1313,15 @@ function Update-Tools([string[]] $Only) {
 
 function Test-All {
   $script:Drift = 0
-  Say 'Tools'
+  Section 'Tools'
   foreach ($tool in Get-Tools) {
     if (-not (Test-Tool $tool.name)) { Drift-Note "missing $($tool.name), needed by $($tool.neededBy). Install: $($tool.install)"; continue }
     $state = Get-ToolState $tool
-    if ($state.Status -eq 'update') { Write-Host "  ^ $($tool.name): update available $($state.Installed) -> $($state.Latest) (float-ai tools $($tool.name))" -ForegroundColor Green }
+    if ($state.Status -eq 'update') { Write-Host ('    ' + (Paint ok "^ $($tool.name): update available $($state.Installed) -> $($state.Latest)") + ' ' + (Paint muted "(float-ai tools $($tool.name))")) }
     else { Ok "$($tool.name) $($state.Installed)" }
   }
 
-  Say 'Files'
+  Section 'Files'
   $repoFiles = Get-ManagedFiles $RepoClaude
   $machineFiles = Get-ManagedFiles $ClaudeDir
   foreach ($relative in $repoFiles) {
@@ -1267,7 +1334,7 @@ function Test-All {
   }
   Ok "$($repoFiles.Count) files checked"
 
-  Say 'Settings'
+  Section 'Settings'
   $repo = Get-WantedSettings
   foreach ($target in (Get-SettingsTargets)) {
     $machine = Read-Json (Join-Path $ClaudeDir $target.File)
@@ -1291,7 +1358,7 @@ function Test-All {
     }
   }
 
-  Say 'MCP servers'
+  Section 'MCP servers'
   $machineMcp = Get-MachineMcp
   $repoMcp = Get-WantedMcp
   foreach ($name in @($repoMcp.Keys)) {
@@ -1299,7 +1366,7 @@ function Test-All {
     if (-not (Same (Complete-McpType (Export-Mcp ([ordered]@{ $name = $machineMcp[$name] }))[$name]) (Complete-McpType $repoMcp[$name]))) { Drift-Note "MCP server differs: $name" } else { Ok $name }
   }
 
-  Say 'Skills from their repositories'
+  Section 'Skills from their repositories'
   foreach ($skill in $Catalog) {
     if (-not (Test-SkillWanted $skill)) { continue }
     $state = Get-SkillState $skill
@@ -1307,18 +1374,18 @@ function Test-All {
     if ($Offline) { Ok $skill.name; continue }
     $latest = Get-LatestRef $skill.repo
     if ($null -eq $latest) { Warn "skill $($skill.name): could not reach $($skill.repo)" }
-    elseif ($latest -ne $skill.ref) { Write-Host "  ^ skill $($skill.name): update available $($skill.ref.Substring(0, 7)) -> $($latest.Substring(0, 7)) (./float.ps1 update $($skill.name))" -ForegroundColor Green }
+    elseif ($latest -ne $skill.ref) { Write-Host ('    ' + (Paint ok "^ skill $($skill.name): update available $($skill.ref.Substring(0, 7)) -> $($latest.Substring(0, 7))") + ' ' + (Paint muted "(float-ai update $($skill.name))")) }
     else { Ok "$($skill.name) (latest)" }
   }
 
-  Say 'Plugins'
+  Section 'Plugins'
   foreach ($id in @($repo.enabledPlugins.Keys)) {
     if (-not $repo.enabledPlugins[$id]) { continue }
     if (Test-PluginInstalled $id) { Ok $id } else { Drift-Note "not installed: $id" }
   }
 
   Say ''
-  if ($script:Drift -eq 0) { Say 'In sync.' } else { Say "$($script:Drift) difference(s). 'install' brings the machine to the repo; 'export' brings the repo to the machine." }
+  if ($script:Drift -eq 0) { Done 'In sync.' } else { Write-Host ''; Write-Host ('  ' + (Paint warn "$($script:Drift) difference(s)." -Bold) + ' ' + (Paint muted "'install' brings the machine to the repo; 'export' brings the repo to the machine.")) }
 }
 
 # ------------------------------------------------------------------ menus
@@ -1350,8 +1417,8 @@ function Read-MenuKey {
   return ''
 }
 
-function New-Option([string] $Value, [string] $Label, [string] $Hint = '', [string] $Detail = '') {
-  return [pscustomobject]@{ Value = $Value; Label = $Label; Hint = $Hint; Detail = $Detail }
+function New-Option([string] $Value, [string] $Label, [string] $Hint = '', [string] $Detail = '', [string] $Group = '') {
+  return [pscustomobject]@{ Value = $Value; Label = $Label; Hint = $Hint; Detail = $Detail; Group = $Group }
 }
 
 # Setup's progress, shown above each of its screens: @(step, total), or $null outside setup.
@@ -1369,74 +1436,175 @@ function Format-Wrap([string] $Text, [int] $Width = 72) {
   return , $lines.ToArray()
 }
 
-function Write-Banner {
-  $inner = 64
-  $name = 'float-ai'
-  $tag = T 'Claude Code setup'
-  $scope = if ($script:ProjectDir) { T 'project: {0}' @(Split-Path -Leaf $script:ProjectDir) } else { 'global' }
-  $room = $inner - 4 - $name.Length - 3 - $tag.Length - 1
-  if ($scope.Length -gt $room) { $scope = $scope.Substring(0, [Math]::Max(0, $room - 3)) + '...' }
-  $gap = [Math]::Max(1, $inner - 4 - $name.Length - 3 - $tag.Length - $scope.Length)
-  Write-Host ''
-  Write-Host ('  ' + [char]0x256D + ([string][char]0x2500 * $inner) + [char]0x256E) -ForegroundColor DarkMagenta
-  Write-Host ('  ' + [char]0x2502 + '  ') -ForegroundColor DarkMagenta -NoNewline
-  Write-Host $name -ForegroundColor Magenta -NoNewline
-  Write-Host (' ' + [char]0x00B7 + ' ') -ForegroundColor DarkGray -NoNewline
-  Write-Host $tag -ForegroundColor White -NoNewline
-  Write-Host (' ' * $gap) -NoNewline
-  Write-Host $scope -ForegroundColor $(if ($script:ProjectDir) { 'Yellow' } else { 'DarkGray' }) -NoNewline
-  Write-Host ('  ' + [char]0x2502) -ForegroundColor DarkMagenta
-  Write-Host ('  ' + [char]0x2570 + ([string][char]0x2500 * $inner) + [char]0x256F) -ForegroundColor DarkMagenta
+# The menus draw a whole screen into this buffer, then show it at once (no flicker).
+$script:Frame = [System.Text.StringBuilder]::new()
+# Where the current screen sits, shown in its header: @('Set up') and so on. Empty: the main menu.
+$script:Crumbs = @()
+# Setup's step names, shown with the progress.
+$script:StepNames = @()
+
+function Add-Line([string] $Text = '') { [void] $script:Frame.AppendLine($Text) }
+
+function Show-Frame {
+  $text = $script:Frame.ToString()
+  [void] $script:Frame.Clear()
+  if ($script:Scripted -or [Console]::IsOutputRedirected) { [Console]::Out.Write($text); return }
+  # Home, draw over the old screen line by line, then clear what is left below.
+  $lines = $text -split "`r?`n"
+  [Console]::Out.Write("$Esc[H" + (($lines | ForEach-Object { "$_$Esc[K" }) -join "`n") + "$Esc[J")
 }
 
-function Write-Keys([string[]] $Pairs) {
-  Write-Host '  ' -NoNewline
-  for ($i = 0; $i -lt $Pairs.Count; $i += 2) {
-    Write-Host (T $Pairs[$i]) -ForegroundColor Cyan -NoNewline
-    Write-Host " $(T $Pairs[$i + 1])   " -ForegroundColor DarkGray -NoNewline
-  }
-  Write-Host ''
+function Clear-Screen {
+  if ($script:Scripted -or [Console]::IsOutputRedirected) { return }
+  [Console]::Out.Write("$Esc[H$Esc[2J$Esc[3J")
 }
 
-function Show-Menu([string] $Title, [string[]] $Intro, [object[]] $Options, [int] $Index, $Checked, [string[]] $Keys) {
-  if (-not $script:Scripted -and -not [Console]::IsOutputRedirected) { [Console]::Clear() }
-  Write-Banner
-  Write-Host ''
-  if ($script:Progress) {
-    $done, $total = $script:Progress
-    Write-Host '  ' -NoNewline
-    Write-Host ([string][char]0x25CF * $done) -ForegroundColor Cyan -NoNewline
-    Write-Host ([string][char]0x25CB * ($total - $done)) -ForegroundColor DarkGray -NoNewline
-    Write-Host "  $(T 'Step {0} of {1}' @($done, $total))" -ForegroundColor DarkGray
+$Logo = @(
+  '┌─┐┬  ┌─┐┌─┐┌┬┐  ┌─┐┬'
+  '├┤ │  │ │├─┤ │ ──├─┤│'
+  '└  ┴─┘└─┘┴ ┴ ┴   ┴ ┴┴'
+)
+
+function Get-ScopeBadge {
+  if ($script:ProjectDir) { return Paint warn ("$([char] 0x25CF) " + (T 'project: {0}' @(Split-Path -Leaf $script:ProjectDir))) }
+  return Paint faint ("$([char] 0x25CF) " + (T 'global (every project)'))
+}
+
+function Add-Header {
+  $width = Get-ScreenWidth
+  $badge = Get-ScopeBadge
+  Add-Line ''
+  if ($script:Crumbs.Count -eq 0) {
+    foreach ($line in $Logo) { Add-Line ('   ' + (Paint-Gradient $line)) }
+    Add-Line ''
+    $tag = Paint muted (T 'Your Claude Code setup, on any machine.')
+    $gap = [Math]::Max(2, $width - 3 - (Get-VisibleLength $tag) - (Get-VisibleLength $badge))
+    Add-Line ('   ' + $tag + (' ' * $gap) + $badge)
+  } else {
+    $left = (Paint accent ([string] [char] 0x25C6)) + ' ' + (Paint text 'float-ai' -Bold)
+    foreach ($crumb in $script:Crumbs) { $left += (Paint faint "  $([char] 0x203A)  ") + (Paint muted $crumb) }
+    $gap = [Math]::Max(2, $width - 2 - (Get-VisibleLength $left) - (Get-VisibleLength $badge))
+    Add-Line ('  ' + $left + (' ' * $gap) + $badge)
   }
-  Write-Host "  $Title" -ForegroundColor White
+  Add-Line ('  ' + (Paint faint ([string] [char] 0x2500 * ($width - 2))))
+}
+
+# Setup's steps: done ones checked, the current one highlighted. A bar when they do not fit.
+function Add-Progress {
+  if (-not $script:Progress) { return }
+  $done, $total = $script:Progress
+  $width = Get-ScreenWidth
+  $names = @($script:StepNames)
+  $parts = for ($i = 0; $i -lt $total; $i++) {
+    $name = if ($i -lt $names.Count) { $names[$i] } else { "$($i + 1)" }
+    if ($i -lt $done - 1) { Paint ok "$([char] 0x2713) $name" }
+    elseif ($i -eq $done - 1) { Paint accent "$([char] 0x25CF) $name" -Bold }
+    else { Paint faint "$([char] 0x25CB) $name" }
+  }
+  $line = $parts -join '   '
+  Add-Line ''
+  if ((Get-VisibleLength $line) -le $width - 2) { Add-Line "  $line"; return }
+  $bar = 28
+  $filled = [int] [Math]::Round($bar * $done / $total)
+  $current = if ($done - 1 -lt $names.Count) { $names[$done - 1] } else { '' }
+  Add-Line ('  ' + (Paint accent ([string] [char] 0x2501 * $filled)) + (Paint faint ([string] [char] 0x2501 * ($bar - $filled))) + '  ' +
+    (Paint muted (T 'Step {0} of {1}' @($done, $total))) + (Paint faint "  $([char] 0x00B7)  ") + (Paint text $current -Bold))
+}
+
+# Lines inside a rounded box, $Width wide. Lines may carry color; each is padded by its visible length.
+function Format-BoxLines([string[]] $Lines, [int] $Width) {
+  $inner = $Width - 4
+  $h = [string] [char] 0x2500
+  $side = Paint faint ([string] [char] 0x2502)
+  $out = [System.Collections.Generic.List[string]]::new()
+  $out.Add((Paint faint ([string] [char] 0x256D + $h * ($Width - 2) + [char] 0x256E)))
+  foreach ($line in $Lines) { $out.Add("$side $line$(' ' * [Math]::Max(0, $inner - (Get-VisibleLength $line))) $side") }
+  $out.Add((Paint faint ([string] [char] 0x2570 + $h * ($Width - 2) + [char] 0x256F)))
+  return , $out.ToArray()
+}
+
+# A rounded box around $Text, for the focused option's explanation. Newlines start new lines.
+function Add-Box([string] $Text) {
+  $width = [Math]::Min((Get-ScreenWidth) - 4, 84)
+  $lines = foreach ($paragraph in ($Text -split "`n")) {
+    if ($paragraph -match [regex]::Escape([string] $Esc)) { $paragraph } else { foreach ($part in (Format-Wrap $paragraph ($width - 4))) { Paint muted $part } }
+  }
+  foreach ($line in (Format-BoxLines @($lines) $width)) { Add-Line "  $line" }
+}
+
+# Pairs of key and meaning: up/down move, enter choose...
+function Add-Keys([string[]] $Pairs) {
+  $parts = for ($i = 0; $i -lt $Pairs.Count; $i += 2) { (Paint accent2 (T $Pairs[$i]) -Bold) + ' ' + (Paint muted (T $Pairs[$i + 1])) }
+  $line = '  ' + ($parts -join (Paint faint "  $([char] 0x00B7)  "))
+  Add-Line ''
+  Add-Line $line
+}
+
+function Show-Menu([string] $Title, [string[]] $Intro, [object[]] $Options, [int] $Index, $Checked, [string[]] $Keys, [string] $Extra = '') {
+  $width = Get-ScreenWidth
+  Add-Header
+  Add-Progress
+  Add-Line ''
+  $heading = Paint accent $Title -Bold
+  # Extra (such as how many are marked) sits at the right of the title.
+  if ($Extra) { $heading += (' ' * [Math]::Max(2, $width - 2 - (Get-VisibleLength $heading) - (Get-VisibleLength $Extra))) + $Extra }
+  Add-Line ('  ' + $heading)
   foreach ($line in $Intro) {
+    # Lines that carry their own color are drawn as they are.
+    if ($line -match [regex]::Escape([string] $Esc)) { Add-Line "  $line"; continue }
     # Short lines keep their spacing, so aligned summaries stay aligned.
-    $parts = if ($line.Length -le 72) { @($line) } else { Format-Wrap $line }
-    foreach ($part in $parts) { Write-Host "  $part" -ForegroundColor Gray }
+    $parts = if ($line.Length -le $width - 4) { @($line) } else { Format-Wrap $line ($width - 4) }
+    foreach ($part in $parts) { Add-Line ('  ' + (Paint muted $part)) }
   }
-  Write-Host ''
-  $width = ($Options | ForEach-Object { $_.Label.Length } | Measure-Object -Maximum).Maximum
-  for ($i = 0; $i -lt $Options.Count; $i++) {
+  Add-Line ''
+
+  # Only as many options as the window holds, scrolled to keep the focused one in view.
+  $detail = $Options[$Index].Detail
+  $before = ($script:Frame.ToString() -split "`n").Count
+  $after = 5 + $(if ($detail) { 3 + @(foreach ($p in ($detail -split "`n")) { Format-Wrap $p ([Math]::Min($width - 4, 84) - 4) }).Count } else { 0 })
+  $room = [Math]::Max(4, (Get-ScreenHeight) - $before - $after)
+  $heightOf = {
+    param($i, $first)
+    $lines = 1 + $(if ($Options[$i].Hint) { 1 } else { 0 })
+    if ($Options[$i].Group -and ($first -or $Options[$i - 1].Group -ne $Options[$i].Group)) { $lines += 2 }
+    $lines
+  }
+  $top = $Index
+  $end = $Index + 1
+  $sum = & $heightOf $Index $true
+  $grew = $true
+  while ($grew) {
+    $grew = $false
+    if ($end -lt $Options.Count -and $sum + (& $heightOf $end $false) -le $room) { $sum += & $heightOf $end $false; $end++; $grew = $true }
+    if ($top -gt 0 -and $sum + (& $heightOf ($top - 1) $true) -le $room) { $sum += & $heightOf ($top - 1) $true; $top--; $grew = $true }
+  }
+  if ($top -gt 0) { Add-Line ('    ' + (Paint faint ("$([char] 0x2191) " + (T '{0} more' @($top))))) }
+  $group = $null
+  for ($i = $top; $i -lt $end; $i++) {
     $option = $Options[$i]
     $focused = $i -eq $Index
-    Write-Host $(if ($focused) { "  $([char]0x276F) " } else { '    ' }) -ForegroundColor Cyan -NoNewline
-    if ($null -ne $Checked) {
-      $on = $Checked.Contains($option.Value)
-      Write-Host $(if ($on) { "$([char]0x25C9) " } else { "$([char]0x25CB) " }) -ForegroundColor $(if ($on) { 'Green' } else { 'DarkGray' }) -NoNewline
+    if ($option.Group -and $option.Group -ne $group) {
+      if ($null -ne $group) { Add-Line '' }
+      Add-Line ('  ' + (Paint accent2 $option.Group.ToUpperInvariant()) + ' ' + (Paint faint ([string] [char] 0x2500 * [Math]::Max(4, 40 - $option.Group.Length))))
+      $group = $option.Group
     }
-    $label = " $($option.Label.PadRight($width)) "
-    if ($focused) { Write-Host $label -ForegroundColor Black -BackgroundColor Cyan -NoNewline }
-    else { Write-Host $label -ForegroundColor White -NoNewline }
-    if ($option.Hint) { Write-Host "  $($option.Hint)" -ForegroundColor $(if ($focused) { 'Gray' } else { 'DarkGray' }) } else { Write-Host '' }
+    $bar = if ($focused) { Paint accent ([string] [char] 0x258C) } else { ' ' }
+    $box = ''
+    if ($null -ne $Checked) {
+      $box = if ($Checked.Contains($option.Value)) { (Paint ok ([string] [char] 0x25C9)) + ' ' } else { (Paint faint ([string] [char] 0x25CB)) + ' ' }
+    }
+    $label = if ($focused) { Paint text " $($option.Label) " -Bold -Back selection } else { Paint text " $($option.Label) " }
+    Add-Line ("  $bar $box$label")
+    if ($option.Hint) {
+      $indent = if ($null -ne $Checked) { '      ' } else { '    ' }
+      $hint = Limit-Text $option.Hint ($width - $indent.Length - 4)
+      Add-Line ("  $bar$indent" + $(if ($focused) { Paint muted $hint } else { Paint faint $hint }))
+    }
   }
-  $detail = $Options[$Index].Detail
-  if ($detail) {
-    Write-Host ''
-    foreach ($part in (Format-Wrap $detail 68)) { Write-Host "  $([char]0x2502) $part" -ForegroundColor Gray }
-  }
-  Write-Host ''
-  Write-Keys $Keys
+  if ($end -lt $Options.Count) { Add-Line ('    ' + (Paint faint ("$([char] 0x2193) " + (T '{0} more' @($Options.Count - $end))))) }
+  if ($detail) { Add-Line ''; Add-Box $detail }
+  Add-Keys $Keys
+  Show-Frame
 }
 
 # One choice. Returns the chosen option's Value, or $null on esc.
@@ -1458,7 +1626,8 @@ function Select-Many([string] $Title, [object[]] $Options, [string[]] $Checked, 
   $marked = [System.Collections.Generic.HashSet[string]]::new([string[]] @($Checked))
   $index = 0
   while ($true) {
-    Show-Menu $Title $Intro $Options $index $marked @("$([char]0x2191)$([char]0x2193)", 'move', 'space', 'mark', 'a', 'all', 'n', 'none', 'enter', 'continue', 'esc', 'back')
+    $count = Paint ok (T '{0} of {1} marked' @($marked.Count, $Options.Count))
+    Show-Menu $Title $Intro $Options $index $marked @("$([char]0x2191)$([char]0x2193)", 'move', 'space', 'mark', 'a', 'all', 'n', 'none', 'enter', 'continue', 'esc', 'back') $count
     switch (Read-MenuKey) {
       'Up' { $index = ($index - 1 + $Options.Count) % $Options.Count }
       'Down' { $index = ($index + 1) % $Options.Count }
@@ -1471,9 +1640,20 @@ function Select-Many([string] $Title, [object[]] $Options, [string[]] $Checked, 
   }
 }
 
+# The header of a page that prints results (check, list, install...), before they print.
+function Show-Page([string] $Crumb) {
+  $was = $script:Crumbs
+  $script:Crumbs = @($Crumb)
+  Clear-Screen
+  Add-Header
+  Show-Frame
+  $script:Crumbs = $was
+}
+
 function Wait-Menu {
   Write-Host ''
-  Write-Host "  $(T 'enter: back to the menu')" -ForegroundColor DarkGray
+  Write-Host ('  ' + (Paint faint ([string] [char] 0x2500 * ((Get-ScreenWidth) - 2))))
+  Write-Host ('  ' + (Paint accent2 'enter' -Bold) + ' ' + (Paint muted (T 'back to the menu')))
   while ((Read-MenuKey) -notin @('Enter', 'Escape')) { }
 }
 
@@ -1500,18 +1680,21 @@ function Get-Role([string] $Name) {
 
 function Get-PresetDetail([string] $Name) {
   $agents = (Get-ModelsManifest)['presets'][$Name]['agents']
-  $parts = foreach ($agent in @($agents.Keys)) {
-    $effort = if ($agents[$agent].effort) { " $($agents[$agent].effort)" } else { '' }
-    "$((Get-Role $agent).label): $($agents[$agent].model)$effort"
-  }
-  return $parts -join ' / '
+  $lines = foreach ($agent in @($agents.Keys)) { Format-ModelRow (Get-Role $agent).label $agents[$agent] }
+  return $lines -join "`n"
+}
+
+# One subagent's model as a colored row: label, model and effort.
+function Format-ModelRow([string] $Label, $Model) {
+  $effort = if ($Model.effort) { Paint faint "$([char] 0x00B7) $($Model.effort)" } else { '' }
+  return (Paint muted $Label.PadRight(20)) + (Paint text $Model.model -Bold) + ' ' + $effort
 }
 
 function Get-AgentIntro {
   $lines = @(T 'Subagents are helpers Claude starts for one job and then closes:')
   foreach ($name in @((Get-DefaultModels).Keys)) {
     $role = Get-Role $name
-    $lines += "- $($role.label): $($role.summary)."
+        $lines += (Paint accent2 "  $([char] 0x2022) ") + (Paint text $role.label) + (Paint muted ": $($role.summary).")
   }
   return , $lines
 }
@@ -1606,18 +1789,20 @@ function Select-Models($Choices) {
 }
 
 function Get-Summary($Choices) {
-  $lines = [System.Collections.Generic.List[string]]::new()
-  $row = { param($label, $value) $lines.Add("$("$(T $label):".PadRight(14)) $value") }
+  $rows = [System.Collections.Generic.List[string]]::new()
+  $row = { param($label, $value) $rows.Add((Paint muted "$(T $label)".PadRight(16)) + (Paint text $value)) }
+  $names = @{ workflow = (T 'Workflow'); themes = (T 'Themes') }
   & $row 'Scope' (Get-ScopeLabel)
   & $row 'Persona' $Choices.persona
   & $row 'Responses' (T $Config.verbosity.variants[$Choices.verbosity].label)
-  & $row 'Components' (($Choices.components | ForEach-Object { $_ -replace '^mcp:', '' }) -join ', ')
+  & $row 'Components' (($Choices.components | ForEach-Object { $n = $_ -replace '^mcp:', ''; if ($names.Contains($n)) { $names[$n] } else { $n } }) -join ', ')
   & $row 'Permissions' $(if ($Choices.permissions -eq 'bypass') { T 'Act without asking' } else { T 'Ask before acting' })
   & $row 'Plugins' (T '{0} of {1}' @($Choices.plugins.Count, $Choices.allPlugins.Count))
   & $row 'Skills' (T '{0} of {1}' @($Choices.skills.Count, $Choices.allSkills.Count))
   & $row 'Models' $(if ($Choices.modelPreset -eq 'custom') { T 'custom' } else { $Choices.modelPreset })
-  foreach ($name in @($Choices.models.Keys)) { $lines.Add("                $($name.PadRight(14)) $($Choices.models[$name].model) $($Choices.models[$name].effort)") }
-  return , $lines.ToArray()
+  foreach ($name in @($Choices.models.Keys)) { $rows.Add((' ' * 16) + (Format-ModelRow (Get-Role $name).label $Choices.models[$name])) }
+  $width = [Math]::Min((Get-ScreenWidth) - 4, 84)
+  return , (Format-BoxLines $rows.ToArray() $width)
 }
 
 # The folder float-ai was started from, offered as the project in the scope step.
@@ -1651,6 +1836,8 @@ function Invoke-Setup {
   $total = 9
   $step = 0
   $choices = $null
+  $script:Crumbs = @(T 'Set up')
+  $script:StepNames = @(foreach ($name in 'Where', 'Persona', 'Responses', 'Components', 'Permissions', 'Plugins', 'Skills', 'Models', 'Summary') { T $name })
   try {
     while ($true) {
       $script:Progress = @(($step + 1), $total)
@@ -1704,10 +1891,12 @@ function Invoke-Setup {
           $choices.plugins = $value; $step++
         }
         6 {
-          $options = @(foreach ($name in (Get-RepoSkillNames)) { New-Option $name $name (Get-SkillDescription $name) }) +
+          $kept = T 'Kept in float-ai'
+          $remote = T 'From their own repositories'
+          $options = @(foreach ($name in (Get-RepoSkillNames)) { New-Option $name $name (Get-SkillDescription $name) '' $kept }) +
             @(foreach ($skill in $Catalog) {
                 $text = if ($script:SkillText.Contains($skill.name)) { $script:SkillText[$skill.name] } else { $skill.description }
-                New-Option $skill.name $skill.name (T '{0} (from its own repository)' @($text))
+                New-Option $skill.name $skill.name $text '' $remote
               })
           $value = Select-Many (T 'Skills') $options $choices.skills @(T 'Instructions Claude loads when a task matches them.')
           if ($null -eq $value) { $step--; continue }
@@ -1724,9 +1913,9 @@ function Invoke-Setup {
           if ($null -eq $value) { $step--; continue }
           if ($value -eq 'cancel') { return }
           $script:Progress = $null
+          Show-Page (T 'Set up')
           Save-Choices $choices
-          Say ''
-          Say (T 'Saved your choices to {0}' @($LocalPath))
+          Ok (T 'Saved your choices to {0}' @($LocalPath))
           if ($value -eq 'install') { Invoke-Install }
           if ($value -eq 'preview') { Invoke-Install -Preview }
           return
@@ -1734,12 +1923,15 @@ function Invoke-Setup {
       }
     }
   }
-  finally { $script:Progress = $null }
+  finally { $script:Progress = $null; $script:Crumbs = @() }
 }
 
 function Invoke-ModelsMenu {
   $choices = Get-CurrentChoices
-  if (-not (Select-Models $choices)) { return }
+  $script:Crumbs = @(T 'Subagent models')
+  try { $chosen = Select-Models $choices } finally { $script:Crumbs = @() }
+  if (-not $chosen) { return }
+  Show-Page (T 'Subagent models')
   $local = Copy-Dict $script:Local
   $local['modelPreset'] = $choices.modelPreset
   if ($choices.modelPreset -eq 'custom') { $local['models'] = $choices.models } else { $local.Remove('models') }
@@ -1750,7 +1942,8 @@ function Invoke-ModelsMenu {
 }
 
 function Invoke-ToolsMenu {
-  Say (T 'Checking versions...')
+  Show-Page (T 'Update tools')
+  Say (Paint muted (T 'Checking versions...'))
   $states = @(foreach ($tool in Get-Tools) { Get-ToolState $tool })
   $options = @(foreach ($state in $states) {
       $how = if ($state.Command) { T 'Runs: {0}' @($state.Command -join ' ') }
@@ -1759,8 +1952,11 @@ function Invoke-ToolsMenu {
       New-Option $state.Name $state.Name (Format-ToolState $state) (T 'Needed by {0}. {1}' @((T $state.Tool.neededBy), $how))
     })
   $checked = @($states | Where-Object { $_.Status -eq 'update' -and $_.Command } | ForEach-Object Name)
-  $chosen = Select-Many (T 'Update tools') $options $checked @(T 'The programs float-ai uses. Marked: the ones with a newer version and an update command.')
+  $script:Crumbs = @(T 'Update tools')
+  try { $chosen = Select-Many (T 'Update tools') $options $checked @(T 'The programs float-ai uses. Marked: the ones with a newer version and an update command.') }
+  finally { $script:Crumbs = @() }
   if ($null -eq $chosen) { return }
+  Show-Page (T 'Update tools')
   if ($chosen.Count -eq 0) { Say (T 'Nothing to update.'); return }
   $failed = Update-Tools $chosen
   if ($failed -gt 0) { Warn (T '{0} tool(s) could not be updated' @($failed)) } else { Say (T 'Done. Restart Claude Code so it uses the new versions.') }
@@ -1784,25 +1980,29 @@ function Confirm-Language {
 
 function Invoke-Menu {
   while ($true) {
+    $setUp = T 'Set up'
+    $keep = T 'Keep up to date'
+    $more = T 'More'
     $options = @(
-      New-Option 'setup' (T 'Set up') (T 'choose where, persona, components, plugins, skills and models, then install')
-      New-Option 'models' (T 'Subagent models') (T 'a preset, or a model and effort per agent')
-      New-Option 'upgrade' (T 'Update float-ai') (T 'get the latest version and reinstall with your choices')
-      New-Option 'tools' (T 'Update tools') (T 'claude, codegraph, engram, git, node: see versions and update them')
-      New-Option 'doctor' (T 'Check') (T 'what differs from your choices')
-      New-Option 'list' (T 'List everything') (T 'what float-ai can install and what is installed')
+      New-Option 'setup' (T 'Set up') (T 'choose where, persona, components, plugins, skills and models, then install') '' $setUp
+      New-Option 'models' (T 'Subagent models') (T 'a preset, or a model and effort per agent') '' $setUp
+      New-Option 'upgrade' (T 'Update float-ai') (T 'get the latest version and reinstall with your choices') '' $keep
+      New-Option 'tools' (T 'Update tools') (T 'claude, codegraph, engram, git, node: see versions and update them') '' $keep
+      New-Option 'doctor' (T 'Check') (T 'what differs from your choices') '' $keep
+      New-Option 'list' (T 'List everything') (T 'what float-ai can install and what is installed') '' $keep
     )
-    if (-not $script:ProjectDir) { $options += New-Option 'export' (T "Save this machine's changes") (T 'copy them into the repository, then review with git diff') }
-    if ($script:ProjectDir) { $options += New-Option 'global' (T 'Switch to global') (T 'work on the setup for every project') }
-    elseif ($StartDir -ne $Root -and -not (Test-HomeFolder $StartDir)) { $options += New-Option 'project' (T 'Switch to this project') (Format-Home $StartDir) }
-    if (-not (Test-Tool 'float-ai')) { $options += New-Option 'link' (T 'Add the float-ai command') (T 'open this menu from any folder by typing float-ai') }
-    $options += New-Option 'language' 'Language / Idioma' $(if ($script:Language -eq 'es') { 'Español' } else { 'English' })
-    $options += New-Option 'quit' (T 'Quit')
+    if (-not $script:ProjectDir) { $options += New-Option 'export' (T "Save this machine's changes") (T 'copy them into the repository, then review with git diff') '' $more }
+    if ($script:ProjectDir) { $options += New-Option 'global' (T 'Switch to global') (T 'work on the setup for every project') '' $more }
+    elseif ($StartDir -ne $Root -and -not (Test-HomeFolder $StartDir)) { $options += New-Option 'project' (T 'Switch to this project') (Format-Home $StartDir) '' $more }
+    if (-not (Test-Tool 'float-ai')) { $options += New-Option 'link' (T 'Add the float-ai command') (T 'open this menu from any folder by typing float-ai') '' $more }
+    $options += New-Option 'language' 'Language / Idioma' $(if ($script:Language -eq 'es') { 'Español' } else { 'English' }) '' $more
+    $options += New-Option 'quit' (T 'Quit') '' '' $more
     $choice = Select-One (T 'What do you want to do?') $options 'setup'
     if ($null -eq $choice -or $choice -eq 'quit') { return }
     if ($choice -eq 'language') { [void] (Select-Language); continue }
     if ($choice -eq 'project') { Set-Scope $StartDir; continue }
     if ($choice -eq 'global') { Set-Scope ''; continue }
+    if ($choice -in @('upgrade', 'doctor', 'export', 'list', 'link')) { Show-Page ($options | Where-Object Value -eq $choice | Select-Object -First 1).Label }
     switch ($choice) {
       'setup' { Invoke-Setup }
       'models' { Invoke-ModelsMenu }
@@ -1834,7 +2034,7 @@ function Invoke-Install([switch] $Preview) {
     Install-Skills
     Install-Mcp
     Install-LinkIfMissing
-    Say $(if ($DryRun) { 'Preview done: nothing was changed.' } else { 'Done. Restart Claude Code so it reads the new settings.' })
+    Done $(if ($DryRun) { 'Preview done: nothing was changed.' } else { 'Done. Restart Claude Code so it reads the new settings.' })
   }
   finally { $script:DryRun = $was }
 }
@@ -1844,7 +2044,7 @@ function Invoke-Install([switch] $Preview) {
 # Pulls the latest float-ai, then installs it with a fresh process, so the new script runs.
 # Returns the exit code: 1 when the pull fails, otherwise the install's.
 function Invoke-Upgrade {
-  Say 'Update float-ai'
+  Section 'Update float-ai'
   Step "git pull --ff-only in $Root"
   if (-not $DryRun) {
     git -C $Root pull --ff-only | Out-Host
@@ -1924,7 +2124,7 @@ function Install-Link {
     }
     return 3
   }
-  Say 'Done. Open a new terminal and run float-ai from any folder (float-ai setup -Project . for one project).'
+  Done 'Done. Open a new terminal and run float-ai from any folder (float-ai setup -Project . for one project).'
   return 0
 }
 
@@ -1933,19 +2133,23 @@ function Install-Link {
 try { if ($Project) { Set-Scope $Project } }
 catch { Write-Host $_.Exception.Message -ForegroundColor Red; exit 1 }
 
-# The menus draw with box and bullet characters; the console is put back as it was on exit.
+# Output draws with box, bullet and check characters; the console is put back as it was on exit.
 $OutputEncodingWas = [Console]::OutputEncoding
-if ($Command -in @('', 'setup', 'models')) { [Console]::OutputEncoding = [Text.UTF8Encoding]::new($false) }
+[Console]::OutputEncoding = [Text.UTF8Encoding]::new($false)
+# The menus hide the cursor while they are on screen.
+$Interactive = $Command -in @('', 'setup', 'models') -and -not $script:Scripted -and -not [Console]::IsOutputRedirected
+if ($Interactive) { [Console]::Out.Write("$Esc[?25l") }
 
 try {
   switch ($Command) {
     '' {
       if ([Console]::IsInputRedirected -and -not $script:Scripted) { Say 'The menu needs a terminal. Run ./float.ps1 install, doctor, export or list instead.'; exit 2 }
+      Clear-Screen
       Confirm-Language
       Invoke-Menu
     }
-    'setup' { Confirm-Language; Invoke-Setup }
-    'models' { Confirm-Language; Invoke-ModelsMenu }
+    'setup' { Clear-Screen; Confirm-Language; Invoke-Setup }
+    'models' { Clear-Screen; Confirm-Language; Invoke-ModelsMenu }
     'install' { Invoke-Install }
     'export' { Export-All }
     'doctor' { Test-All; exit ([int]($script:Drift -gt 0)) }
@@ -1957,6 +2161,7 @@ try {
   }
 }
 finally {
+  if ($Interactive) { [Console]::Out.Write("$Esc[?25h") }
   [Console]::OutputEncoding = $OutputEncodingWas
   foreach ($dir in $script:Checkouts.Values) { Remove-Item -LiteralPath $dir -Recurse -Force -ErrorAction SilentlyContinue }
 }

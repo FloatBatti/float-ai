@@ -12,7 +12,6 @@
     "none": "ninguno",
     "continue": "seguir",
     "space": "espacio",
-    "enter: back to the menu": "enter: volver al menú",
     "Subagents are helpers Claude starts for one job and then closes:": "Los subagentes son ayudantes que Claude abre para una tarea y después cierra:",
     "Explorer": "Explorador",
     "Worker": "Trabajador",
@@ -162,7 +161,16 @@
     "Updated. Quit and reopen float-ai so the new version runs: this menu is still running the old one.": "Actualizado. Sal y vuelve a abrir float-ai para que corra la versión nueva: este menú sigue corriendo la anterior.",
     "Language / Idioma": "Idioma / Language",
     "the language of these menus": "el idioma de estos menús",
-    "No persona": "Sin persona"
+    "No persona": "Sin persona",
+    "Your Claude Code setup, on any machine.": "Tu configuración de Claude Code, en cualquier máquina.",
+    "{0} more": "{0} más",
+    "{0} of {1} marked": "{0} de {1} marcados",
+    "back to the menu": "volver al menú",
+    "Where": "Dónde",
+    "Keep up to date": "Mantener al día",
+    "More": "Más",
+    "Kept in float-ai": "Mantenidas en float-ai",
+    "From their own repositories": "Desde su propio repositorio"
   },
   "skills": {
     "anatomy": "Figuras SVG isométricas e interactivas que explican ideas técnicas",
