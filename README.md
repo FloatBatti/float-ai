@@ -89,12 +89,31 @@ This repository is also my own setup: fork it to change the defaults, the catalo
 | `install.ps1`, `install.sh`, `install.cmd` | The one-step installers |
 | `mods/` | A plugin marketplace with the mods made here, such as `inventory` |
 | `locales/` | Menu translations: `es.json` maps each English text to Spanish |
+| `tests/` | The Pester tests for `float.ps1`, and `Compare-Output.ps1` |
 | `float.json` | Which files and settings float-ai manages, and the descriptions the menu shows |
 | `float.local.json` | Your choices from the menu. Not committed |
 
 Settings are merged, not replaced: float-ai only touches the keys listed in `float.json`, and keeps plugins and marketplaces the machine has beyond the repository's. Paths are stored as `{{HOME}}` and `{{WORKSPACE}}`, so the repository works under any user name and folder.
 
 float-ai does not manage credentials, logins, session history, or the contents of a project's `settings.local.json` beyond what is described above.
+
+## Tests
+
+The tests run `float.ps1` in a sandbox: a copy of the repository, a fake Claude Code home and a stand-in for the `claude` command, with a local git repository as the source of a catalog skill. They never use the network or touch your own setup. They need [Pester](https://pester.dev) 5.5 or newer:
+
+```powershell
+Install-Module Pester -Scope CurrentUser -MinimumVersion 5.5.0
+```
+
+```powershell
+Invoke-Pester tests
+```
+
+To check that a change leaves the existing commands as they were, `tests/Compare-Output.ps1` runs them at a base commit and in your working tree, each in its own sandbox, and prints what differs. It exits 1 when something does:
+
+```powershell
+./tests/Compare-Output.ps1 -Base main
+```
 
 ## License
 

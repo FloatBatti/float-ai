@@ -1,0 +1,283 @@
+#Requires -Version 7.5
+#Requires -Modules @{ ModuleName = 'Pester'; ModuleVersion = '5.5.0' }
+# Tests for float.ps1. Each block runs the script in a fresh pwsh against a sandbox:
+# a copy of the repository, a fake Claude Code home and a claude shim (see TestHelpers.ps1).
+# Run them with: Invoke-Pester tests
+
+BeforeAll {
+  . (Join-Path $PSScriptRoot 'TestHelpers.ps1')
+  $script:Arrow = [string] [char] 0x2192
+  $script:Check = [string] [char] 0x2713
+}
+
+Describe 'install and doctor, global scope' {
+  BeforeAll {
+    $sb = New-FloatSandbox (Join-Path $TestDrive 'global')
+    $install = Invoke-Float $sb @('install', '-SkipPlugins')
+  }
+
+  It 'installs without errors' {
+    $install.ExitCode | Should -Be 0
+  }
+
+  It 'copies the files under claude/ into the Claude Code home' {
+    Join-Path $sb.Home 'CLAUDE.md' | Should -Exist
+    Join-Path $sb.Home 'skills/judgment-day/SKILL.md' | Should -Exist
+  }
+
+  It 'installs a catalog skill at its pinned commit, with its source marker' {
+    $marker = Read-TestJson (Join-Path $sb.Home 'skills/demo/.float-source.json')
+    $marker['ref'] | Should -Be $sb.Refs[0]
+    Get-Content -Raw (Join-Path $sb.Home 'skills/demo/SKILL.md') | Should -Match 'Version A'
+  }
+
+  It 'adds the MCP servers through claude mcp add-json' {
+    Get-Content $sb.Log | Should -Contain 'mcp add-json engram {"args":["mcp","--tools=agent"],"command":"engram"} --scope user'
+    (Read-TestJson (Join-Path $sb.Home '.claude.json'))['mcpServers'].Keys | Should -Contain 'codegraph'
+  }
+
+  It 'leaves nothing for doctor to report' {
+    (Invoke-Float $sb @('doctor', '-Offline')).ExitCode | Should -Be 0
+  }
+
+  It 'changes nothing when it runs again' {
+    $again = Invoke-Float $sb @('install', '-SkipPlugins')
+    $again.ExitCode | Should -Be 0
+    $again.Text | Should -Not -Match ([regex]::Escape($Arrow))
+  }
+
+  It 'makes doctor report a file edited by hand, and exit 1' {
+    Add-Content -LiteralPath (Join-Path $sb.Home 'CLAUDE.md') -Value 'edited by hand'
+    $doctor = Invoke-Float $sb @('doctor', '-Offline')
+    $doctor.ExitCode | Should -Be 1
+    $doctor.Text | Should -Match 'CLAUDE\.md'
+  }
+
+  It 'puts the edited file back, with a backup' {
+    (Invoke-Float $sb @('install', '-SkipPlugins')).ExitCode | Should -Be 0
+    Get-Content -Raw (Join-Path $sb.Home 'CLAUDE.md') | Should -Not -Match 'edited by hand'
+    @(Get-ChildItem -Recurse -Filter 'CLAUDE.md' (Join-Path $sb.Home 'backups')) | Where-Object { (Get-Content -Raw $_.FullName) -match 'edited by hand' } | Should -Not -BeNullOrEmpty
+    (Invoke-Float $sb @('doctor', '-Offline')).ExitCode | Should -Be 0
+  }
+}
+
+Describe 'install -DryRun' {
+  It 'shows the changes and makes none' {
+    $sb = New-FloatSandbox (Join-Path $TestDrive 'dry')
+    $run = Invoke-Float $sb @('install', '-DryRun', '-SkipPlugins')
+    $run.ExitCode | Should -Be 0
+    $run.Text | Should -Match 'would install skill demo'
+    Join-Path $sb.Home 'CLAUDE.md' | Should -Not -Exist
+    $sb.Log | Should -Not -Exist
+  }
+}
+
+Describe 'project scope' {
+  BeforeAll {
+    $sb = New-FloatSandbox (Join-Path $TestDrive 'project')
+    $project = Join-Path $TestDrive 'project/app'
+    New-Item -ItemType Directory -Force -Path $project | Out-Null
+    Invoke-TestGit $project @('init', '-q') | Out-Null
+    $install = Invoke-Float $sb @('install', '-SkipPlugins', '-Project', $project)
+  }
+
+  It 'installs into the project and leaves the global setup alone' {
+    $install.ExitCode | Should -Be 0
+    Join-Path $project '.claude/skills/demo/SKILL.md' | Should -Exist
+    Join-Path $sb.Home 'CLAUDE.md' | Should -Not -Exist
+  }
+
+  It 'writes the MCP servers to the project .mcp.json, without calling claude' {
+    (Read-TestJson (Join-Path $project '.mcp.json'))['mcpServers'].Keys | Should -Contain 'engram'
+    $sb.Log | Should -Not -Exist
+  }
+
+  It 'keeps the machine-only files out of git' {
+    foreach ($file in '.claude/settings.local.json', '.claude/float.local.json') {
+      & git -C $project check-ignore -q --no-index $file
+      $LASTEXITCODE | Should -Be 0 -Because "$file must be ignored"
+    }
+  }
+
+  It 'refuses the home folder as a project' {
+    $run = Invoke-Float $sb @('install', '-SkipPlugins', '-Project', (Split-Path -Parent $sb.Home))
+    $run.ExitCode | Should -Not -Be 0
+    $run.Text | Should -Match 'home folder'
+  }
+}
+
+Describe 'skills: updates kept per machine' {
+  BeforeAll {
+    $sb = New-FloatSandbox (Join-Path $TestDrive 'skills')
+    $manifest = Join-Path $sb.Repo 'manifest/skills.json'
+    $local = Join-Path $sb.Repo 'float.local.json'
+    $A, $B, $C = $sb.Refs
+  }
+
+  It 'shows a selected skill that is not installed yet' {
+    $run = Invoke-Float $sb @('skills')
+    $run.ExitCode | Should -Be 0
+    $run.Text | Should -Match 'demo\s+not installed'
+  }
+
+  It 'installs the newest commit and keeps it in float.local.json, not in the manifest' {
+    $before = Get-FileHash $manifest
+    $run = Invoke-Float $sb @('skills', 'demo')
+    $run.ExitCode | Should -Be 0
+    (Read-TestJson (Join-Path $sb.Home 'skills/demo/.float-source.json'))['ref'] | Should -Be $C
+    $pin = (Read-TestJson $local)['skillRefs']['demo']
+    $pin['ref'] | Should -Be $C
+    $pin['base'] | Should -Be $A
+    (Get-FileHash $manifest).Hash | Should -Be $before.Hash
+  }
+
+  It 'is honored by install, doctor and the skills view' {
+    (Invoke-Float $sb @('install', '-DryRun', '-SkipPlugins')).Text | Should -Not -Match 'would install skill demo'
+    (Invoke-Float $sb @('doctor', '-Offline')).Text | Should -Not -Match 'skill demo: outdated'
+    (Invoke-Float $sb @('skills')).Text | Should -Match 'the latest \(updated on this machine\)'
+  }
+
+  It 'gives way when float-ai pins another commit, and can keep the newer one' {
+    Set-SkillPin $sb $B
+    (Invoke-Float $sb @('skills')).Text | Should -Match 'the latest, but install would change it to'
+    (Invoke-Float $sb @('install', '-DryRun', '-SkipPlugins')).Text | Should -Match 'would install skill demo'
+    (Invoke-Float $sb @('skills', 'demo')).ExitCode | Should -Be 0
+    $pin = (Read-TestJson $local)['skillRefs']['demo']
+    $pin['ref'] | Should -Be $C
+    $pin['base'] | Should -Be $B
+    (Invoke-Float $sb @('install', '-DryRun', '-SkipPlugins')).Text | Should -Not -Match 'would install skill demo'
+  }
+
+  It 'saves the pin under the catalog name, whatever the case typed' {
+    Set-SkillPin $sb $A
+    Write-TestJson $local ([ordered]@{ skillRefs = [ordered]@{ Demo = [ordered]@{ ref = $C; base = $A } } })
+    (Invoke-Float $sb @('skills', 'DEMO')).ExitCode | Should -Be 0
+    @((Read-TestJson $local)['skillRefs'].Keys) | Should -Be @('demo')
+  }
+
+  It 'survives a hand-broken skillRefs' {
+    Write-TestJson $local ([ordered]@{ skillRefs = 'oops' })
+    (Invoke-Float $sb @('skills', 'demo')).ExitCode | Should -Be 0
+    (Read-TestJson $local)['skillRefs']['demo']['ref'] | Should -Be $C
+  }
+
+  It 'ignores a pin that is not a commit id' {
+    Write-TestJson $local ([ordered]@{ skillRefs = [ordered]@{ demo = [ordered]@{ ref = 'main'; base = $A } } })
+    (Invoke-Float $sb @('install', '-DryRun', '-SkipPlugins')).ExitCode | Should -Be 0
+    (Invoke-Float $sb @('list', '-Offline')).ExitCode | Should -Be 0
+  }
+
+  It 'fails for a skill the catalog does not have' {
+    $run = Invoke-Float $sb @('skills', 'nope')
+    $run.ExitCode | Should -Be 1
+    $run.Text | Should -Match 'not a skill in manifest/skills.json'
+  }
+
+  It 'keeps a project''s update in the project, out of git' {
+    $project = Join-Path $TestDrive 'skills/app'
+    New-Item -ItemType Directory -Force -Path $project | Out-Null
+    Invoke-TestGit $project @('init', '-q') | Out-Null
+    Remove-Item -LiteralPath $local
+    (Invoke-Float $sb @('skills', 'demo', '-Project', $project)).ExitCode | Should -Be 0
+    (Read-TestJson (Join-Path $project '.claude/float.local.json'))['skillRefs']['demo']['ref'] | Should -Be $C
+    & git -C $project check-ignore -q --no-index '.claude/float.local.json'
+    $LASTEXITCODE | Should -Be 0
+    $local | Should -Not -Exist
+  }
+}
+
+Describe 'menus fit the window' {
+  BeforeAll {
+    $sb = New-FloatSandbox (Join-Path $TestDrive 'menus')
+    # Enough plugins for the plugins step to scroll; setup only lists them.
+    $settingsPath = Join-Path $sb.Repo 'manifest/settings.json'
+    $settings = Read-TestJson $settingsPath
+    foreach ($n in 1..16) { $settings['enabledPlugins']["plugin-$n@market-$n"] = $true }
+    Write-TestJson $settingsPath $settings
+    # Through setup: the first steps, then down every list, then back out.
+    $walk = Join-Keys @('Enter', 3, 'Down', 12, 'Enter', 'Down', 12, 'Enter', 'Down', 30, 'Enter', 'Down', 15, 'Escape', 12)
+  }
+
+  It 'keeps every setup screen within <lines> lines and <columns> columns (<language>)' -TestCases @(
+    @{ lines = 24; columns = 80; language = 'en' }
+    @{ lines = 24; columns = 80; language = 'es' }
+    @{ lines = 24; columns = 40; language = 'es' }
+    @{ lines = 20; columns = 50; language = 'en' }
+    @{ lines = 30; columns = 100; language = 'es' }
+  ) {
+    $run = Invoke-Float $sb -Environment @{ FLOAT_KEYS = $walk; FLOAT_LINES = "$lines"; FLOAT_COLUMNS = "$columns"; FLOAT_LANG = $language }
+    $run.ExitCode | Should -Be 0 -Because $run.Text
+    $frames = Get-MenuFrames $run.Text
+    $frames.Count | Should -BeGreaterThan 40
+    foreach ($frame in $frames) {
+      $frame.Count | Should -BeLessOrEqual ($lines - 1) -Because ($frame -join "`n")
+      ($frame | Measure-Object -Property Length -Maximum).Maximum | Should -BeLessOrEqual $columns -Because ($frame -join "`n")
+    }
+  }
+
+  It 'shows most of the main menu in 24 lines and all of it, with the logo, in 30' {
+    $short = Get-MenuFrames (Invoke-Float $sb -Environment @{ FLOAT_KEYS = 'Escape'; FLOAT_LINES = '24'; FLOAT_COLUMNS = '80' }).Text
+    $short[0].Count | Should -BeLessOrEqual 23
+    ($short[0] -join "`n") | Should -Match 'Update skills'
+    $tall = Get-MenuFrames (Invoke-Float $sb -Environment @{ FLOAT_KEYS = 'Escape'; FLOAT_LINES = '30'; FLOAT_COLUMNS = '100' }).Text
+    ($tall[0] -join "`n") | Should -Match ([regex]::Escape([string] [char] 0x250C))
+    ($tall[0] -join "`n") | Should -Match 'Quit'
+    ($tall[0] -join "`n") | Should -Not -Match '\d+ more'
+  }
+
+  It 'speaks Spanish with FLOAT_LANG=es' {
+    (Invoke-Float $sb -Environment @{ FLOAT_KEYS = 'Escape'; FLOAT_LANG = 'es' }).Text | Should -Match 'Qué quieres hacer'
+  }
+
+  It 'saves setup choices and keeps the language and skill updates already saved' {
+    $local = Join-Path $sb.Repo 'float.local.json'
+    Write-TestJson $local ([ordered]@{ language = 'es'; skillRefs = [ordered]@{ demo = [ordered]@{ ref = $sb.Refs[2]; base = $sb.Refs[0] } } })
+    # Setup, through its eight steps, then "Save only" on the summary.
+    $keys = Join-Keys @('Enter', 9, 'Down', 2, 'Enter', 'Enter', 'Escape', 2)
+    $run = Invoke-Float $sb -Environment @{ FLOAT_KEYS = $keys; FLOAT_LINES = '40'; FLOAT_COLUMNS = '100' }
+    $run.Text | Should -Match 'Saved your choices'
+    $saved = Read-TestJson $local
+    @($saved.Keys) | Should -Contain 'persona'
+    @($saved.Keys) | Should -Contain 'skills'
+    $saved['language'] | Should -Be 'es'
+    $saved['skillRefs']['demo']['ref'] | Should -Be $sb.Refs[2]
+  }
+}
+
+Describe 'setup with no plugins listed' {
+  It 'passes over the plugins step, going forward and back' {
+    $sb = New-FloatSandbox (Join-Path $TestDrive 'noplugins')
+    # Forward to the skills step, back once (to permissions, past the empty plugins step), then out.
+    $keys = Join-Keys @('Enter', 6, 'Escape', 'Escape', 8)
+    $run = Invoke-Float $sb -Environment @{ FLOAT_KEYS = $keys; FLOAT_LINES = '40'; FLOAT_COLUMNS = '100' }
+    $run.ExitCode | Should -Be 0 -Because $run.Text
+    $titles = @(foreach ($frame in (Get-MenuFrames $run.Text)) { $frame | Where-Object { $_ -match 'Step \d of 9' } | Select-Object -First 1 })
+    ($titles -join "`n") | Should -Not -Match 'Step 6 of 9'
+    ($titles -join "`n") | Should -Match 'Step 7 of 9'
+    $titles[6] | Should -Match 'Step 5 of 9'
+  }
+}
+
+Describe 'other commands' {
+  BeforeAll { $sb = New-FloatSandbox (Join-Path $TestDrive 'commands') }
+
+  It 'lists the catalog' {
+    $run = Invoke-Float $sb @('list', '-Offline')
+    $run.ExitCode | Should -Be 0
+    $run.Text | Should -Match 'demo\s+missing'
+  }
+
+  It 'shows the tools' {
+    (Invoke-Float $sb @('tools', '-Offline')).ExitCode | Should -Be 0
+  }
+
+  It 'rejects an unknown command' {
+    (Invoke-Float $sb @('nope')).ExitCode | Should -Not -Be 0
+  }
+
+  It 'writes the float-ai command, and exits 3 when its folder is not on PATH' {
+    (Invoke-Float $sb @('link')).ExitCode | Should -Be 3
+    $name = if ($IsWindows) { 'float-ai.cmd' } else { 'float-ai' }
+    Join-Path $sb.Bin $name | Should -Exist
+  }
+}
