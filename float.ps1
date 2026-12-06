@@ -183,10 +183,12 @@ function Limit-Text([string] $Text, [int] $Width) {
 # ------------------------------------------------------------------ output
 
 # The secret values Resolve-Mcp filled in this run, raw and as JSON writes them: whatever
-# shows or logs install's output masks them first.
+# shows or logs install's output masks them first. Export marks every env and header value as a
+# secret, flags and ports included; a value shorter than 8 characters is no key or token, and
+# masking it would hide every "1" or "true" in the output.
 $script:Secrets = [System.Collections.Generic.List[string]]::new()
 function Add-Secret([string] $Value) {
-  if (-not $Value) { return }
+  if ($Value.Length -lt 8) { return }
   foreach ($form in @($Value, (ConvertTo-Json -InputObject $Value -Compress).Trim('"'))) { if ($form -and -not $script:Secrets.Contains($form)) { $script:Secrets.Add($form) } }
 }
 function Hide-Secrets([string] $Text) {
@@ -262,7 +264,8 @@ function Enter-LiveSection([string] $Text) {
 # a change in the current section; -Warning keeps the text for the summary.
 function Add-LiveLog([string] $Line, [string] $Plain, [switch] $Step, [string] $Warning = '') {
   $live = $script:Live
-  $Line = Hide-Secrets $Line; $Plain = Hide-Secrets $Plain; $Warning = Hide-Secrets $Warning
+  # $Line is already painted, from text its caller masked: masking it again could cut a color code.
+  $Plain = Hide-Secrets $Plain; $Warning = Hide-Secrets $Warning
   $live.Lines.Add($Line)
   $live.Plain.Add($Plain)
   if ($Step -and $live.Current) { $live.Current.Steps++ }
@@ -338,7 +341,7 @@ function Invoke-LiveNative([string] $File, [string[]] $Arguments, [string] $Stdi
   } else { @(& $run $File $Arguments $Stdin $where) }
   $code = 1
   foreach ($line in $lines) {
-    $text = "$line"
+    $text = Hide-Secrets "$line"
     if ($text -match '^float-ai-exit:(-?\d+)$') { $code = [int] $Matches[1]; continue }
     if ($text.Trim()) { Add-LiveLog (Paint faint $text) "   $text" }
   }

@@ -405,7 +405,7 @@ Describe 'the console: header, update stars, live install and its summary' {
     ($summary -replace "[\s$([char] 0x2502)]", '') | Should -Match ([regex]::Escape('Fulllog:') + '.+' + [regex]::Escape((Join-Path 'home' '.claude') + [IO.Path]::DirectorySeparatorChar + 'float-ai-install.log'))
   }
 
-  It 'never shows or logs an MCP secret it fills in, and keeps the log in the Claude folder (live: <live>)' -TestCases @(
+  It 'never shows or logs an MCP secret it fills in, keeps short values and colors intact, and keeps the log in the Claude folder (live: <live>)' -TestCases @(
     @{ live = $true }
     @{ live = $false }
   ) {
@@ -415,18 +415,24 @@ Describe 'the console: header, update stars, live install and its summary' {
     # so install adds it again through claude with the secret filled in.
     $mcpFile = Join-Path $sb2.Repo 'manifest/mcp.json'
     $mcp = Read-TestJson $mcpFile
-    $mcp['mcpServers']['vault'] = [ordered]@{ command = 'vault'; args = @('serve', '--v2'); env = [ordered]@{ TOKEN = '{{SECRET}}' } }
+    $mcp['mcpServers']['vault'] = [ordered]@{ command = 'vault'; args = @('serve', '--v2'); env = [ordered]@{ TOKEN = '{{SECRET}}'; DEBUG = '{{SECRET}}' } }
     Write-TestJson $mcpFile $mcp
-    Write-TestJson (Join-Path $sb2.Home '.claude.json') ([ordered]@{ mcpServers = [ordered]@{ vault = [ordered]@{ command = 'vault'; args = @('serve'); env = [ordered]@{ TOKEN = $value } } } })
-    $environment = if ($live) { @{ FLOAT_LIVE = '1'; FLOAT_COLUMNS = '100'; FLOAT_LINES = '40' } } else { @{ FLOAT_PLAIN = '1' } }
+    Write-TestJson (Join-Path $sb2.Home '.claude.json') ([ordered]@{ mcpServers = [ordered]@{ vault = [ordered]@{ command = 'vault'; args = @('serve'); env = [ordered]@{ TOKEN = $value; DEBUG = '1' } } } })
+    $environment = if ($live) { @{ FLOAT_LIVE = '1'; FLOAT_COLUMNS = '100'; FLOAT_LINES = '40'; FLOAT_COLOR = '1' } } else { @{ FLOAT_PLAIN = '1'; FLOAT_COLOR = '1' } }
     $run = Invoke-Float $sb2 @('install', '-SkipPlugins') -Environment $environment
     $run.ExitCode | Should -Be 0 -Because $run.Text
     # The server did get its secret.
     (Read-TestJson (Join-Path $sb2.Home '.claude.json'))['mcpServers']['vault']['env']['TOKEN'] | Should -Be $value
     $run.Text | Should -Match 'mcp add-json vault'
     $run.Text | Should -Not -Match ([regex]::Escape($value))
+    # A short value (a flag, a port) is no credential: it stays as it is, and so do the colors around it.
+    # The live screen cuts the long add-json line, so there the full line is read from the log.
+    $log = Join-Path $sb2.Home 'float-ai-install.log'
+    $full = if ($live) { [IO.File]::ReadAllText($log) } else { $run.Text }
+    $full | Should -Match ([regex]::Escape('"DEBUG":"1"'))
+    $full | Should -Match '--scope user'
+    $run.Text | Should -Not -Match '\[\d+;2;'
     if ($live) {
-      $log = Join-Path $sb2.Home 'float-ai-install.log'
       Test-Path -LiteralPath $log | Should -BeTrue
       [IO.File]::ReadAllText($log) | Should -Match 'mcp add-json vault'
       [IO.File]::ReadAllText($log) | Should -Not -Match ([regex]::Escape($value))
