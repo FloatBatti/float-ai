@@ -1,7 +1,6 @@
 {
   "comment": "Spanish for the float-ai menus. Keys are the English text; a missing key shows the English.",
   "strings": {
-    "Claude Code setup": "configuración de Claude Code",
     "project: {0}": "proyecto: {0}",
     "Step {0} of {1}": "Paso {0} de {1}",
     "move": "mover",
@@ -104,7 +103,6 @@
     "from {0}": "de {0}",
     "Extensions for Claude Code. Mods change its interface, such as /inventory.": "Extensiones para Claude Code. Los mods cambian su interfaz, como /inventory.",
     "Instructions Claude loads when a task matches them.": "Instrucciones que Claude carga cuando una tarea coincide con ellas.",
-    "{0} (from its own repository)": "{0} (desde su propio repositorio)",
     "Summary": "Resumen",
     "Install now": "Instalar ahora",
     "save these choices and apply them": "guardar estas elecciones y aplicarlas",
@@ -170,7 +168,7 @@
     "Keep up to date": "Mantener al día",
     "More": "Más",
     "Kept in float-ai": "Mantenidas en float-ai",
-    "From their own repositories": "Desde su propio repositorio"
+    "From their own repositories": "Desde sus propios repositorios"
   },
   "skills": {
     "anatomy": "Figuras SVG isométricas e interactivas que explican ideas técnicas",

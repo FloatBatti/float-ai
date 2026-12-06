@@ -125,18 +125,20 @@ function Paint-Gradient([string] $Text) {
 
 function Get-VisibleLength([string] $Text) { return ($Text -replace "$Esc\[[0-9;]*m", '').Length }
 
+# The window's size: FLOAT_COLUMNS and FLOAT_LINES (for tests) win, then the real size.
+# 100 columns and 40 rows only when the size is unknown.
 function Get-ScreenWidth {
   $width = 0
-  try { $width = [Console]::WindowWidth } catch { }
-  if ($width -lt 40) { $width = 100 }
-  return [Math]::Min($width - 2, 108)
+  if (-not [int]::TryParse([string] $env:FLOAT_COLUMNS, [ref] $width)) { try { $width = [Console]::WindowWidth } catch { $width = 0 } }
+  if ($width -le 0) { $width = 100 }
+  return [Math]::Min([Math]::Max($width, 20) - 2, 108)
 }
 
 function Get-ScreenHeight {
   $height = 0
-  try { $height = [Console]::WindowHeight } catch { }
-  if ($height -lt 16) { $height = 40 }
-  return $height
+  if (-not [int]::TryParse([string] $env:FLOAT_LINES, [ref] $height)) { try { $height = [Console]::WindowHeight } catch { $height = 0 } }
+  if ($height -le 0) { $height = 40 }
+  return [Math]::Max($height, 10)
 }
 
 # $Text cut to $Width visible characters, ending in an ellipsis when cut.
@@ -1384,7 +1386,6 @@ function Test-All {
     if (Test-PluginInstalled $id) { Ok $id } else { Drift-Note "not installed: $id" }
   }
 
-  Say ''
   if ($script:Drift -eq 0) { Done 'In sync.' } else { Write-Host ''; Write-Host ('  ' + (Paint warn "$($script:Drift) difference(s)." -Bold) + ' ' + (Paint muted "'install' brings the machine to the repo; 'export' brings the repo to the machine.")) }
 }
 
@@ -1449,9 +1450,18 @@ function Show-Frame {
   $text = $script:Frame.ToString()
   [void] $script:Frame.Clear()
   if ($script:Scripted -or [Console]::IsOutputRedirected) { [Console]::Out.Write($text); return }
-  # Home, draw over the old screen line by line, then clear what is left below.
-  $lines = $text -split "`r?`n"
-  [Console]::Out.Write("$Esc[H" + (($lines | ForEach-Object { "$_$Esc[K" }) -join "`n") + "$Esc[J")
+  # Hide the cursor, home, draw over the old screen line by line, then clear what is left below.
+  # At most one line less than the window holds: a taller frame would scroll at every key.
+  $lines = @($text -split "`r?`n")
+  $limit = (Get-ScreenHeight) - 1
+  if ($lines.Count - 1 -gt $limit) { $lines = @($lines[0..($limit - 1)]) + '' }
+  [Console]::Out.Write("$Esc[?25l$Esc[H" + (($lines | ForEach-Object { "$_$Esc[K" }) -join "`n") + "$Esc[J")
+}
+
+# The cursor again, before results print or a program asks something (Show-Frame hides it).
+function Show-Cursor {
+  if ($script:Scripted -or [Console]::IsOutputRedirected) { return }
+  [Console]::Out.Write("$Esc[?25h")
 }
 
 function Clear-Screen {
@@ -1465,24 +1475,43 @@ $Logo = @(
   '└  ┴─┘└─┘┴ ┴ ┴   ┴ ┴┴'
 )
 
-function Get-ScopeBadge {
-  if ($script:ProjectDir) { return Paint warn ("$([char] 0x25CF) " + (T 'project: {0}' @(Split-Path -Leaf $script:ProjectDir))) }
-  return Paint faint ("$([char] 0x25CF) " + (T 'global (every project)'))
+# The scope, shown at the right of the header, cut to $Width visible characters (0: whole).
+function Get-ScopeBadge([int] $Width = 0) {
+  $dot = "$([char] 0x25CF) "
+  $name, $text = if ($script:ProjectDir) { 'warn', (T 'project: {0}' @(Split-Path -Leaf $script:ProjectDir)) } else { 'faint', (T 'global (every project)') }
+  if ($Width -gt 0) { $text = Limit-Text $text ([Math]::Max(1, $Width - $dot.Length)) }
+  return Paint $name ($dot + $text)
 }
 
-function Add-Header {
+# The header: the logo on the main menu, else one line with where the screen sits.
+# -Compact draws the one-line header on the main menu too, for short windows.
+# The scope and the crumbs are cut so the line fits the window.
+function Add-Header([switch] $Compact) {
   $width = Get-ScreenWidth
-  $badge = Get-ScopeBadge
   Add-Line ''
-  if ($script:Crumbs.Count -eq 0) {
+  if ($script:Crumbs.Count -eq 0 -and -not $Compact) {
     foreach ($line in $Logo) { Add-Line ('   ' + (Paint-Gradient $line)) }
     Add-Line ''
-    $tag = Paint muted (T 'Your Claude Code setup, on any machine.')
+    $room = $width - 3 - 2
+    $tagText = T 'Your Claude Code setup, on any machine.'
+    $badge = Get-ScopeBadge ([Math]::Min([Math]::Max(12, $room - $tagText.Length), [Math]::Max(3, $room - 1)))
+    $tag = Paint muted (Limit-Text $tagText ([Math]::Max(1, $room - (Get-VisibleLength $badge))))
     $gap = [Math]::Max(2, $width - 3 - (Get-VisibleLength $tag) - (Get-VisibleLength $badge))
     Add-Line ('   ' + $tag + (' ' * $gap) + $badge)
   } else {
+    $room = $width - 2 - 2
     $left = (Paint accent ([string] [char] 0x25C6)) + ' ' + (Paint text 'float-ai' -Bold)
-    foreach ($crumb in $script:Crumbs) { $left += (Paint faint "  $([char] 0x203A)  ") + (Paint muted $crumb) }
+    $sep = "  $([char] 0x203A)  "
+    $crumbs = @($script:Crumbs)
+    $crumbsLength = 0
+    foreach ($crumb in $crumbs) { $crumbsLength += $sep.Length + $crumb.Length }
+    # The scope gets what the crumbs leave (at least 12), the crumbs share what the scope leaves.
+    $free = $room - (Get-VisibleLength $left)
+    $badge = Get-ScopeBadge ([Math]::Max(3, [Math]::Min([Math]::Max(12, $free - $crumbsLength), $free - $crumbs.Count * ($sep.Length + 1))))
+    if ($crumbs.Count) {
+      $each = [int] [Math]::Floor(($free - (Get-VisibleLength $badge)) / $crumbs.Count) - $sep.Length
+      if ($each -ge 1) { foreach ($crumb in $crumbs) { $left += (Paint faint $sep) + (Paint muted (Limit-Text $crumb $each)) } }
+    }
     $gap = [Math]::Max(2, $width - 2 - (Get-VisibleLength $left) - (Get-VisibleLength $badge))
     Add-Line ('  ' + $left + (' ' * $gap) + $badge)
   }
@@ -1504,11 +1533,19 @@ function Add-Progress {
   $line = $parts -join '   '
   Add-Line ''
   if ((Get-VisibleLength $line) -le $width - 2) { Add-Line "  $line"; return }
-  $bar = 28
-  $filled = [int] [Math]::Round($bar * $done / $total)
   $current = if ($done - 1 -lt $names.Count) { $names[$done - 1] } else { '' }
+  $step = T 'Step {0} of {1}' @($done, $total)
+  $sep = "  $([char] 0x00B7)  "
+  # The bar takes what the text leaves, up to 28; in a narrow window only the text, cut to fit.
+  $bar = [Math]::Min(28, $width - 2 - 2 - $step.Length - $sep.Length - $current.Length)
+  if ($bar -lt 6) {
+    $text = Limit-Text "$step$sep$current" ($width - 2)
+    Add-Line ('  ' + (Paint muted $text))
+    return
+  }
+  $filled = [int] [Math]::Round($bar * $done / $total)
   Add-Line ('  ' + (Paint accent ([string] [char] 0x2501 * $filled)) + (Paint faint ([string] [char] 0x2501 * ($bar - $filled))) + '  ' +
-    (Paint muted (T 'Step {0} of {1}' @($done, $total))) + (Paint faint "  $([char] 0x00B7)  ") + (Paint text $current -Bold))
+    (Paint muted $step) + (Paint faint $sep) + (Paint text $current -Bold))
 }
 
 # Lines inside a rounded box, $Width wide. Lines may carry color; each is padded by its visible length.
@@ -1518,7 +1555,13 @@ function Format-BoxLines([string[]] $Lines, [int] $Width) {
   $side = Paint faint ([string] [char] 0x2502)
   $out = [System.Collections.Generic.List[string]]::new()
   $out.Add((Paint faint ([string] [char] 0x256D + $h * ($Width - 2) + [char] 0x256E)))
-  foreach ($line in $Lines) { $out.Add("$side $line$(' ' * [Math]::Max(0, $inner - (Get-VisibleLength $line))) $side") }
+  foreach ($line in $Lines) {
+    # A row wider than the box is cut (a colored one loses its colors), so the border stays in place.
+    if ((Get-VisibleLength $line) -gt $inner) {
+      $line = if ($line -match [regex]::Escape([string] $Esc)) { Paint muted (Limit-Text ($line -replace "$Esc\[[0-9;]*m", '') $inner) } else { Limit-Text $line $inner }
+    }
+    $out.Add("$side $line$(' ' * [Math]::Max(0, $inner - (Get-VisibleLength $line))) $side")
+  }
   $out.Add((Paint faint ([string] [char] 0x2570 + $h * ($Width - 2) + [char] 0x256F)))
   return , $out.ToArray()
 }
@@ -1526,58 +1569,145 @@ function Format-BoxLines([string[]] $Lines, [int] $Width) {
 # A rounded box around $Text, for the focused option's explanation. Newlines start new lines.
 function Add-Box([string] $Text) {
   $width = [Math]::Min((Get-ScreenWidth) - 4, 84)
-  $lines = foreach ($paragraph in ($Text -split "`n")) {
-    if ($paragraph -match [regex]::Escape([string] $Esc)) { $paragraph } else { foreach ($part in (Format-Wrap $paragraph ($width - 4))) { Paint muted $part } }
-  }
-  foreach ($line in (Format-BoxLines @($lines) $width)) { Add-Line "  $line" }
+  foreach ($line in (Format-BoxLines (Format-BoxText $Text ($width - 4)) $width)) { Add-Line "  $line" }
 }
 
-# Pairs of key and meaning: up/down move, enter choose...
+# The lines inside Add-Box's box, $Inner wide. Paragraphs with their own color, and those
+# that fit, stay as they are (aligned columns keep their spacing); longer ones wrap.
+function Format-BoxText([string] $Text, [int] $Inner) {
+  $lines = foreach ($paragraph in ($Text -split "`n")) {
+    if ($paragraph -match [regex]::Escape([string] $Esc)) { $paragraph }
+    elseif ($paragraph.Length -le $Inner) { if ($paragraph.Trim()) { Paint muted $paragraph } }
+    else { foreach ($part in (Format-Wrap $paragraph $Inner)) { Paint muted $part } }
+  }
+  return , [string[]] @($lines)
+}
+
+# Pairs of key and meaning (up/down move, enter choose...) as lines that fit the window:
+# a line the terminal wrapped would make the frame taller than counted.
+function Format-Keys([string[]] $Pairs) {
+  $width = (Get-ScreenWidth) - 2
+  $sep = Paint faint "  $([char] 0x00B7)  "
+  $lines = [System.Collections.Generic.List[string]]::new()
+  $line = ''
+  for ($i = 0; $i -lt $Pairs.Count; $i += 2) {
+    $part = (Paint accent2 (T $Pairs[$i]) -Bold) + ' ' + (Paint muted (T $Pairs[$i + 1]))
+    if ($line -and (Get-VisibleLength $line) + (Get-VisibleLength $sep) + (Get-VisibleLength $part) -gt $width) { $lines.Add("  $line"); $line = '' }
+    $line = if ($line) { $line + $sep + $part } else { $part }
+  }
+  if ($line) { $lines.Add("  $line") }
+  return , $lines.ToArray()
+}
+
 function Add-Keys([string[]] $Pairs) {
-  $parts = for ($i = 0; $i -lt $Pairs.Count; $i += 2) { (Paint accent2 (T $Pairs[$i]) -Bold) + ' ' + (Paint muted (T $Pairs[$i + 1])) }
-  $line = '  ' + ($parts -join (Paint faint "  $([char] 0x00B7)  "))
   Add-Line ''
-  Add-Line $line
+  foreach ($line in (Format-Keys $Pairs)) { Add-Line $line }
 }
 
 function Show-Menu([string] $Title, [string[]] $Intro, [object[]] $Options, [int] $Index, $Checked, [string[]] $Keys, [string] $Extra = '') {
   $width = Get-ScreenWidth
-  Add-Header
-  Add-Progress
-  Add-Line ''
-  $heading = Paint accent $Title -Bold
-  # Extra (such as how many are marked) sits at the right of the title.
-  if ($Extra) { $heading += (' ' * [Math]::Max(2, $width - 2 - (Get-VisibleLength $heading) - (Get-VisibleLength $Extra))) + $Extra }
-  Add-Line ('  ' + $heading)
+  # The frame holds at most one line less than the window, so redrawing it never scrolls.
+  $limit = (Get-ScreenHeight) - 1
+  $introLines = [System.Collections.Generic.List[string]]::new()
   foreach ($line in $Intro) {
-    # Lines that carry their own color are drawn as they are.
-    if ($line -match [regex]::Escape([string] $Esc)) { Add-Line "  $line"; continue }
+    # Lines that carry their own color are drawn as they are; one wider than the window is
+    # cut (losing its colors), since a line the terminal wrapped would be counted as one.
+    if ($line -match [regex]::Escape([string] $Esc)) {
+      if ((Get-VisibleLength $line) -gt $width - 2) { $line = Paint muted (Limit-Text ($line -replace "$Esc\[[0-9;]*m", '') ($width - 2)) }
+      $introLines.Add("  $line")
+      continue
+    }
     # Short lines keep their spacing, so aligned summaries stay aligned.
     $parts = if ($line.Length -le $width - 4) { @($line) } else { Format-Wrap $line ($width - 4) }
-    foreach ($part in $parts) { Add-Line ('  ' + (Paint muted $part)) }
+    foreach ($part in $parts) { $introLines.Add('  ' + (Paint muted $part)) }
   }
-  Add-Line ''
-
-  # Only as many options as the window holds, scrolled to keep the focused one in view.
   $detail = $Options[$Index].Detail
-  $before = ($script:Frame.ToString() -split "`n").Count
-  $after = 5 + $(if ($detail) { 3 + @(foreach ($p in ($detail -split "`n")) { Format-Wrap $p ([Math]::Min($width - 4, 84) - 4) }).Count } else { 0 })
-  $room = [Math]::Max(4, (Get-ScreenHeight) - $before - $after)
-  $heightOf = {
-    param($i, $first)
-    $lines = 1 + $(if ($Options[$i].Hint) { 1 } else { 0 })
-    if ($Options[$i].Group -and ($first -or $Options[$i - 1].Group -ne $Options[$i].Group)) { $lines += 2 }
+  # Below the options: the focused option's box (a blank line, borders and text), then the keys (a blank line and their lines).
+  $boxLines = if ($detail) { 3 + (Format-BoxText $detail ([Math]::Min($width - 4, 84) - 4)).Count } else { 0 }
+  $keyLines = 1 + (Format-Keys $Keys).Count
+  # The lines options $from to $to - 1 take, as they are drawn below: each option and its
+  # hint, a heading where a group starts (with a blank line before all but the first), and
+  # an arrow line for the options left out above and below.
+  $spanOf = {
+    param($from, $to, $allHints)
+    $lines = [int] ($from -gt 0) + [int] ($to -lt $Options.Count)
+    $group = $null
+    for ($i = $from; $i -lt $to; $i++) {
+      $option = $Options[$i]
+      if ($option.Group -and $option.Group -ne $group) { $lines += 1 + [int] ($null -ne $group); $group = $option.Group }
+      $lines += 1 + [int] [bool] ($option.Hint -and ($allHints -or $i -eq $Index))
+    }
     $lines
   }
-  $top = $Index
-  $end = $Index + 1
-  $sum = & $heightOf $Index $true
-  $grew = $true
-  while ($grew) {
-    $grew = $false
-    if ($end -lt $Options.Count -and $sum + (& $heightOf $end $false) -le $room) { $sum += & $heightOf $end $false; $end++; $grew = $true }
-    if ($top -gt 0 -and $sum + (& $heightOf ($top - 1) $true) -le $room) { $sum += & $heightOf ($top - 1) $true; $top--; $grew = $true }
+  # The options shown in $room lines: all when they fit, else as many as fit around the focused one.
+  $windowOf = {
+    param($room, $allHints)
+    if ((& $spanOf 0 $Options.Count $allHints) -le $room) { return 0, $Options.Count }
+    $from = $Index
+    $to = $Index + 1
+    $grew = $true
+    while ($grew) {
+      $grew = $false
+      if ($to -lt $Options.Count -and (& $spanOf $from ($to + 1) $allHints) -le $room) { $to++; $grew = $true }
+      if ($from -gt 0 -and (& $spanOf ($from - 1) $to $allHints) -le $room) { $from--; $grew = $true }
+    }
+    return $from, $to
   }
+  # Extra (such as how many are marked) sits at the right of the title, which is cut to leave it room.
+  $extraLength = if ($Extra) { (Get-VisibleLength $Extra) + 2 } else { 0 }
+  $heading = Paint accent (Limit-Text $Title ([Math]::Max(1, $width - 2 - $extraLength))) -Bold
+  if ($Extra) { $heading += (' ' * [Math]::Max(2, $width - 2 - (Get-VisibleLength $heading) - (Get-VisibleLength $Extra))) + $Extra }
+  # Ways to draw the screen, richest first: every hint; the focused option's hint only; on the
+  # main menu, the one-line header instead of the logo; last, a cut intro. The first way that
+  # shows every option wins, else the one that shows the most (ties go to the richer). The
+  # intro is cut only when no other way shows $least options.
+  $plans = @(
+    @{ AllHints = $true; Compact = $false; CutIntro = $false }
+    @{ AllHints = $false; Compact = $false; CutIntro = $false }
+  )
+  if ($script:Crumbs.Count -eq 0) { $plans += @{ AllHints = $false; Compact = $true; CutIntro = $false } }
+  $plans += @{ AllHints = $false; Compact = ($script:Crumbs.Count -eq 0); CutIntro = $true }
+  $least = [Math]::Min($Options.Count, 6)
+  $start = $script:Frame.Length
+  # When not even the focused option fits with its box, the screen is drawn without the box.
+  foreach ($withBox in @($true, $false)) {
+    $below = $keyLines + $(if ($withBox) { $boxLines } else { 0 })
+    $chosen = $null
+    foreach ($plan in $plans) {
+      if ($plan.CutIntro -and $null -ne $chosen -and $chosen.Shown -ge $least) { break }
+      $script:Frame.Length = $start
+      Add-Header -Compact:$plan.Compact
+      Add-Progress
+      Add-Line ''
+      Add-Line ('  ' + $heading)
+      # The lines above the options and below them, the blank line after the intro included.
+      $used = ([regex]::Matches($script:Frame.ToString(), "`n")).Count + 1 + $below
+      # A cut intro keeps as many lines as still let $least options show, then a "...".
+      # Keeping one line less than the whole intro saves nothing: the "..." takes its place.
+      $keep = if ($plan.CutIntro) { $introLines.Count - 2 } else { $introLines.Count }
+      if ($keep -lt 0) { continue }
+      while ($true) {
+        $intro = @($introLines | Select-Object -First $keep)
+        if ($keep -lt $introLines.Count) { $intro += '  ' + (Paint faint ([string] [char] 0x2026)) }
+        $top, $end = & $windowOf ($limit - $used - $intro.Count) $plan.AllHints
+        if (-not $plan.CutIntro -or $keep -eq 0 -or $end - $top -ge $least) { break }
+        $keep--
+      }
+      foreach ($line in $intro) { Add-Line $line }
+      Add-Line ''
+      $shown = $end - $top
+      if ($null -eq $chosen -or $shown -gt $chosen.Shown) {
+        $chosen = @{ Text = $script:Frame.ToString($start, $script:Frame.Length - $start); Top = $top; End = $end; Shown = $shown; AllHints = $plan.AllHints; Room = $limit - $used - $intro.Count }
+      }
+      if ($shown -eq $Options.Count) { break }
+    }
+    if (-not $detail -or (& $spanOf $chosen.Top $chosen.End $chosen.AllHints) -le $chosen.Room) { break }
+  }
+  if (-not $withBox) { $detail = $null }
+  $script:Frame.Length = $start
+  [void] $script:Frame.Append($chosen.Text)
+  $top, $end, $allHints = $chosen.Top, $chosen.End, $chosen.AllHints
+
   if ($top -gt 0) { Add-Line ('    ' + (Paint faint ("$([char] 0x2191) " + (T '{0} more' @($top))))) }
   $group = $null
   for ($i = $top; $i -lt $end; $i++) {
@@ -1585,7 +1715,8 @@ function Show-Menu([string] $Title, [string[]] $Intro, [object[]] $Options, [int
     $focused = $i -eq $Index
     if ($option.Group -and $option.Group -ne $group) {
       if ($null -ne $group) { Add-Line '' }
-      Add-Line ('  ' + (Paint accent2 $option.Group.ToUpperInvariant()) + ' ' + (Paint faint ([string] [char] 0x2500 * [Math]::Max(4, 40 - $option.Group.Length))))
+      $name = Limit-Text $option.Group.ToUpperInvariant() ($width - 4)
+      Add-Line ('  ' + (Paint accent2 $name) + ' ' + (Paint faint ([string] [char] 0x2500 * [Math]::Max(1, [Math]::Min(40, $width - 3) - $name.Length))))
       $group = $option.Group
     }
     $bar = if ($focused) { Paint accent ([string] [char] 0x258C) } else { ' ' }
@@ -1593,9 +1724,11 @@ function Show-Menu([string] $Title, [string[]] $Intro, [object[]] $Options, [int
     if ($null -ne $Checked) {
       $box = if ($Checked.Contains($option.Value)) { (Paint ok ([string] [char] 0x25C9)) + ' ' } else { (Paint faint ([string] [char] 0x25CB)) + ' ' }
     }
-    $label = if ($focused) { Paint text " $($option.Label) " -Bold -Back selection } else { Paint text " $($option.Label) " }
+    # The label is cut to what the bar, the mark and its padding leave.
+    $text = Limit-Text $option.Label ($width - 4 - (Get-VisibleLength $box) - 2)
+    $label = if ($focused) { Paint text " $text " -Bold -Back selection } else { Paint text " $text " }
     Add-Line ("  $bar $box$label")
-    if ($option.Hint) {
+    if ($option.Hint -and ($allHints -or $focused)) {
       $indent = if ($null -ne $Checked) { '      ' } else { '    ' }
       $hint = Limit-Text $option.Hint ($width - $indent.Length - 4)
       Add-Line ("  $bar$indent" + $(if ($focused) { Paint muted $hint } else { Paint faint $hint }))
@@ -1647,10 +1780,12 @@ function Show-Page([string] $Crumb) {
   Clear-Screen
   Add-Header
   Show-Frame
+  Show-Cursor
   $script:Crumbs = $was
 }
 
 function Wait-Menu {
+  Show-Cursor
   Write-Host ''
   Write-Host ('  ' + (Paint faint ([string] [char] 0x2500 * ((Get-ScreenWidth) - 2))))
   Write-Host ('  ' + (Paint accent2 'enter' -Bold) + ' ' + (Paint muted (T 'back to the menu')))
@@ -1694,7 +1829,7 @@ function Get-AgentIntro {
   $lines = @(T 'Subagents are helpers Claude starts for one job and then closes:')
   foreach ($name in @((Get-DefaultModels).Keys)) {
     $role = Get-Role $name
-        $lines += (Paint accent2 "  $([char] 0x2022) ") + (Paint text $role.label) + (Paint muted ": $($role.summary).")
+    $lines += (Paint accent2 "  $([char] 0x2022) ") + (Paint text $role.label) + (Paint muted ": $($role.summary).")
   }
   return , $lines
 }
@@ -2079,7 +2214,7 @@ function Install-LinkIfMissing {
   if ($script:ProjectDir) { return }
   $target = Get-LinkTarget
   if ((Test-Tool 'float-ai') -or ((Test-Path -LiteralPath $target.File) -and [IO.File]::ReadAllText($target.File) -eq $target.Text)) { return }
-  Say 'float-ai command'
+  Section 'float-ai command'
   [void] (Install-Link)
 }
 
@@ -2134,11 +2269,14 @@ try { if ($Project) { Set-Scope $Project } }
 catch { Write-Host $_.Exception.Message -ForegroundColor Red; exit 1 }
 
 # Output draws with box, bullet and check characters; the console is put back as it was on exit.
-$OutputEncodingWas = [Console]::OutputEncoding
-[Console]::OutputEncoding = [Text.UTF8Encoding]::new($false)
-# The menus hide the cursor while they are on screen.
+# A process without a console cannot change it; output then goes out as it is.
+$OutputEncodingWas = $null
+try {
+  $OutputEncodingWas = [Console]::OutputEncoding
+  [Console]::OutputEncoding = [Text.UTF8Encoding]::new($false)
+} catch { }
+# The menus hide the cursor while a menu is on screen (Show-Frame); it is shown again on exit.
 $Interactive = $Command -in @('', 'setup', 'models') -and -not $script:Scripted -and -not [Console]::IsOutputRedirected
-if ($Interactive) { [Console]::Out.Write("$Esc[?25l") }
 
 try {
   switch ($Command) {
@@ -2162,6 +2300,6 @@ try {
 }
 finally {
   if ($Interactive) { [Console]::Out.Write("$Esc[?25h") }
-  [Console]::OutputEncoding = $OutputEncodingWas
+  if ($OutputEncodingWas) { try { [Console]::OutputEncoding = $OutputEncodingWas } catch { } }
   foreach ($dir in $script:Checkouts.Values) { Remove-Item -LiteralPath $dir -Recurse -Force -ErrorAction SilentlyContinue }
 }
