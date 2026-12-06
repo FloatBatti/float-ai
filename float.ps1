@@ -609,13 +609,14 @@ function Get-BackupPath([string] $Path) {
   return Join-Path $BackupDir $relative
 }
 
-# The first copy of a file in a run is the one kept: it holds the file as it was before
-# anything this run did, while later changes (a second removal, a second install from the
-# menu) would only copy what the run already changed.
+# A copy never replaces an earlier one: the first holds the file as it was before anything
+# this run did, and a later copy (a second removal, a second install from the menu, another
+# run started in the same second) goes beside it as <name>.2, <name>.3...
 function Backup([string] $Path) {
   if ($DryRun -or -not (Test-Path -LiteralPath $Path)) { return }
-  $target = Get-BackupPath $Path
-  if (Test-Path -LiteralPath $target) { return }
+  $first = Get-BackupPath $Path
+  $target = $first
+  for ($n = 2; Test-Path -LiteralPath $target; $n++) { $target = "$first.$n" }
   New-Item -ItemType Directory -Path (Split-Path -Parent $target) -Force | Out-Null
   Copy-Item -LiteralPath $Path -Destination $target -Force
 }

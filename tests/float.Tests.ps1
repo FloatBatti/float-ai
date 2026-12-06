@@ -334,12 +334,14 @@ Describe 'extras: what float-ai does not manage' {
     $run = Invoke-Float $sb @('extras', 'alpha', 'beta')
     $run.ExitCode | Should -Be 0 -Because $run.Text
     (Read-TestJson $claudeJson)['mcpServers'].Keys | Should -Not -Contain 'alpha'
-    # The backup holds the file as it was before the first removal, not after it.
-    $kept = @(Get-ChildItem -Recurse -Force -File -Filter '.claude.json' (Join-Path $sb.Home 'backups') | Where-Object {
-        $servers = (Read-TestJson $_.FullName)['mcpServers']
-        $servers.Contains('alpha') -and $servers.Contains('beta')
-      })
-    $kept.Count | Should -BeGreaterThan 0
+    # The first copy holds the file as it was before the first removal; the copy taken before
+    # the second removal goes beside it with a number, so neither overwrites the other.
+    $copies = @(Get-ChildItem -Recurse -Force -File (Join-Path $sb.Home 'backups') | Where-Object { $_.Name -like '.claude.json*' })
+    $both = @($copies | Where-Object { $servers = (Read-TestJson $_.FullName)['mcpServers']; $servers.Contains('alpha') -and $servers.Contains('beta') })
+    $both.Count | Should -BeGreaterThan 0
+    $numbered = @($copies | Where-Object { $_.DirectoryName -eq $both[0].DirectoryName -and $_.Name -match '^\.claude\.json\.\d+$' })
+    $numbered.Count | Should -BeGreaterThan 0
+    (Read-TestJson $numbered[-1].FullName)['mcpServers'].Keys | Should -Contain 'beta'
   }
 
   It 'removes only what is marked in the menu' {
