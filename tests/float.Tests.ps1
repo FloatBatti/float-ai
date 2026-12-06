@@ -120,7 +120,11 @@ Describe "CLAUDE.md: float-ai's own section" {
     $old = Join-Path $other.Home 'CLAUDE.md'
     Copy-Item -LiteralPath (Join-Path $other.Repo 'claude/CLAUDE.md') -Destination $old
     Add-Content -LiteralPath $old -Value 'A rule added by hand.'
-    (Invoke-Float $other @('install', '-SkipPlugins', '-DryRun')).Text | Should -Match 'CLAUDE\.md was written whole by an older float-ai'
+    $preview = Invoke-Float $other @('install', '-SkipPlugins', '-DryRun')
+    $preview.Text | Should -Match 'CLAUDE\.md was written whole by an older float-ai'
+    # A preview names the file the copy would be, and writes nothing there.
+    $preview.Text -match 'the backup at (\S+?CLAUDE(?:-\d+)?\.md)' | Should -BeTrue -Because $preview.Text
+    $Matches[1] | Should -Not -Exist
     Get-Content -Raw $old | Should -Match 'A rule added by hand'
     $run = Invoke-Float $other @('install', '-SkipPlugins')
     $run.ExitCode | Should -Be 0
