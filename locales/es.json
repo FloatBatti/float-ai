@@ -206,6 +206,8 @@
     "Quit": "Salir",
     "What do you want to do?": "¿Qué quieres hacer?",
     "the update did not finish (exit code {0})": "la actualización no terminó (código de salida {0})",
+    "the float-ai folder is on branch {0}, which follows no remote branch: run git -C \"{1}\" switch main, then try again": "la carpeta de float-ai está en la rama {0}, que no sigue ninguna rama remota: ejecuta git -C \"{1}\" switch main y vuelve a intentarlo",
+    "could not pull {0} without a merge: local changes or local commits are in the way (see git's message above)": "no se pudo traer {0} sin un merge: hay cambios o commits locales en el medio (mira el mensaje de git arriba)",
     "Updated. Quit and reopen float-ai so the new version runs: this menu is still running the old one.": "Actualizado. Sal y vuelve a abrir float-ai para que corra la versión nueva: este menú sigue corriendo la anterior.",
     "Language / Idioma": "Idioma / Language",
     "the language of these menus": "el idioma de estos menús",

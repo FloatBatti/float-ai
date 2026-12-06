@@ -1159,6 +1159,48 @@ Describe 'the install record' {
   }
 }
 
+Describe 'update float-ai' {
+  It 'says the branch follows no remote branch, instead of blaming local changes' {
+    $sb = New-FloatSandbox (Join-Path $TestDrive 'upgrade-no-upstream')
+    Invoke-TestGit $sb.Repo @('init', '-q') | Out-Null
+    Invoke-TestGit $sb.Repo @('add', '-A') | Out-Null
+    Invoke-TestGit $sb.Repo @('commit', '-q', '-m', 'sandbox') | Out-Null
+    Invoke-TestGit $sb.Repo @('switch', '-q', '-c', 'feat/local-only') | Out-Null
+    $run = Invoke-Float $sb @('upgrade')
+    $run.ExitCode | Should -Be 1 -Because $run.Text
+    $run.Text | Should -Match "on branch feat/local-only, which follows no remote branch"
+    $run.Text | Should -Match 'git -C .+ switch main'
+    $run.Text | Should -Not -Match 'commit or stash'
+    $run.Text | Should -Not -Match 'There is no tracking information'
+  }
+
+  It 'points at git''s own message when a pull with an upstream fails' {
+    $sb = New-FloatSandbox (Join-Path $TestDrive 'upgrade-diverged')
+    $remote = Join-Path $TestDrive 'upgrade-diverged/remote.git'
+    Invoke-TestGit $sb.Repo @('init', '-q') | Out-Null
+    Invoke-TestGit $sb.Repo @('add', '-A') | Out-Null
+    Invoke-TestGit $sb.Repo @('commit', '-q', '-m', 'sandbox') | Out-Null
+    Invoke-TestGit $TestDrive @('clone', '-q', '--bare', $sb.Repo, $remote) | Out-Null
+    Invoke-TestGit $sb.Repo @('remote', 'add', 'origin', $remote) | Out-Null
+    Invoke-TestGit $sb.Repo @('fetch', '-q', 'origin') | Out-Null
+    $branch = "$(Invoke-TestGit $sb.Repo @('rev-parse', '--abbrev-ref', 'HEAD'))".Trim()
+    Invoke-TestGit $sb.Repo @('branch', '-q', '-u', "origin/$branch") | Out-Null
+    # The remote moves on, and so does the local branch: no fast-forward is possible.
+    $other = Join-Path $TestDrive 'upgrade-diverged/other'
+    Invoke-TestGit $TestDrive @('clone', '-q', $remote, $other) | Out-Null
+    Set-Content (Join-Path $other 'remote.txt') 'r'
+    Invoke-TestGit $other @('add', '-A') | Out-Null
+    Invoke-TestGit $other @('commit', '-q', '-m', 'remote') | Out-Null
+    Invoke-TestGit $other @('push', '-q') | Out-Null
+    Set-Content (Join-Path $sb.Repo 'local.txt') 'l'
+    Invoke-TestGit $sb.Repo @('add', '-A') | Out-Null
+    Invoke-TestGit $sb.Repo @('commit', '-q', '-m', 'local') | Out-Null
+    $run = Invoke-Float $sb @('upgrade')
+    $run.ExitCode | Should -Be 1 -Because $run.Text
+    $run.Text | Should -Match "could not pull origin/$branch without a merge: local changes or local commits are in the way"
+  }
+}
+
 Describe 'old backups' {
   BeforeAll {
     $sb = New-FloatSandbox (Join-Path $TestDrive 'old-backups')
