@@ -592,6 +592,28 @@ Describe 'extras in a project' {
   }
 }
 
+Describe 'list: the hint to choose' {
+  BeforeAll {
+    $sb = New-FloatSandbox (Join-Path $TestDrive 'list-hint')
+    $local = Join-Path $sb.Repo 'float.local.json'
+    $hint = 'everything in the repository is selected'
+  }
+
+  It 'shows it without float.local.json' {
+    (Invoke-Float $sb @('list', '-Offline')).Text | Should -Match $hint
+  }
+
+  It 'still shows it when float.local.json holds only a skill update and the language' {
+    Write-TestJson $local ([ordered]@{ language = 'en'; skillRefs = [ordered]@{ demo = [ordered]@{ ref = $sb.Refs[2]; base = $sb.Refs[0] } } })
+    (Invoke-Float $sb @('list', '-Offline')).Text | Should -Match $hint
+  }
+
+  It 'leaves it out once something is chosen' {
+    Write-TestJson $local ([ordered]@{ skills = [ordered]@{ demo = $false } })
+    (Invoke-Float $sb @('list', '-Offline')).Text | Should -Not -Match $hint
+  }
+}
+
 Describe 'other commands' {
   BeforeAll { $sb = New-FloatSandbox (Join-Path $TestDrive 'commands') }
 

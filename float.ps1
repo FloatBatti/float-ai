@@ -1492,7 +1492,10 @@ function Show-List {
   Section 'MCP servers (manifest/mcp.json)'
   foreach ($name in @((Get-RepoMcp).Keys)) { Say ("  {0,-16} {1}" -f $name, $(if (Test-Chosen 'mcp' $name) { '' } else { 'not selected' })) }
   Say "Persona: $(Get-Persona)   Responses: $(Get-Verbosity)   Permissions: $(Get-PermissionMode)"
-  if ($script:Local.Count -eq 0) { Say 'No float.local.json: everything in the repository is selected. Run ./float.ps1 setup to choose.' }
+  # float.local.json may hold only the menu language or skill updates (skillRefs): nothing chosen yet.
+  if (-not @('components', 'mcp', 'plugins', 'skills' | Where-Object { $script:Local.Contains($_) })) {
+    Say 'Nothing chosen in float.local.json: everything in the repository is selected. Run ./float.ps1 setup to choose.'
+  }
   Show-Tools
 }
 
