@@ -1164,7 +1164,8 @@ function Install-Skill($Skill) {
   $source = if ($Skill.path) { Join-Path $checkout $Skill.path } else { $checkout }
   if (-not (Test-Path -LiteralPath (Join-Path $source 'SKILL.md'))) { Warn "no SKILL.md at $($Skill.path) in $($Skill.repo)"; return }
   if (Test-Path -LiteralPath $target) {
-    $backup = Join-Path $BackupDir ".claude/skills/$($Skill.name)"
+    # A copy already in the backups (an earlier replacement, or a run in the same second) keeps its place.
+    $backup = (Get-BackupCopies (Get-BackupPath $target) -Folder).Next
     New-Item -ItemType Directory -Path (Split-Path -Parent $backup) -Force | Out-Null
     Move-Item -LiteralPath $target -Destination $backup -Force
   }

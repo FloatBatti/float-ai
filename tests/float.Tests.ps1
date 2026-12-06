@@ -258,6 +258,38 @@ Describe 'setup with no plugins listed' {
   }
 }
 
+Describe 'backups of a replaced skill' {
+  BeforeAll {
+    $sb = New-FloatSandbox (Join-Path $TestDrive 'skill-backups')
+    Invoke-Float $sb @('install', '-SkipPlugins') | Out-Null
+  }
+
+  It 'numbers the copy when the backups already hold that skill' {
+    # Another run in the same second, or an earlier replacement in this run, already moved demo
+    # to the backups. The stamp is not known in advance, so every second ahead is taken.
+    $demo = Join-Path $sb.Home 'skills/demo'
+    $relative = [IO.Path]::GetRelativePath([Environment]::GetFolderPath('UserProfile'), $demo)
+    if ([IO.Path]::IsPathRooted($relative) -or $relative.StartsWith('..')) {
+      $relative = 'outside-home/' + ([IO.Path]::GetFullPath($demo).Replace(':', '').TrimStart('\', '/'))
+    }
+    $start = Get-Date
+    foreach ($second in 0..60) {
+      $taken = Join-Path $sb.Home "backups/float-$($start.AddSeconds($second).ToString('yyyyMMdd-HHmmss'))/$relative"
+      New-Item -ItemType Directory -Force -Path $taken | Out-Null
+      Set-Content -LiteralPath (Join-Path $taken 'SKILL.md') -Value 'earlier backup'
+    }
+    $run = Invoke-Float $sb @('skills', 'demo')
+    $run.ExitCode | Should -Be 0 -Because $run.Text
+    Get-Content -Raw (Join-Path $demo 'SKILL.md') | Should -Not -Match 'Version A'
+    $copies = @(Get-ChildItem -Recurse -Force -Directory (Join-Path $sb.Home 'backups') -Filter 'demo-2')
+    $copies.Count | Should -Be 1
+    Get-Content -Raw (Join-Path $copies[0].FullName 'SKILL.md') | Should -Match 'Version A'
+    # The earlier backup is left as it was: nothing moved into it.
+    Join-Path $copies[0].Parent.FullName 'demo/demo' | Should -Not -Exist
+    Get-Content -Raw (Join-Path $copies[0].Parent.FullName 'demo/SKILL.md') | Should -Match 'earlier backup'
+  }
+}
+
 Describe 'extras: what float-ai does not manage' {
   BeforeAll {
     $sb = New-FloatSandbox (Join-Path $TestDrive 'extras')
