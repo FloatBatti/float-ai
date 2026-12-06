@@ -696,6 +696,82 @@ Describe 'what the repository dropped' {
 
 }
 
+Describe 'the install record' {
+  BeforeAll {
+    $sb = New-FloatSandbox (Join-Path $TestDrive 'record')
+    $settingsFile = Join-Path $sb.Repo 'manifest/settings.json'
+    $installedFile = Join-Path $sb.Home 'plugins/installed_plugins.json'
+    $localFile = Join-Path $sb.Repo 'float.local.json'
+    $settings = Read-TestJson $settingsFile
+    $settings['enabledPlugins'] = [ordered]@{ 'old@m' = $true; 'stuck@m' = $true }
+    Write-TestJson $settingsFile $settings
+    # Both installed by a float-ai that kept no record yet.
+    Write-TestJson $installedFile ([ordered]@{ version = 2; plugins = [ordered]@{
+          'old@m' = @([ordered]@{ scope = 'user'; installPath = 'x' })
+          'stuck@m' = @([ordered]@{ scope = 'user'; installPath = 'x' })
+        } })
+  }
+
+  It 'leaves the plugins unrecorded with -SkipPlugins, and records them on the next full install' {
+    (Invoke-Float $sb @('install', '-SkipPlugins')).ExitCode | Should -Be 0
+    $record = (Read-TestJson $localFile)['installed']
+    $record.Contains('plugins') | Should -BeFalse
+    @($record['mcp']) | Should -Contain 'engram'
+    (Invoke-Float $sb @('install')).ExitCode | Should -Be 0
+    @((Read-TestJson $localFile)['installed']['plugins']) | Should -Be @('old@m', 'stuck@m')
+  }
+
+  It 'records a plugin as soon as install installs it' {
+    $settings = Read-TestJson $settingsFile
+    $settings['enabledPlugins']['new@m'] = $true
+    Write-TestJson $settingsFile $settings
+    (Invoke-Float $sb @('install')).ExitCode | Should -Be 0
+    Get-Content $sb.Log | Should -Contain 'plugin install new@m'
+    @((Read-TestJson $localFile)['installed']['plugins']) | Should -Contain 'new@m'
+  }
+
+  It 'exits 1 when -Prune cannot remove what the repository dropped' {
+    $settings = Read-TestJson $settingsFile
+    $settings['enabledPlugins'].Remove('stuck@m')
+    $settings['enabledPlugins'].Remove('old@m')
+    Write-TestJson $settingsFile $settings
+    $run = Invoke-Float $sb @('install', '-Prune')
+    $run.ExitCode | Should -Be 1 -Because $run.Text
+    $run.Text | Should -Match 'stuck@m is still here'
+    (Read-TestJson $installedFile)['plugins'].Keys | Should -Not -Contain 'old@m'
+  }
+
+  It 'records in a project only what is installed for the project' {
+    $project = Join-Path $TestDrive 'record/app'
+    New-Item -ItemType Directory -Force -Path $project | Out-Null
+    (Invoke-Float $sb @('install', '-Project', $project)).ExitCode | Should -Be 0
+    # new@m is installed for the user, not for the project.
+    @((Read-TestJson (Join-Path $project '.claude/float.local.json'))['installed']['plugins']) | Should -Not -Contain 'new@m'
+  }
+
+  It 'keeps the record an upgrade wrote when the models menu saves in the same menu session' {
+    $sb2 = New-FloatSandbox (Join-Path $TestDrive 'record-upgrade')
+    # The sandbox's repository as a clone, so upgrade can pull (nothing new) and install.
+    $remote = Join-Path $TestDrive 'record-upgrade/remote.git'
+    Invoke-TestGit $sb2.Repo @('init', '-q') | Out-Null
+    Invoke-TestGit $sb2.Repo @('add', '-A') | Out-Null
+    Invoke-TestGit $sb2.Repo @('commit', '-q', '-m', 'sandbox') | Out-Null
+    Invoke-TestGit $TestDrive @('clone', '-q', '--bare', $sb2.Repo, $remote) | Out-Null
+    Invoke-TestGit $sb2.Repo @('remote', 'add', 'origin', $remote) | Out-Null
+    Invoke-TestGit $sb2.Repo @('fetch', '-q', 'origin') | Out-Null
+    $branch = "$(Invoke-TestGit $sb2.Repo @('rev-parse', '--abbrev-ref', 'HEAD'))".Trim()
+    Invoke-TestGit $sb2.Repo @('branch', '-q', '-u', "origin/$branch") | Out-Null
+    # Main menu: Update float-ai, back to the menu, then Subagent models, keep the preset, back, quit.
+    $keys = Join-Keys @('Down', 2, 'Enter', 'Enter', 'Down', 'Enter', 'Enter', 'Enter', 'Escape')
+    $run = Invoke-Float $sb2 -Environment @{ FLOAT_KEYS = $keys; FLOAT_LINES = '40'; FLOAT_COLUMNS = '100' }
+    $run.ExitCode | Should -Be 0 -Because $run.Text
+    $run.Text | Should -Match 'Restart Claude Code so it reads the new models'
+    $saved = Read-TestJson (Join-Path $sb2.Repo 'float.local.json')
+    $saved.Contains('installed') | Should -BeTrue -Because $run.Text
+    @($saved['installed']['mcp']) | Should -Contain 'engram'
+  }
+}
+
 Describe 'old backups' {
   BeforeAll {
     $sb = New-FloatSandbox (Join-Path $TestDrive 'old-backups')
@@ -703,7 +779,7 @@ Describe 'old backups' {
     $backups = Join-Path $sb.Home 'backups'
   }
 
-  It 'keeps the 10 newest float-ai backups once a run writes one, and leaves other folders alone' {
+  It 'keeps the 10 newest float-ai backups and the first one once a run writes one, and leaves other folders alone' {
     Remove-Item -Recurse -Force $backups -ErrorAction SilentlyContinue
     foreach ($day in 1..12) { New-Item -ItemType Directory -Force -Path (Join-Path $backups ('float-202001{0:00}-120000' -f $day)) | Out-Null }
     # Look-alikes that are not float-ai's backup folders.
@@ -712,13 +788,27 @@ Describe 'old backups' {
     Add-Content -LiteralPath (Join-Path $sb.Home 'CLAUDE.md') -Value 'edited by hand'
     $run = Invoke-Float $sb @('install', '-SkipPlugins')
     $run.ExitCode | Should -Be 0 -Because $run.Text
-    $run.Text | Should -Match 'removed 3 old backups'
+    $run.Text | Should -Match 'removed 2 old backups'
     $left = @(Get-ChildItem -Directory $backups | ForEach-Object Name)
-    @($left | Where-Object { $_ -cmatch '^float-\d{8}-\d{6}$' }).Count | Should -Be 10
+    @($left | Where-Object { $_ -cmatch '^float-\d{8}-\d{6}$' }).Count | Should -Be 11
     foreach ($other in 'manual-20200101', 'float-20200101-120000-old', 'Float-20000101-000000') { $left | Should -Contain $other }
     Join-Path $backups 'float-19990101-000000' | Should -Exist
-    $left | Should -Not -Contain 'float-20200101-120000'
+    # The first one holds the setup from before float-ai changed it.
+    $left | Should -Contain 'float-20200101-120000'
+    $left | Should -Not -Contain 'float-20200102-120000'
+    $left | Should -Not -Contain 'float-20200103-120000'
     $left | Should -Contain 'float-20200112-120000'
+  }
+
+  It 'never removes the backup the run just wrote' {
+    # Folders stamped later than now (a clock moved back) push this run's folder out of the newest.
+    foreach ($n in 1..11) { New-Item -ItemType Directory -Force -Path (Join-Path $backups ('float-209901{0:00}-120000' -f $n)) | Out-Null }
+    Add-Content -LiteralPath (Join-Path $sb.Home 'CLAUDE.md') -Value 'edited once more'
+    $run = Invoke-Float $sb @('install', '-SkipPlugins')
+    $run.ExitCode | Should -Be 0 -Because $run.Text
+    $written = [regex]::Match($run.Text, 'Backups go to .*?(float-\d{8}-\d{6})').Groups[1].Value
+    $written | Should -Not -BeNullOrEmpty
+    Join-Path $backups $written | Should -Exist
   }
 
   It 'removes none when the run wrote no backup' {

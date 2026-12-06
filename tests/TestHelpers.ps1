@@ -29,6 +29,8 @@ if ($args.Count -ge 3 -and $args[0] -eq 'plugin' -and $args[1] -eq 'install') {
   New-Item -ItemType Directory -Force -Path (Split-Path -Parent $file) | Out-Null
   Set-Content -LiteralPath $file -Value ($data | ConvertTo-Json -Depth 100)
 }
+# A plugin whose id starts with "stuck" cannot be uninstalled, as when the real CLI fails.
+if ($args.Count -ge 3 -and $args[0] -eq 'plugin' -and $args[1] -in @('uninstall', 'remove') -and $args[2] -like 'stuck*') { exit 1 }
 if ($args.Count -ge 3 -and $args[0] -eq 'plugin' -and $args[1] -in @('uninstall', 'remove')) {
   $file = Join-Path $env:CLAUDE_CONFIG_DIR 'plugins/installed_plugins.json'
   if (Test-Path -LiteralPath $file) {
