@@ -47,7 +47,9 @@
            each holds (CLAUDE.md, output styles, agents, skills). The first one is always kept.
   update   For float-ai maintainers: moves catalog skills (manifest/skills.json) to their
            repository's latest commit and installs them. Review the new refs with git diff.
-  upgrade  Pulls the latest float-ai (git pull --ff-only) and installs it with your choices.
+  upgrade  Pulls the latest float-ai (git pull --ff-only), updates Gentle Shell (gentle-pi) when npm
+           has a newer one, and installs both with your choices. It leaves Gentle Shell alone with
+           -Offline, -Project or FLOAT_GENTLE_PACKAGE.
   check-updates
            Saves which of float-ai, its tools and the selected skills have something newer
            (float.cache.json, not committed). The menu runs it in the background when the
@@ -3414,7 +3416,28 @@ function Compare-Version([string] $A, [string] $B) {
   return 0
 }
 
+# The folder of a tool that is an npm package without a command (package): the one npm
+# installed for the whole machine, or $null.
+function Get-ToolPackage($Tool) {
+  $root = Get-NpmRoot
+  if (-not $root) { return $null }
+  $folder = Join-Path $root $Tool.package
+  if (Test-Path -LiteralPath (Join-Path $folder 'package.json') -PathType Leaf) { return $folder }
+  return $null
+}
+
+function Test-ToolHere($Tool) {
+  if ($Tool.Contains('package')) { return $null -ne (Get-ToolPackage $Tool) }
+  return Test-Tool $Tool.name
+}
+
 function Get-ToolVersion($Tool) {
+  if ($Tool.Contains('package')) {
+    $folder = Get-ToolPackage $Tool
+    if (-not $folder) { return $null }
+    $version = try { [string] (Read-Json (Join-Path $folder 'package.json'))['version'] } catch { '' }
+    return $(if ($version -match '^\d+(\.\d+)+$') { $version } else { $null })
+  }
   if (-not (Test-Tool $Tool.name) -or -not $Tool.Contains('version')) { return $null }
   $argv = @($Tool.version)
   $rest = @($argv | Select-Object -Skip 1)
@@ -3455,7 +3478,7 @@ function Get-ToolUpdate($Tool) {
 
 function Get-ToolState($Tool) {
   $installed = Get-ToolVersion $Tool
-  $found = Test-Tool $Tool.name
+  $found = Test-ToolHere $Tool
   $latest = if ($found) { Get-ToolLatest $Tool } else { $null }
   $status = if (-not $found) { 'missing' }
     elseif ($installed -and $latest -and (Compare-Version $latest $installed) -gt 0) { 'update' }
@@ -3484,14 +3507,14 @@ function Show-Tools {
 }
 
 # Runs each named tool's update command. Returns how many failed.
-function Update-Tools([string[]] $Only) {
+function Update-Tools([string[]] $Only, [switch] $Upgrading) {
   $failed = 0
   # Whatever happens, an attempted update makes the saved check stale: the menu drops its star.
   try {
     foreach ($tool in Get-Tools) {
       if ($Only -notcontains $tool.name) { continue }
       $command = Get-ToolUpdate $tool
-      if (-not (Test-Tool $tool.name)) { Warn (T '{0} is not installed: {1}' @($tool.name, $tool.install)); $failed++; continue }
+      if (-not (Test-ToolHere $tool)) { Warn (T '{0} is not installed: {1}' @($tool.name, $tool.install)); $failed++; continue }
       if ($null -eq $command) {
         $hint = if ($tool.Contains('updateHint')) { $tool.updateHint } else { 'update it by hand' }
         Warn (T '{0} has no update command here: {1}' @($tool.name, (T $hint)))
@@ -3508,6 +3531,8 @@ function Update-Tools([string[]] $Only) {
       # An updater can exit 0 without updating the copy on the PATH: say so instead of ok.
       if ($after -and $latest -and (Compare-Version $latest $after) -gt 0) { Warn (T '{0} is still at {1} after the update (newest: {2})' @($tool.name, $after, $latest)); $failed++; continue }
       if ($after -and $after -ne $before) { Ok "$($tool.name) $before $([char] 0x2192) $after" } else { Ok "$($tool.name) $after" }
+      # What Claude Code has of Gentle Shell is a copy: only an install brings the new one.
+      if ($tool.name -eq 'gentle-pi' -and -not $Upgrading) { Say (T 'Bring it to Claude Code with: {0}' @('float-ai install')) }
     }
     foreach ($name in @($Only)) { if (-not (@(Get-Tools) | Where-Object { $_.name -eq $name })) { Warn (T 'unknown tool: {0}' @($name)); $failed++ } }
   }
@@ -3521,7 +3546,8 @@ function Test-All {
   $script:Drift = 0
   Section 'Tools'
   foreach ($tool in Get-Tools) {
-    if (-not (Test-Tool $tool.name)) { Drift-Note (T 'missing {0}, needed by {1}. Install: {2}' @($tool.name, (T $tool.neededBy), $tool.install)); continue }
+    if ($tool.Contains('package') -and -not (Test-ToolHere $tool)) { continue }
+    if (-not (Test-ToolHere $tool)) { Drift-Note (T 'missing {0}, needed by {1}. Install: {2}' @($tool.name, (T $tool.neededBy), $tool.install)); continue }
     $state = Get-ToolState $tool
     if ($state.Status -eq 'update') { Update-Note (T '{0}: update available {1} {2} {3}' @($tool.name, $state.Installed, [char] 0x2192, $state.Latest)) "float-ai tools $($tool.name)" }
     else { Ok "$($tool.name) $($state.Installed)" }
@@ -3825,7 +3851,13 @@ function Get-UpdateStatus {
 # The star a main-menu option gets when the saved answer has something for it, else ''.
 function Get-UpdateBadge([string] $Kind) {
   $found = Get-CachedUpdates $Kind
-  if ($Kind -eq 'floatAi') { return $(if ($null -ne $found -and $found -gt 0) { Paint warn "$([char] 0x2605) $(T 'new version')" } else { '' }) }
+  if ($Kind -eq 'floatAi') {
+    if ($null -ne $found -and $found -gt 0) { return Paint warn "$([char] 0x2605) $(T 'new version')" }
+    # An upgrade brings a newer Gentle Shell too (Update-GentleShell).
+    $tools = Get-CachedUpdates 'tools'
+    if ((Test-GentleUpgradable) -and @($tools) -contains 'gentle-pi') { return Paint warn "$([char] 0x2605) $(T 'new Gentle Shell')" }
+    return ''
+  }
   $count = @($found).Count
   if ($null -eq $found -or $count -eq 0) { return '' }
   return Paint warn "$([char] 0x2605) $(if ($count -eq 1) { T '{0} update' @($count) } else { T '{0} updates' @($count) })"
@@ -4761,8 +4793,8 @@ function Get-MainOptions {
   $options = @(
     New-Option 'setup' (T 'Set up') (T 'choose where, persona, components, plugins, skills and models, then install') '' $setUp
     New-Option 'models' (T 'Subagent models') (T 'a preset, or a model and effort per agent') '' $setUp
-    New-Option 'upgrade' (T 'Update float-ai') (T 'get the latest version and reinstall with your choices') '' $keep (Get-UpdateBadge 'floatAi')
-    New-Option 'tools' (T 'Update tools') (T 'claude, codegraph, engram, git, node: see versions and update them') '' $keep (Get-UpdateBadge 'tools')
+    New-Option 'upgrade' (T 'Update float-ai') (T 'get the latest float-ai and Gentle Shell, and reinstall with your choices') '' $keep (Get-UpdateBadge 'floatAi')
+    New-Option 'tools' (T 'Update tools') (T 'claude, codegraph, engram, gentle-pi, git, node: see versions and update them') '' $keep (Get-UpdateBadge 'tools')
     New-Option 'skills' (T 'Update skills') (T 'skills from their own repositories: see commits and update them') '' $keep (Get-UpdateBadge 'skills')
     New-Option 'extras' (T 'Remove extras') (T 'plugins, MCP servers and skills float-ai does not manage') '' $keep
     New-Option 'doctor' (T 'Check') (T 'what differs from your choices') '' $keep
@@ -4849,6 +4881,19 @@ function Invoke-Install([switch] $Preview) {
 
 # Pulls the latest float-ai, then installs it with a fresh process, so the new script runs.
 # Returns the exit code: 1 when the pull fails, otherwise the install's.
+# Whether an upgrade may update Gentle Shell: only the package npm installed for the whole
+# machine, never a folder FLOAT_GENTLE_PACKAGE names, nor for one project.
+function Test-GentleUpgradable { return -not $env:FLOAT_GENTLE_PACKAGE -and -not $script:ProjectDir }
+
+# Updates Gentle Shell when it is installed and npm has a newer one. Returns whether that went
+# well; without the package, a newer version or an answer from npm there is nothing to do.
+function Update-GentleShell {
+  if ($Offline -or -not (Test-GentleUpgradable)) { return $true }
+  $tool = @(Get-Tools | Where-Object { $_.name -eq 'gentle-pi' }) | Select-Object -First 1
+  if (-not $tool -or (Get-ToolState $tool).Status -ne 'update') { return $true }
+  return (Update-Tools @('gentle-pi') -Upgrading) -eq 0
+}
+
 function Invoke-Upgrade {
   Section 'Update float-ai'
   # The copy that ships with an app is never pulled: the app's own update replaces it.
@@ -4867,6 +4912,10 @@ function Invoke-Upgrade {
     # The checkout is now at its upstream, whatever the install after it does: the saved check is stale.
     Clear-UpdateCache
   }
+  # Before the install, which copies what the package holds. When it cannot be updated, the
+  # install goes on with the version that is here, and the upgrade still ends as failed.
+  $gentle = Update-GentleShell
+  if (-not $gentle) { Warn (T 'Gentle Shell was not updated: close it and try again, or run {0} in a terminal with permission to write there' @('npm install -g gentle-pi@latest')) }
   $arguments = @('-NoProfile', '-File', (Join-Path $Root 'float.ps1'), 'install')
   if ($script:ProjectDir) { $arguments += @('-Project', $script:ProjectDir) }
   if ($Prune) { $arguments += '-Prune' }
@@ -4887,6 +4936,7 @@ function Invoke-Upgrade {
   # The install wrote float.local.json (its record of what it installed): a menu that stays
   # open must save its next choices over that file, not over what it read before.
   $script:Local = Read-Local $script:LocalPath
+  if ($code -eq 0 -and -not $gentle) { return 1 }
   return $code
 }
 

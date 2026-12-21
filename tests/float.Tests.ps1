@@ -3199,3 +3199,103 @@ Describe 'The bootstrap installer' {
     $sh | Should -Match '\$\{FLOAT_AI_SKIP_RUN:-'
   }
 }
+
+Describe 'upgrade brings a newer Gentle Shell' {
+  BeforeAll {
+    # Follows a remote with nothing new, so the pull always goes through.
+    function New-UpgradeSandbox([string] $Name) {
+      $up = New-FloatSandbox (Join-Path $TestDrive $Name)
+      # The package as npm installs it, and npm itself: it says 5.4.0 is the newest and
+      # installs it, unless FLOAT_TEST_NPM_FAIL is set.
+      New-GentlePackage (Join-Path $up.NpmRoot 'gentle-pi')
+      Set-Content -LiteralPath (Join-Path $up.Shim 'npm.ps1') -Value @'
+Add-Content -LiteralPath $env:FLOAT_TEST_NPM_LOG -Value ($args -join ' ')
+if ($args[0] -eq 'view') { Write-Output '5.4.0'; exit 0 }
+if ($env:FLOAT_TEST_NPM_FAIL) { exit 1 }
+$file = Join-Path $env:FLOAT_NPM_ROOT 'gentle-pi/package.json'
+[IO.File]::WriteAllText($file, '{ "name": "gentle-pi", "version": "5.4.0" }')
+[IO.File]::WriteAllText((Join-Path $env:FLOAT_NPM_ROOT 'gentle-pi/skills/chained-pr/SKILL.md'), "---`nname: gentle-ai-chained-pr`ndescription: x`n---`n`nThe 5.4.0 text.`n")
+exit 0
+'@
+      $tools = Read-TestJson (Join-Path $RepoRoot 'manifest/tools.json')
+      $tools['tools'] = @($tools['tools'] | Where-Object { $_['name'] -eq 'gentle-pi' })
+      Write-TestJson (Join-Path $up.Repo 'manifest/tools.json') $tools
+      $remote = Join-Path $TestDrive "$Name/remote.git"
+      Invoke-TestGit $up.Repo @('init', '-q') | Out-Null
+      Invoke-TestGit $up.Repo @('add', '-A') | Out-Null
+      Invoke-TestGit $up.Repo @('commit', '-q', '-m', 'sandbox') | Out-Null
+      Invoke-TestGit $TestDrive @('clone', '-q', '--bare', $up.Repo, $remote) | Out-Null
+      Invoke-TestGit $up.Repo @('remote', 'add', 'origin', $remote) | Out-Null
+      Invoke-TestGit $up.Repo @('fetch', '-q', 'origin') | Out-Null
+      $branch = "$(Invoke-TestGit $up.Repo @('rev-parse', '--abbrev-ref', 'HEAD'))".Trim()
+      Invoke-TestGit $up.Repo @('branch', '-q', '-u', "origin/$branch") | Out-Null
+      return $up
+    }
+    function Get-NpmLog($Sandbox) { $file = Join-Path $Sandbox.Root 'npm.log'; return $(if (Test-Path -LiteralPath $file) { Get-Content -Raw -LiteralPath $file } else { '' }) }
+    function Get-GentleVersion($Sandbox) { return (Read-TestJson (Join-Path $Sandbox.NpmRoot 'gentle-pi/package.json'))['version'] }
+    function Get-Vars($Sandbox) { return @{ FLOAT_GENTLE_PACKAGE = $null; FLOAT_TEST_NPM_LOG = (Join-Path $Sandbox.Root 'npm.log'); FLOAT_TEST_NPM_FAIL = $null } }
+    $sb = New-UpgradeSandbox 'gentle-upgrade'
+    $skill = Join-Path $sb.Home 'skills/chained-pr/SKILL.md'
+  }
+
+  It 'only shows the update with -DryRun' {
+    $run = Invoke-Float $sb @('upgrade', '-DryRun', '-SkipPlugins') -Environment (Get-Vars $sb)
+    $run.ExitCode | Should -Be 0 -Because $run.Text
+    $run.Text | Should -Match 'npm install -g gentle-pi@latest'
+    Get-GentleVersion $sb | Should -Be '5.1.0'
+  }
+
+  It 'leaves it alone with -Offline or a package FLOAT_GENTLE_PACKAGE names' {
+    $offline = Invoke-Float $sb @('upgrade', '-Offline', '-SkipPlugins') -Environment (Get-Vars $sb)
+    $offline.ExitCode | Should -Be 0 -Because $offline.Text
+    $named = Invoke-Float $sb @('upgrade', '-SkipPlugins') -Environment ((Get-Vars $sb) | ForEach-Object { $_['FLOAT_GENTLE_PACKAGE'] = $sb.GentlePackage; $_ })
+    $named.ExitCode | Should -Be 0 -Because $named.Text
+    Get-GentleVersion $sb | Should -Be '5.1.0'
+  }
+
+  It 'stars Update float-ai in the menu when only Gentle Shell is newer' {
+    $cache = Join-Path $sb.Repo 'float.cache.json'
+    Write-TestJson $cache ([ordered]@{ checked = (Get-Date).ToUniversalTime().ToString('o'); scope = ''; floatAi = [ordered]@{ behind = 0 }; tools = @('gentle-pi'); skills = @() })
+    $run = Invoke-Float $sb -Environment ((Get-Vars $sb) + @{ FLOAT_KEYS = 'Escape'; FLOAT_LINES = '31'; FLOAT_COLUMNS = '110' })
+    $run.Text | Should -Match "Update float-ai\s+$([char] 0x2605) new Gentle Shell"
+  }
+
+  It 'ends as failed when npm cannot update it, and still installs what is here' {
+    $run = Invoke-Float $sb @('upgrade', '-SkipPlugins') -Environment ((Get-Vars $sb) | ForEach-Object { $_['FLOAT_TEST_NPM_FAIL'] = '1'; $_ })
+    $run.ExitCode | Should -Be 1 -Because $run.Text
+    $run.Text | Should -Match 'Gentle Shell was not updated'
+    Get-Content -Raw -LiteralPath $skill | Should -Match "Gentle Shell's chained-pr"
+  }
+
+  It 'updates it before the install, which brings the new one to Claude Code' {
+    $run = Invoke-Float $sb @('upgrade', '-SkipPlugins') -Environment (Get-Vars $sb)
+    $run.ExitCode | Should -Be 0 -Because $run.Text
+    $run.Text | Should -Match "gentle-pi 5\.1\.0 $([char] 0x2192) 5\.4\.0"
+    $run.Text | Should -Not -Match 'Bring it to Claude Code with'
+    Get-Content -Raw -LiteralPath $skill | Should -Match 'The 5\.4\.0 text'
+  }
+
+  It 'does not install the version npm already gave' {
+    Clear-Content -LiteralPath (Join-Path $sb.Root 'npm.log')
+    $run = Invoke-Float $sb @('upgrade', '-SkipPlugins') -Environment (Get-Vars $sb)
+    $run.ExitCode | Should -Be 0 -Because $run.Text
+    Get-NpmLog $sb | Should -Not -Match 'install'
+  }
+
+  It 'tools gentle-pi updates it and says how to bring it to Claude Code' {
+    Write-TestJson (Join-Path $sb.NpmRoot 'gentle-pi/package.json') ([ordered]@{ name = 'gentle-pi'; version = '5.1.0' })
+    $run = Invoke-Float $sb @('tools', 'gentle-pi') -Environment (Get-Vars $sb)
+    $run.ExitCode | Should -Be 0 -Because $run.Text
+    $run.Text | Should -Match 'Bring it to Claude Code with: float-ai install'
+    Get-GentleVersion $sb | Should -Be '5.4.0'
+  }
+
+  It 'without the package installs nothing, and doctor does not count it as a missing tool' {
+    $none = New-UpgradeSandbox 'gentle-upgrade-none'
+    Rename-Item -LiteralPath (Join-Path $none.NpmRoot 'gentle-pi') -NewName 'other'
+    $run = Invoke-Float $none @('upgrade', '-SkipPlugins') -Environment (Get-Vars $none)
+    $run.ExitCode | Should -Be 0 -Because $run.Text
+    Get-NpmLog $none | Should -Not -Match 'install'
+    (Invoke-Float $none @('doctor', '-Offline') -Environment (Get-Vars $none)).Text | Should -Not -Match 'missing gentle-pi'
+  }
+}

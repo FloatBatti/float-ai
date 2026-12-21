@@ -1,5 +1,5 @@
 {
-  "comment": "Programs the setup expects. version: the command that prints the installed version. latest: where the newest version is published (npm package or GitHub repository tags). update: the command that updates the program, per platform (windows, other); missing means it is updated by hand (updateHint).",
+  "comment": "Programs the setup expects. version: the command that prints the installed version. latest: where the newest version is published (npm package or GitHub repository tags). update: the command that updates the program, per platform (windows, other); missing means it is updated by hand (updateHint). package: an npm package installed with -g and no command of its own, found in npm's global folder and optional: install and doctor say on their own what is missing without it.",
   "tools": [
     {
       "name": "claude",
@@ -32,6 +32,14 @@
       "version": ["codegraph", "--version"],
       "latest": { "npm": "@colbymchenry/codegraph" },
       "update": { "windows": ["npm", "install", "-g", "@colbymchenry/codegraph@latest"], "other": ["npm", "install", "-g", "@colbymchenry/codegraph@latest"] }
+    },
+    {
+      "name": "gentle-pi",
+      "package": "gentle-pi",
+      "neededBy": "Gentle AI's rules, review and agents",
+      "install": "npm install -g gentle-pi",
+      "latest": { "npm": "gentle-pi" },
+      "update": { "windows": ["npm", "install", "-g", "gentle-pi@latest"], "other": ["npm", "install", "-g", "gentle-pi@latest"] }
     },
     {
       "name": "node",
