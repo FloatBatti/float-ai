@@ -1,12 +1,11 @@
 {
-  "comment": "What install takes from Gentle Shell, so Claude Code runs the same skills and agents: its version of these skills (with the docs they link) and its workflow and Judgment Day agents, copied into the Claude Code folder from the gentle-pi package (the one npm installed with -g, or the folder FLOAT_GENTLE_PACKAGE names). An agent's tools take Claude Code's names (tools: Gentle Shell's name -> Claude Code's), in its frontmatter and where its text names one in backticks; a tool with no Claude Code name is left out, and an agent whose text still names one gets a warning. claudeTools: tools added to an agent on Claude Code, for the MCP servers float-ai installs (CodeGraph, Engram). agentText: text in an agent replaced before that (Gentle Shell's text -> Claude Code's), for sentences about tools Claude Code lacks. env: variables an agent needs, set in Claude Code's settings (env) to a file of the package, as Gentle Shell sets them for its agents. replaces: float-ai's own agents that Gentle Shell's replace (old -> new): install deletes the old one after a backup, and a model chosen for it becomes the new one's. mcpSkip: MCP servers install leaves out of Gentle Shell's mcp.json because Gentle Shell brings its own (engram comes with its companion setup, gentle-engram). installer: Gentle AI's installer (gentle-ai, in the package's .gentle-ai/v<version>/), which install runs into a staging folder for its Claude Code edition: components is what it asks for; its part of CLAUDE.md and its hooks (but the telemetry ones) are taken, and these skills and agents come from it, as it wrote them, instead of from the package (those listed only here come only from it).",
+  "comment": "What install takes from Gentle Shell, so Claude Code runs the same skills and agents: its version of these skills (with the docs they link) and its workflow agents, copied into the Claude Code folder from the gentle-pi package (the one npm installed with -g, or the folder FLOAT_GENTLE_PACKAGE names). An agent's tools take Claude Code's names (tools: Gentle Shell's name -> Claude Code's), in its frontmatter and where its text names one in backticks; a tool with no Claude Code name is left out, and an agent whose text still names one gets a warning. claudeTools: tools added to an agent on Claude Code, for the MCP servers float-ai installs (CodeGraph, Engram). agentText: text in an agent replaced before that (Gentle Shell's text -> Claude Code's), for sentences about tools Claude Code lacks. env: variables an agent needs, set in Claude Code's settings (env) to a file of the package, as Gentle Shell sets them for its agents. replaces: float-ai's own agents that Gentle Shell's replace (old -> new): install deletes the old one after a backup, and a model chosen for it becomes the new one's. mcpSkip: MCP servers install leaves out of Gentle Shell's mcp.json because Gentle Shell brings its own (engram comes with its companion setup, gentle-engram). installer: Gentle AI's installer (gentle-ai, in the package's .gentle-ai/v<version>/), which install runs into a staging folder for its Claude Code edition: components is what it asks for; its part of CLAUDE.md and its hooks (but the telemetry ones) are taken, and these skills and agents come from it, as it wrote them, instead of from the package (those listed only here come only from it). Judgment Day (the judgment-day skill and the jd-judge-a, jd-judge-b and jd-fix-agent agents) is float-ai's own, under claude/, so none of it is taken from Gentle Shell.",
   "skills": [
     "branch-pr",
     "chained-pr",
     "cognitive-doc-design",
     "comment-writer",
     "issue-creation",
-    "judgment-day",
     "skill-creator",
     "skill-improver",
     "work-unit-commits"
@@ -17,10 +16,7 @@
   "agents": [
     "gentle-ai-explore",
     "gentle-ai-verify",
-    "gentle-ai-worker",
-    "jd-judge-a",
-    "jd-judge-b",
-    "jd-fix-agent"
+    "gentle-ai-worker"
   ],
   "tools": {
     "read": "Read",
@@ -72,16 +68,12 @@
     "skills": [
       "chained-pr",
       "cognitive-doc-design",
-      "judgment-day",
       "skill-creator",
       "skill-improver",
       "skill-registry",
       "work-unit-commits"
     ],
     "agents": [
-      "jd-judge-a",
-      "jd-judge-b",
-      "jd-fix-agent",
       "review-risk",
       "review-resilience",
       "review-readability",

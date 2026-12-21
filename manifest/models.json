@@ -169,7 +169,7 @@
     "jd-judge-a": {
       "label": "Review judge A",
       "summary": "first blind reviewer of risky changes",
-      "detail": "Gentle Shell's Judgment Day judge, the same on both engines: one of two blind reviewers that look for bugs, security and design problems in a risky change. A different model than judge B gives more varied findings."
+      "detail": "float-ai's Judgment Day judge: one of two blind reviewers that look for bugs, security and design problems in a risky change. A different model than judge B gives more varied findings."
     },
     "jd-judge-b": {
       "label": "Review judge B",

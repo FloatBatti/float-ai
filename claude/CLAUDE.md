@@ -27,6 +27,10 @@ Engram persistent memory is active; its MCP server delivers the full protocol ev
 
 Gentle AI's ODD worker classes run as these agents, with `subagent_type` set: `odd-explorer` as `gentle-ai-explore`, `odd-worker` as `gentle-ai-worker`, `odd-verify` as `gentle-ai-verify`. They are Gentle Shell's agents with Claude Code's tool names, plus the CodeGraph and Engram tools; their model and effort come from the float-ai repository, `manifest/models.json`.
 
+## Review
+
+Judgment Day is float-ai's dual review: load the `judgment-day` skill, which runs the blind judges `jd-judge-a` and `jd-judge-b` and the fixer `jd-fix-agent`, float-ai's own agents. Gentle AI's review (`gentle-ai review`, `/rdd`) keeps its own agents: `review-risk`, `review-resilience`, `review-readability`, `review-reliability` and `review-refuter`. Run one review per change: when both would apply, ask the user which one.
+
 ## Safety
 
 - Never add "Co-Authored-By" or AI attribution to commits. Use conventional commits only.

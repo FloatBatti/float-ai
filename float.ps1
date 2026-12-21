@@ -67,7 +67,7 @@
   link     Adds a float-ai command to your PATH, so the menu opens from any folder.
 
   Gentle Shell, the gentle-pi npm package, brings its own version of some skills and of
-  the workflow and Judgment Day agents. Install finds it where npm keeps packages installed
+  the workflow agents. Install finds it where npm keeps packages installed
   with -g (npm root -g, or FLOAT_NPM_ROOT=<that folder> instead of asking npm), or takes the
   folder FLOAT_GENTLE_PACKAGE=<gentle-pi package folder> names, and copies Gentle Shell's
   version of the skills and agents in manifest/gentle.json into the Claude Code folder
@@ -1993,7 +1993,7 @@ function Install-Skills {
 }
 
 # ------------------------------------------------------------------ Gentle Shell
-# Gentle Shell's own version of some skills and of the workflow and Judgment Day agents
+# Gentle Shell's own version of some skills and of the workflow agents
 # (manifest/gentle.json) comes from its gentle-pi package (Get-GentlePackage) into the Claude
 # Code folder, so Claude Code runs the same ones; the catalog skills and the MCP servers go to
 # Gentle Shell's agent folder (FLOAT_GENTLE_DIR) too, when it is given.
@@ -2030,7 +2030,7 @@ function Find-GentleAi {
 
 # One line on how to get Gentle Shell, said when neither its package nor Gentle AI's installer
 # is found (Test-GentleNone).
-$GentleHint = "Gentle Shell (npm package gentle-pi) was not found, so Gentle AI's review, Judgment Day and agents are not installed: get it with npm install -g gentle-pi"
+$GentleHint = "Gentle Shell (npm package gentle-pi) was not found, so Gentle AI's review and agents are not installed: get it with npm install -g gentle-pi"
 function Test-GentleNone { return -not (Get-GentlePackage) -and -not (Find-GentleAi) }
 
 # The persona Gentle AI's installer gets for this machine's.
