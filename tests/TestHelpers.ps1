@@ -3,6 +3,9 @@
 # touches the network, the real ~/.claude, the real claude CLI or the user's PATH.
 
 $script:RepoRoot = Split-Path -Parent $PSScriptRoot
+# This machine's PATH without the folders that hold a gentle-ai, so a test finds only the
+# installers it names (Invoke-Float puts the sandbox's shims first).
+$script:TestPath = (@($env:PATH -split [regex]::Escape([IO.Path]::PathSeparator) | Where-Object { $_ -and -not (Get-ChildItem -LiteralPath $_ -Filter 'gentle-ai*' -ErrorAction SilentlyContinue) }) -join [IO.Path]::PathSeparator)
 
 # The claude shim: logs every call and keeps `claude mcp add-json/remove --scope user`
 # in <CLAUDE_CONFIG_DIR>/.claude.json and `claude plugin install/uninstall` in
@@ -89,8 +92,10 @@ function New-FloatSandbox([string] $Path, [string] $Ref, $SkillFrom) {
     Bin = Join-Path $Path 'bin'
     Log = Join-Path $Path 'claude.log'
     SkillRepo = Join-Path $Path 'skill-demo'
-    # The gentle-pi package the app names in FLOAT_GENTLE_PACKAGE (Invoke-Float passes it).
+    # The gentle-pi package Invoke-Float names in FLOAT_GENTLE_PACKAGE.
     GentlePackage = Join-Path $Path 'gentle-pi'
+    # npm's global folder, as FLOAT_NPM_ROOT: empty unless a test puts a package there.
+    NpmRoot = Join-Path $Path 'npm-global'
     Refs = $null
   }
   New-Item -ItemType Directory -Force -Path $sb.Repo, $sb.Home, $sb.Work, $sb.Shim, $sb.Bin | Out-Null
@@ -248,8 +253,10 @@ function Invoke-Float($Sandbox, [string[]] $Arguments = @(), [hashtable] $Enviro
     FLOAT_STATE_DIR = $null
     FLOAT_BUNDLED = $null
     FLOAT_GENTLE_DIR = $null
-    # As the app does when Gentle Shell is installed; a test passes $null for a machine without it.
+    # Gentle Shell's package; a test passes $null for a machine without it, where install looks
+    # in npm's global folder: the sandbox's own, never this machine's.
     FLOAT_GENTLE_PACKAGE = $Sandbox.GentlePackage
+    FLOAT_NPM_ROOT = $Sandbox.NpmRoot
     # No Gentle AI installer unless a test names one (New-GentleAiInstaller).
     FLOAT_GENTLE_AI = $null
     FLOAT_TEST_GENTLE_AI_LOG = $null
@@ -262,7 +269,7 @@ function Invoke-Float($Sandbox, [string[]] $Arguments = @(), [hashtable] $Enviro
     FLOAT_COLUMNS = $null
     FLOAT_COLOR = $null
     NO_COLOR = $null
-    PATH = $Sandbox.Shim + [IO.Path]::PathSeparator + $env:PATH
+    PATH = $Sandbox.Shim + [IO.Path]::PathSeparator + $script:TestPath
   }
   foreach ($key in $Environment.Keys) { $values[$key] = $Environment[$key] }
   $saved = @{}

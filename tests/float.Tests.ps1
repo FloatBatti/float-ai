@@ -2813,6 +2813,80 @@ Describe "Gentle AI's installer missing or failing" {
   }
 }
 
+Describe 'Gentle Shell found without FLOAT_GENTLE_PACKAGE' {
+  It 'takes the gentle-pi package npm installed for the whole machine' {
+    $sb = New-FloatSandbox (Join-Path $TestDrive 'npm-found')
+    New-GentlePackage (Join-Path $sb.NpmRoot 'gentle-pi')
+    $vars = @{ FLOAT_GENTLE_PACKAGE = $null }
+    $run = Invoke-Float $sb @('install', '-SkipPlugins') -Environment $vars
+    $run.ExitCode | Should -Be 0 -Because $run.Text
+    foreach ($file in 'skills/judgment-day/SKILL.md', 'skills/tui-design/SKILL.md', 'agents/jd-judge-a.md', 'agents/jd-judge-b.md', 'agents/jd-fix-agent.md', 'agents/gentle-ai-worker.md') {
+      Join-Path $sb.Home $file | Should -Exist
+    }
+    $run.Text | Should -Not -Match 'Gentle Shell was not found|npm install -g gentle-pi'
+    $doctor = Invoke-Float $sb @('doctor', '-Offline') -Environment $vars
+    $doctor.Text | Should -Not -Match 'Gentle Shell was not found|npm install -g gentle-pi|missing on this machine'
+  }
+
+  It 'leaves out a gentle-pi folder whose package.json names another package' {
+    $sb = New-FloatSandbox (Join-Path $TestDrive 'npm-other')
+    $other = Join-Path $sb.NpmRoot 'gentle-pi'
+    New-GentlePackage $other
+    Write-TestJson (Join-Path $other 'package.json') ([ordered]@{ name = 'not-gentle'; version = '1.0.0' })
+    $run = Invoke-Float $sb @('install', '-SkipPlugins') -Environment @{ FLOAT_GENTLE_PACKAGE = $null }
+    $run.ExitCode | Should -Be 0 -Because $run.Text
+    Join-Path $sb.Home 'agents/jd-judge-a.md' | Should -Not -Exist
+    $run.Text | Should -Match 'npm install -g gentle-pi'
+  }
+
+  It 'takes the package FLOAT_GENTLE_PACKAGE names over the one npm installed' {
+    $sb = New-FloatSandbox (Join-Path $TestDrive 'npm-override')
+    $npm = Join-Path $sb.NpmRoot 'gentle-pi'
+    New-GentlePackage $npm
+    [IO.File]::WriteAllText((Join-Path $npm 'skills/tui-design/SKILL.md'), "---`nname: gentle-ai-tui-design`ndescription: `"Trigger: tui.`"`n---`n`nnpm's own tui-design.`n")
+    $run = Invoke-Float $sb @('install', '-SkipPlugins')
+    $run.ExitCode | Should -Be 0 -Because $run.Text
+    $skill = Get-Content -Raw (Join-Path $sb.Home 'skills/tui-design/SKILL.md')
+    $skill | Should -Match "Gentle Shell's tui-design"
+    $skill | Should -Not -Match "npm's own"
+  }
+
+  It 'runs a gentle-ai on PATH without a package, and the one FLOAT_GENTLE_AI names over it' {
+    $sb = New-FloatSandbox (Join-Path $TestDrive 'gentle-ai-path')
+    $onPath = Join-Path $TestDrive 'gentle-ai-path/path-bin/gentle-ai.ps1'
+    New-GentleAiInstaller $onPath
+    $sep = [IO.Path]::PathSeparator
+    $vars = @{ FLOAT_GENTLE_PACKAGE = $null; PATH = (Split-Path -Parent $onPath) + $sep + $sb.Shim + $sep + $script:TestPath }
+    $run = Invoke-Float $sb @('install', '-SkipPlugins') -Environment $vars
+    $run.ExitCode | Should -Be 0 -Because $run.Text
+    # Its rules and hooks are installed; its skills and agents, as with FLOAT_GENTLE_AI, only with the package.
+    Get-Content -Raw (Join-Path $sb.Home 'CLAUDE.md') | Should -Match "Gentle AI's (neutral|gentleman) rules"
+    Join-Path $sb.Home 'float-ai/bin/gentle-ai.ps1' | Should -Exist
+    $run.Text | Should -Not -Match 'npm install -g gentle-pi'
+    $run.Text | Should -Match 'Gentle Shell was not found, so these were not installed'
+    $override = Join-Path $TestDrive 'gentle-ai-path/override/gentle-ai.ps1'
+    New-GentleAiInstaller $override
+    Add-Content -LiteralPath $override -Value '# the override'
+    $vars['FLOAT_GENTLE_AI'] = $override
+    (Invoke-Float $sb @('install', '-SkipPlugins') -Environment $vars).ExitCode | Should -Be 0
+    Get-Content -Raw (Join-Path $sb.Home 'float-ai/bin/gentle-ai.ps1') | Should -Match '# the override'
+  }
+
+  It 'says in one line how to get Gentle Shell when neither its package nor gentle-ai is found, and installs the rest' {
+    $sb = New-FloatSandbox (Join-Path $TestDrive 'gentle-none')
+    $vars = @{ FLOAT_GENTLE_PACKAGE = $null }
+    $run = Invoke-Float $sb @('install', '-SkipPlugins') -Environment $vars
+    $run.ExitCode | Should -Be 0 -Because $run.Text
+    $hint = "Gentle Shell (npm package gentle-pi) was not found, so Gentle AI's review, Judgment Day and agents are not installed: get it with npm install -g gentle-pi"
+    ([regex]::Matches($run.Text, [regex]::Escape($hint))).Count | Should -Be 1 -Because $run.Text
+    $run.Text | Should -Not -Match "Gentle AI's installer \(gentle-ai\) was not found"
+    Get-Content -Raw (Join-Path $sb.Home 'CLAUDE.md') | Should -Match '# float-ai'
+    Join-Path $sb.Home 'skills/demo/SKILL.md' | Should -Exist
+    $doctor = Invoke-Float $sb @('doctor', '-Offline') -Environment $vars
+    ([regex]::Matches($doctor.Text, [regex]::Escape($hint))).Count | Should -Be 1 -Because $doctor.Text
+  }
+}
+
 Describe 'Gentle Shell missing or out of scope' {
   It 'copies nothing without a package, names what is missing, and keeps what an earlier install copied' {
     $sb = New-FloatSandbox (Join-Path $TestDrive 'no-gentle')

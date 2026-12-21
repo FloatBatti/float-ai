@@ -66,23 +66,27 @@
            so upgrade and the update check leave its folder alone.
   link     Adds a float-ai command to your PATH, so the menu opens from any folder.
 
-  Gentle Shell, the app's other engine, runs the same skills and agents. With
-  FLOAT_GENTLE_PACKAGE=<gentle-pi package folder>, install copies Gentle Shell's own
-  version of the skills and Judgment Day agents in manifest/gentle.json into the Claude
-  Code folder (an agent's tools take Claude Code's names, its model and effort are this
-  machine's), with the docs they link. A file of yours inside one of those skill folders
+  Gentle Shell, the gentle-pi npm package, brings its own version of some skills and of
+  the workflow and Judgment Day agents. Install finds it where npm keeps packages installed
+  with -g (npm root -g, or FLOAT_NPM_ROOT=<that folder> instead of asking npm), or takes the
+  folder FLOAT_GENTLE_PACKAGE=<gentle-pi package folder> names, and copies Gentle Shell's
+  version of the skills and agents in manifest/gentle.json into the Claude Code folder
+  (an agent's tools take Claude Code's names, its model and effort are this machine's),
+  with the docs they link. A file of yours inside one of those skill folders
   stays; -Prune deletes it, after a backup. With FLOAT_GENTLE_DIR=<Gentle Shell's agent
   folder>, install also puts the catalog skills in its skills folder and adds the MCP
   servers to its mcp.json (not engram, which Gentle Shell brings), leaving a server it
   already lists as it is (whole machine only, not -Project); skills <name> updates that
   copy too. It records what it puts there, and -Prune removes what the repository no
   longer lists, after a backup; a skill or server you set up there yourself stays.
-  Without the package, install and doctor name what is missing. Gentle AI's installer,
-  gentle-ai, which the package carries under .gentle-ai/v<version>/ (or the file
-  FLOAT_GENTLE_AI names), runs for its Claude Code edition in a staging folder with a
-  HOME of its own and no telemetry: its part of CLAUDE.md goes above float-ai's rules, its
-  skills and agents (manifest/gentle.json installer) and its hooks but the telemetry ones
-  are installed too (whole machine only, not -Project). Those hooks call that gentle-ai by
+  Without the package, install and doctor name what is missing; when Gentle AI's
+  installer is not found either, they say how to get both: npm install -g gentle-pi.
+  Gentle AI's installer, gentle-ai (the file FLOAT_GENTLE_AI names, else the newest one the
+  package carries under .gentle-ai/v<version>/, else a gentle-ai on PATH), runs for its
+  Claude Code edition in a staging folder with a HOME of its own and no telemetry: its
+  part of CLAUDE.md goes above float-ai's rules, its skills and agents (manifest/gentle.json
+  installer) and its hooks but the telemetry ones are installed too (whole machine only,
+  not -Project). Those hooks call that gentle-ai by
   its full path, and settings.json's env gets DO_NOT_TRACK=1 and GENTLE_AI_NO_SELF_UPDATE=1.
   The installer is stopped after 120 seconds; FLOAT_GENTLE_AI_TIMEOUT=<seconds> sets another
   limit.
@@ -592,9 +596,9 @@ function Read-SourceMarker([string] $Dir) {
   return Read-Json (Join-Path $Dir $SourceMarker)
 }
 
-# Gentle Shell, the app's other engine: what install takes from it (manifest/gentle.json),
-# the gentle-pi package it takes it from (FLOAT_GENTLE_PACKAGE) and Gentle Shell's agent
-# folder (FLOAT_GENTLE_DIR), which gets the catalog skills and the MCP servers too.
+# Gentle Shell: what install takes from it (manifest/gentle.json), the gentle-pi package it
+# takes it from (Get-GentlePackage) and Gentle Shell's agent folder (FLOAT_GENTLE_DIR,
+# optional), which gets the catalog skills and the MCP servers too.
 $GentleManifest = Read-Json (Join-Path $Root 'manifest/gentle.json')
 $GentleSkills = @(if ($GentleManifest.Contains('skills')) { $GentleManifest['skills'] })
 $GentleAgents = @(if ($GentleManifest.Contains('agents')) { $GentleManifest['agents'] })
@@ -614,7 +618,40 @@ $GentleInstallerSkills = @(if ($GentleInstaller.Contains('skills')) { $GentleIns
 $GentleInstallerAgents = @(if ($GentleInstaller.Contains('agents')) { $GentleInstaller['agents'] })
 $GentleSkills = @(@($GentleSkills) + @($GentleInstallerSkills | Where-Object { $GentleSkills -notcontains $_ }))
 $GentleAgents = @(@($GentleAgents) + @($GentleInstallerAgents | Where-Object { $GentleAgents -notcontains $_ }))
-$GentlePackage = if ($env:FLOAT_GENTLE_PACKAGE) { $env:FLOAT_GENTLE_PACKAGE } else { $null }
+
+# npm's folder for packages installed with -g: FLOAT_NPM_ROOT, else what npm root -g says;
+# $null without npm or an answer.
+function Get-NpmRoot {
+  if ($env:FLOAT_NPM_ROOT) { return $env:FLOAT_NPM_ROOT }
+  $npm = Get-Command 'npm' -CommandType Application -ErrorAction SilentlyContinue | Select-Object -First 1
+  if (-not $npm) { return $null }
+  try { $root = "$(& $npm.Source root -g 2>$null)".Trim() } catch { return $null }
+  if ($LASTEXITCODE -ne 0 -or -not $root) { return $null }
+  return $root
+}
+
+# The gentle-pi package npm installed for the whole machine: <npm root -g>/gentle-pi, when its
+# package.json names gentle-pi; $null otherwise.
+function Find-GlobalGentlePackage {
+  $root = Get-NpmRoot
+  if (-not $root) { return $null }
+  $package = Join-Path $root 'gentle-pi'
+  $manifest = Join-Path $package 'package.json'
+  if (-not (Test-Path -LiteralPath $manifest -PathType Leaf)) { return $null }
+  $name = try { [string] (Read-Json $manifest)['name'] } catch { '' }
+  if ($name -cne 'gentle-pi') { return $null }
+  return [IO.Path]::GetFullPath($package)
+}
+
+# The gentle-pi package install takes Gentle Shell's part from: FLOAT_GENTLE_PACKAGE when set
+# (even a folder that is not there, which install and doctor then name), else the one npm
+# installed (Find-GlobalGentlePackage), looked up once per run; $null without one.
+$script:GentlePackageLookup = $null
+function Get-GentlePackage {
+  if ($env:FLOAT_GENTLE_PACKAGE) { return $env:FLOAT_GENTLE_PACKAGE }
+  if ($null -eq $script:GentlePackageLookup) { $script:GentlePackageLookup = [pscustomobject]@{ Path = Find-GlobalGentlePackage } }
+  return $script:GentlePackageLookup.Path
+}
 $GentleDir = if ($env:FLOAT_GENTLE_DIR) { $env:FLOAT_GENTLE_DIR } else { $null }
 
 # ------------------------------------------------------------------ language
@@ -1138,13 +1175,13 @@ function Get-SettingsTargets {
 
 # The variables Gentle Shell's agents need (manifest/gentle.json env), each set to its file
 # in the package, or $null to take it out (the workflow not chosen, or the package without
-# that file). $null when no package is given: what an install from the app set stays.
+# that file). $null when no package is found: what an earlier install set stays.
 function Get-GentleEnv {
   if (-not (Test-GentlePackage)) { return $null }
   $out = [ordered]@{}
   $wanted = Test-Chosen 'components' 'workflow'
   foreach ($name in @($GentleEnv.Keys)) {
-    $path = Join-Path $GentlePackage $GentleEnv[$name]
+    $path = Join-Path (Get-GentlePackage) $GentleEnv[$name]
     $out[$name] = if ($wanted -and (Test-Path -LiteralPath $path -PathType Leaf)) { [IO.Path]::GetFullPath($path) } else { $null }
   }
   return $out
@@ -1957,13 +1994,12 @@ function Install-Skills {
 }
 
 # ------------------------------------------------------------------ Gentle Shell
-# The app runs two engines, Claude Code and Gentle Shell, and both should run the same
-# skills and agents. Gentle Shell's own version of some skills and of the Judgment Day
-# agents (manifest/gentle.json) comes from its gentle-pi package (FLOAT_GENTLE_PACKAGE)
-# into the Claude Code folder; the catalog skills and the MCP servers go to Gentle Shell's
-# agent folder (FLOAT_GENTLE_DIR) too.
+# Gentle Shell's own version of some skills and of the workflow and Judgment Day agents
+# (manifest/gentle.json) comes from its gentle-pi package (Get-GentlePackage) into the Claude
+# Code folder, so Claude Code runs the same ones; the catalog skills and the MCP servers go to
+# Gentle Shell's agent folder (FLOAT_GENTLE_DIR) too, when it is given.
 
-function Test-GentlePackage { return [bool] $GentlePackage -and (Test-Path -LiteralPath (Join-Path $GentlePackage 'package.json')) }
+function Test-GentlePackage { return [bool] (Get-GentlePackage) -and (Test-Path -LiteralPath (Join-Path (Get-GentlePackage) 'package.json')) }
 
 # Gentle AI ships its own Claude Code edition: the rules of CLAUDE.md, skills, agents and
 # hooks, its receipt-driven review among them. Install runs its installer, gentle-ai, into a
@@ -1972,22 +2008,31 @@ function Test-GentlePackage { return [bool] $GentlePackage -and (Test-Path -Lite
 # the telemetry ones; float-ai's own rules and files go on top. The run sends no telemetry
 # (DO_NOT_TRACK) and does not update itself. Only for the whole machine, not a project.
 
-# The gentle-ai installer: FLOAT_GENTLE_AI, or the newest one in the gentle-pi package
-# (.gentle-ai/v<version>/); $null when there is none.
+# The gentle-ai installer: FLOAT_GENTLE_AI, else the newest one in the gentle-pi package
+# (.gentle-ai/v<version>/), else a gentle-ai on PATH; $null when there is none.
 function Find-GentleAi {
   if ($env:FLOAT_GENTLE_AI) { return $(if (Test-Path -LiteralPath $env:FLOAT_GENTLE_AI -PathType Leaf) { $env:FLOAT_GENTLE_AI }) }
-  if (-not (Test-GentlePackage)) { return $null }
-  $base = Join-Path $GentlePackage '.gentle-ai'
-  if (-not (Test-Path -LiteralPath $base -PathType Container)) { return $null }
-  $name = if ($IsWindows) { 'gentle-ai.exe' } else { 'gentle-ai' }
-  $found = @(Get-ChildItem -LiteralPath $base -Directory | ForEach-Object {
-      $number = [regex]::Match($_.Name, '^v(\d+(?:\.\d+){1,3})$').Groups[1].Value
-      $path = Join-Path $_.FullName $name
-      if ($number -and (Test-Path -LiteralPath $path -PathType Leaf)) { [pscustomobject]@{ Version = [version] $number; Path = $path } }
-    } | Sort-Object Version -Descending)
-  if ($found.Count -eq 0) { return $null }
-  return $found[0].Path
+  if (Test-GentlePackage) {
+    $base = Join-Path (Get-GentlePackage) '.gentle-ai'
+    $name = if ($IsWindows) { 'gentle-ai.exe' } else { 'gentle-ai' }
+    $found = @(if (Test-Path -LiteralPath $base -PathType Container) {
+        Get-ChildItem -LiteralPath $base -Directory | ForEach-Object {
+          $number = [regex]::Match($_.Name, '^v(\d+(?:\.\d+){1,3})$').Groups[1].Value
+          $path = Join-Path $_.FullName $name
+          if ($number -and (Test-Path -LiteralPath $path -PathType Leaf)) { [pscustomobject]@{ Version = [version] $number; Path = $path } }
+        } | Sort-Object Version -Descending
+      })
+    if ($found.Count -gt 0) { return $found[0].Path }
+  }
+  $onPath = Get-Command 'gentle-ai' -CommandType Application, ExternalScript -ErrorAction SilentlyContinue | Select-Object -First 1
+  if ($onPath) { return $onPath.Source }
+  return $null
 }
+
+# One line on how to get Gentle Shell, said when neither its package nor Gentle AI's installer
+# is found (Test-GentleNone).
+$GentleHint = "Gentle Shell (npm package gentle-pi) was not found, so Gentle AI's review, Judgment Day and agents are not installed: get it with npm install -g gentle-pi"
+function Test-GentleNone { return -not (Get-GentlePackage) -and -not (Find-GentleAi) }
 
 # The persona Gentle AI's installer gets for this machine's.
 function Get-GentleAiPersona { return $(if ((Get-Persona) -eq 'gentleman') { 'gentleman' } else { 'neutral' }) }
@@ -2011,7 +2056,8 @@ function Get-GentleAiOutput {
   $script:GentleAiRun = [pscustomobject]@{ Key = $key; Dir = $null; Stage = $null; Hooks = [ordered]@{}; Warning = $null; Bin = $null }
   if (-not $wanted) { return $null }
   if (-not $bin) {
-    $script:GentleAiRun.Warning = T "Gentle AI's installer (gentle-ai) was not found in Gentle Shell's package: CLAUDE.md gets only float-ai's rules, and Gentle AI's review, skills and agents are not installed"
+    $script:GentleAiRun.Warning = if (-not (Get-GentlePackage)) { T $GentleHint }
+      else { T "Gentle AI's installer (gentle-ai) was not found in Gentle Shell's package or on PATH: CLAUDE.md gets only float-ai's rules, and Gentle AI's review, skills and agents are not installed" }
     return $null
   }
   $bin = $ExecutionContext.SessionState.Path.GetUnresolvedProviderPathFromPSPath($bin)
@@ -2100,6 +2146,13 @@ function Remove-GentleAiStage {
 function Show-GentleAiWarning {
   [void] (Get-GentleAiOutput)
   if ($script:GentleAiRun.Warning) { Warn $script:GentleAiRun.Warning }
+}
+
+# Without the package: the one line on how to get Gentle Shell when Gentle AI's installer is
+# not found either (it says what Gentle AI's warning would), else that warning.
+function Show-GentleMissing {
+  if (Test-GentleNone) { Warn (T $GentleHint); return }
+  Show-GentleAiWarning
 }
 
 # Whether the installer's run has something to say (Show-GentleAiWarning).
@@ -2197,8 +2250,7 @@ function Install-GentleAiCopy {
 # The hooks in the settings.json Gentle AI's installer wrote in $Dir, without its telemetry
 # ones, each that runs gentle-ai calling $Bin (install's copy of the installer that ran,
 # Get-GentleAiCopyPath, or the installer itself when that copy cannot be written) by its quoted
-# full path: the app puts gentle-ai on its Claude Code tabs'
-# PATH, but a session started elsewhere has none. Throws when the file is not what Claude Code
+# full path: a Claude Code session may not have gentle-ai on its PATH. Throws when the file is not what Claude Code
 # reads (Get-GentleAiOutput says so).
 function Read-GentleAiHooks([string] $Dir, [string] $Bin) {
   $out = [ordered]@{}
@@ -2442,7 +2494,7 @@ function Get-GentleSkillFiles([string] $Name) {
   if ($installed) { return Get-FolderFiles $installed }
   if ($GentleInstallerSkills -contains $Name -and $GentleManifest['skills'] -notcontains $Name) { return $null }
   if (-not (Test-GentlePackage)) { return $null }
-  $source = Join-Path $GentlePackage "skills/$Name"
+  $source = Join-Path (Get-GentlePackage) "skills/$Name"
   if (-not (Test-Path -LiteralPath (Join-Path $source 'SKILL.md') -PathType Leaf)) { return $null }
   $files = [ordered]@{}
   $utf8 = [Text.UTF8Encoding]::new($false)
@@ -2521,7 +2573,7 @@ function Get-GentleAgent([string] $Name) {
   # Gentle AI's installer writes its agents for Claude Code already.
   $installed = Get-GentleAiAgent $Name
   if ($null -ne $installed) { return [pscustomobject]@{ Text = $installed; Lacks = @() } }
-  $path = Join-Path $GentlePackage "assets/agents/$Name.md"
+  $path = Join-Path (Get-GentlePackage) "assets/agents/$Name.md"
   if (-not (Test-Path -LiteralPath $path -PathType Leaf)) { return $none }
   $text = (Read-Text $path) -replace "\r\n", "`n"
   $match = [regex]::Match($text, $FrontmatterPattern)
@@ -2606,7 +2658,7 @@ function Get-GentleItems([switch] $AgentsOnly) {
       $items.Add([pscustomobject]@{ Kind = 'skill'; Name = '_shared'; Label = 'skills/_shared'; Target = $target; Files = $files; Diff = $diff; Text = $null; Source = $null; Lacks = @(); Ok = $diff.Changed.Count -eq 0 })
     }
     foreach ($doc in $GentleDocs) {
-      $source = Join-Path $GentlePackage $doc
+      $source = Join-Path (Get-GentlePackage) $doc
       $target = Join-Path $ClaudeDir $doc
       $found = Test-Path -LiteralPath $source -PathType Leaf
       $items.Add([pscustomobject]@{ Kind = 'doc'; Name = $doc; Label = $doc; Target = $target; Files = $null; Diff = $null; Text = $null; Source = $(if ($found) { $source }); Lacks = @(); Ok = $found -and (Test-Path -LiteralPath $target -PathType Leaf) -and (Get-Hash $source) -eq (Get-Hash $target) })
@@ -2653,21 +2705,22 @@ function Get-GentleMissing([switch] $AgentsOnly) {
   return , $labels.ToArray()
 }
 
-# Without FLOAT_GENTLE_PACKAGE (no Gentle Shell here) there is nothing to copy: what an
-# earlier install copied stays, and what is missing is pointed out.
+# Without the gentle-pi package (no Gentle Shell here) there is nothing to copy: what an
+# earlier install copied stays, and what is missing is pointed out. Without Gentle AI's
+# installer either, one line says how to get both (Show-GentleMissing).
 function Install-FromGentle([switch] $AgentsOnly) {
-  if (-not $GentlePackage) {
+  if (-not (Get-GentlePackage)) {
     $missing = Get-GentleMissing -AgentsOnly:$AgentsOnly
-    if ($missing.Count -eq 0 -and -not (Test-GentleAiWarning)) { return }
+    if ($missing.Count -eq 0 -and -not (Test-GentleAiWarning) -and -not (Test-GentleNone)) { return }
     Section 'From Gentle Shell'
-    Show-GentleAiWarning
+    Show-GentleMissing
     if ($missing.Count -gt 0) { Warn (T 'Gentle Shell was not found, so these were not installed: {0}' @($missing -join ', ')) }
     return
   }
   Section 'From Gentle Shell'
   $items = Get-GentleItems -AgentsOnly:$AgentsOnly
   Show-GentleAiWarning
-  if ($null -eq $items) { Warn (T 'Gentle Shell was not found at {0}: its skills ({1}) and agents were not installed' @($GentlePackage, ($GentleSkills -join ', '))); return }
+  if ($null -eq $items) { Warn (T 'Gentle Shell was not found at {0}: its skills ({1}) and agents were not installed' @((Get-GentlePackage), ($GentleSkills -join ', '))); return }
   foreach ($item in $items) {
     if (-not (Test-GentleFound $item)) { Warn (T 'Gentle Shell has no {0} that Claude Code can use' @($item.Label)); continue }
     if ($item.Ok) { Ok $item.Label }
@@ -2838,17 +2891,17 @@ function Install-ForGentle {
 # Doctor's part: what differs from what install would bring from and to Gentle Shell.
 function Test-Gentle {
   $items = Get-GentleItems
-  if (-not $GentlePackage) {
+  if (-not (Get-GentlePackage)) {
     $missing = Get-GentleMissing
-    if ($missing.Count -gt 0 -or (Test-GentleAiWarning)) {
+    if ($missing.Count -gt 0 -or (Test-GentleAiWarning) -or (Test-GentleNone)) {
       Section 'From Gentle Shell'
-      Show-GentleAiWarning
+      Show-GentleMissing
       if ($missing.Count -gt 0) { Warn (T 'Gentle Shell was not found, so these were not installed: {0}' @($missing -join ', ')) }
     }
   } elseif ($null -eq $items) {
     Section 'From Gentle Shell'
     Show-GentleAiWarning
-    Warn (T 'Gentle Shell was not found at {0}: its skills ({1}) and agents were not installed' @($GentlePackage, ($GentleSkills -join ', ')))
+    Warn (T 'Gentle Shell was not found at {0}: its skills ({1}) and agents were not installed' @((Get-GentlePackage), ($GentleSkills -join ', ')))
   }
   if ($null -ne $items) {
     Section 'From Gentle Shell'
@@ -4188,7 +4241,7 @@ function Get-SkillDescription([string] $Name) {
   if ($script:SkillText.Contains($Name)) { return [string] $script:SkillText[$Name] }
   $path = Join-Path $RepoClaude "skills/$Name/SKILL.md"
   # A skill float-ai takes from Gentle Shell is described by Gentle Shell's copy.
-  if (-not (Test-Path -LiteralPath $path) -and $GentleSkills -contains $Name -and (Test-GentlePackage)) { $path = Join-Path $GentlePackage "skills/$Name/SKILL.md" }
+  if (-not (Test-Path -LiteralPath $path) -and $GentleSkills -contains $Name -and (Test-GentlePackage)) { $path = Join-Path (Get-GentlePackage) "skills/$Name/SKILL.md" }
   # One only Gentle AI's installer brings, by its copy once a run wrote it (the menu runs no installer for it).
   if (-not (Test-Path -LiteralPath $path) -and $null -ne $script:GentleAiRun -and $script:GentleAiRun.Dir) { $path = Join-Path $script:GentleAiRun.Dir "skills/$Name/SKILL.md" }
   if (-not (Test-Path -LiteralPath $path)) { return '' }
@@ -4765,7 +4818,7 @@ function Invoke-Install([switch] $Preview) {
       $sections = @('Models', 'Files', 'Settings')
       if (-not $SkipPlugins) { $sections += @('Local marketplaces', 'Marketplaces and plugins') }
       $sections += 'Skills from their repositories'
-      if ($GentlePackage) { $sections += 'From Gentle Shell' }
+      if ((Get-GentlePackage)) { $sections += 'From Gentle Shell' }
       $sections += 'MCP servers'
       if ($GentleDir -and -not $script:ProjectDir) { $sections += 'Gentle Shell' }
       Start-Live $(if ($DryRun) { T 'Previewing the install' } else { T 'Installing' }) $sections
