@@ -604,7 +604,6 @@ $GentleSkills = @(if ($GentleManifest.Contains('skills')) { $GentleManifest['ski
 $GentleAgents = @(if ($GentleManifest.Contains('agents')) { $GentleManifest['agents'] })
 $GentleDocs = @(if ($GentleManifest.Contains('docs')) { $GentleManifest['docs'] })
 $GentleTools = if ($GentleManifest.Contains('tools')) { $GentleManifest['tools'] } else { [ordered]@{} }
-$GentleSkillText = if ($GentleManifest.Contains('skillText')) { $GentleManifest['skillText'] } else { [ordered]@{} }
 $GentleAgentText = if ($GentleManifest.Contains('agentText')) { $GentleManifest['agentText'] } else { [ordered]@{} }
 $GentleClaudeTools = if ($GentleManifest.Contains('claudeTools')) { $GentleManifest['claudeTools'] } else { [ordered]@{} }
 $GentleEnv = if ($GentleManifest.Contains('env')) { $GentleManifest['env'] } else { [ordered]@{} }
@@ -2502,8 +2501,8 @@ function Get-GentleSkillFiles([string] $Name) {
     $relative = [IO.Path]::GetRelativePath($source, $file.FullName).Replace('\', '/')
     if (Test-JunkPath $relative) { continue }
     # Assigned inside each branch: an if used as a value would unroll the bytes, and an empty file would become $null.
-    if ($relative -eq 'SKILL.md') { $bytes = $utf8.GetBytes((Set-GentleText (Set-GentleSkillNames (Set-SkillName (Read-Text $file.FullName) $Name)) $GentleSkillText)) }
-    elseif ($relative.EndsWith('.md')) { $bytes = $utf8.GetBytes((Set-GentleText (Set-GentleSkillNames (Read-Text $file.FullName)) $GentleSkillText)) }
+    if ($relative -eq 'SKILL.md') { $bytes = $utf8.GetBytes((Set-GentleSkillNames (Set-SkillName (Read-Text $file.FullName) $Name))) }
+    elseif ($relative.EndsWith('.md')) { $bytes = $utf8.GetBytes((Set-GentleSkillNames (Read-Text $file.FullName))) }
     else { $bytes = [IO.File]::ReadAllBytes($file.FullName) }
     $files[$relative] = $bytes
   }

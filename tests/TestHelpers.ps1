@@ -155,7 +155,8 @@ function New-GentlePackage([string] $Dir) {
   # A skill that sends to another by Gentle Shell's name for it.
   Add-Content -LiteralPath (Join-Path $Dir 'skills/skill-improver/SKILL.md') -Value 'New skills go through gentle-ai-skill-creator.' -NoNewline
   Add-Content -LiteralPath (Join-Path $Dir 'skills/gentle-ui-design/SKILL.md') -Value 'Terminal screens follow gentle-ai-tui-design. Pair with `gentle-design` when producing artboards: gentle-design owns delivery.' -NoNewline
-  # The design skill, named gentle-design, with what it says of Gentle Shell's design tools and command.
+  # The design skills (design, named gentle-design, gentle-ui-design and tui-design) need the
+  # Polymate app: the package still ships them, and install leaves them out.
   New-Item -ItemType Directory -Force -Path (Join-Path $Dir 'skills/design') | Out-Null
   [IO.File]::WriteAllText((Join-Path $Dir 'skills/design/SKILL.md'), "---`nname: gentle-design`ndescription: `"Trigger: design a screen.`"`n---`n`nGentle Shell's design.`nThe ``/gentle:design`` commands are optional shortcuts: every action also works through this skill and the ``gentle_design`` tool. When ``gentle_design`` or ``gentle_design_comments`` is not declared, call it from ``codemode`` as ``tools.gentle_design({...})`` or ``tools.gentle_design_comments({...})`` with the same arguments.`n- ``/gentle:design sync`` writes the system.`n- Read the open comments with the ``gentle_design_comments`` tool.`n- Mention that ``/gentle:design open <slug>`` shows the canvas.`n")
   New-Item -ItemType Directory -Force -Path (Join-Path $Dir 'skills/judgment-day/references'), (Join-Path $Dir 'docs'), (Join-Path $Dir 'assets/agents') | Out-Null

@@ -1813,7 +1813,7 @@ Describe 'Gentle Shell: the same skills and agents for both engines' {
   }
 
   It "copies Gentle Shell's version of its skills into the Claude Code folder, each named as its folder, with what they link" {
-    foreach ($name in 'branch-pr', 'chained-pr', 'cognitive-doc-design', 'comment-writer', 'design', 'gentle-ui-design', 'issue-creation', 'judgment-day', 'skill-creator', 'skill-improver', 'tui-design', 'work-unit-commits') {
+    foreach ($name in 'branch-pr', 'chained-pr', 'cognitive-doc-design', 'comment-writer', 'issue-creation', 'judgment-day', 'skill-creator', 'skill-improver', 'work-unit-commits') {
       $text = Get-Content -Raw (Join-Path $sb.Home "skills/$name/SKILL.md")
       $text | Should -Match "(?m)^name: $name$"
       $text | Should -Match "Gentle Shell's $name\."
@@ -1856,21 +1856,14 @@ Describe 'Gentle Shell: the same skills and agents for both engines' {
     $text = Get-Content -Raw (Join-Path $sb.Home 'skills/skill-improver/SKILL.md')
     $text | Should -Match 'go through skill-creator\.'
     $text | Should -Not -Match 'gentle-ai-'
-    $design = Get-Content -Raw (Join-Path $sb.Home 'skills/gentle-ui-design/SKILL.md')
-    $design | Should -Match 'follow tui-design\.'
-    $design | Should -Not -Match 'gentle-ai-'
-    $design | Should -Match 'Pair with `design` when producing artboards: design owns delivery\.'
   }
 
-  It "copies the design skill with the names the app's Claude Code tabs give its tools and command" {
-    $text = Get-Content -Raw (Join-Path $sb.Home 'skills/design/SKILL.md')
-    $text | Should -Match '(?m)^name: design$'
-    $text | Should -Match 'The `/design` commands are optional shortcuts: every action also works through this skill and the `mcp__polymate__design` tool\.
-'
-    $text | Should -Match '`/design sync` writes'
-    $text | Should -Match 'with the `mcp__polymate__design_comments` tool'
-    $text | Should -Match '`/design open <slug>` shows'
-    $text | Should -Not -Match 'gentle_design|gentle:design|gentle-design|codemode'
+  It 'leaves out the design skills the package still ships, which need the Polymate app' {
+    foreach ($name in 'design', 'gentle-ui-design', 'tui-design') {
+      Join-Path $sb.Home "skills/$name" | Should -Not -Exist
+      $install.Text | Should -Not -Match "skills/$name\b"
+    }
+    @((Read-TestJson $local)['installed']['skills']) | Should -Not -Contain 'design'
   }
 
   It 'leaves nothing for doctor to report, and changes nothing when it runs again' {
@@ -1935,6 +1928,23 @@ Describe 'Gentle Shell: the same skills and agents for both engines' {
     $fix = Get-Content -Raw (Join-Path $sb.Home 'agents/jd-fix-agent.md')
     $fix | Should -Match '(?m)^model: opus$'
     $fix | Should -Match '(?m)^effort: high$'
+  }
+
+  It 'names a design skill an earlier install copied as no longer in the repository, and removes it only with -Prune' {
+    $design = Join-Path $sb.Home 'skills/design'
+    New-Item -ItemType Directory -Force -Path $design | Out-Null
+    [IO.File]::WriteAllText((Join-Path $design 'SKILL.md'), "---`nname: design`n---`nAn earlier copy.`n")
+    $record = Read-TestJson $local
+    $record['installed']['skills'] = @(@($record['installed']['skills']) + 'design')
+    Write-TestJson $local $record
+    $run = Invoke-Float $sb @('install', '-SkipPlugins') -Environment $vars
+    $run.ExitCode | Should -Be 0 -Because $run.Text
+    $run.Text | Should -Match 'no longer in the repository: skill design \(use -Prune to remove it\)'
+    Join-Path $design 'SKILL.md' | Should -Exist
+    $prune = Invoke-Float $sb @('install', '-SkipPlugins', '-Prune') -Environment $vars
+    $prune.ExitCode | Should -Be 0 -Because $prune.Text
+    $design | Should -Not -Exist
+    @((Read-TestJson $local)['installed']['skills']) | Should -Not -Contain 'design'
   }
 }
 
@@ -2642,7 +2652,7 @@ Describe "Gentle AI's installer: its Claude Code edition, with float-ai's own on
 
   It "takes the installer's skills, shared files and agents as it wrote them" {
     Get-Content -Raw (Join-Path $sb.Home 'skills/judgment-day/SKILL.md') | Should -Match "Gentle AI's Claude Code judgment-day\."
-    Get-Content -Raw (Join-Path $sb.Home 'skills/go-testing/SKILL.md') | Should -Match "Gentle AI's go-testing\."
+    Join-Path $sb.Home 'skills/go-testing' | Should -Not -Exist -Because 'the installer writes it, but float-ai no longer takes it'
     Get-Content -Raw (Join-Path $sb.Home 'skills/_shared/skill-resolver.md') | Should -Match "Gentle AI's skill resolver\."
     foreach ($lens in 'review-risk', 'review-resilience', 'review-readability', 'review-reliability', 'review-refuter') {
       Get-Content -Raw (Join-Path $sb.Home "agents/$lens.md") | Should -Match "Gentle AI's $lens\."
@@ -2659,7 +2669,7 @@ Describe "Gentle AI's installer: its Claude Code edition, with float-ai's own on
   }
 
   It 'keeps taking from the package what the installer does not write' {
-    Get-Content -Raw (Join-Path $sb.Home 'skills/design/SKILL.md') | Should -Match 'mcp__polymate__design'
+    Get-Content -Raw (Join-Path $sb.Home 'skills/branch-pr/SKILL.md') | Should -Match "Gentle Shell's branch-pr\."
     Get-Content -Raw (Join-Path $sb.Home 'agents/gentle-ai-explore.md') | Should -Match '(?m)^name: gentle-ai-explore$'
   }
 
@@ -2734,8 +2744,8 @@ Describe "Gentle AI's installer missing or failing" {
     $env = (Read-TestJson (Join-Path $sb.Home 'settings.json'))['env']
     $env.Contains('DO_NOT_TRACK') | Should -BeFalse -Because 'without the installer there is nothing of it to turn off'
     $env.Contains('GENTLE_AI_NO_SELF_UPDATE') | Should -BeFalse
-    Join-Path $sb.Home 'skills/go-testing' | Should -Not -Exist
-    $run.Text | Should -Not -Match 'Gentle Shell has no skills/go-testing'
+    Join-Path $sb.Home 'skills/skill-registry' | Should -Not -Exist
+    $run.Text | Should -Not -Match 'Gentle Shell has no skills/skill-registry'
     Get-Content -Raw (Join-Path $sb.Home 'skills/judgment-day/SKILL.md') | Should -Match "Gentle Shell's judgment-day\." -Because 'the package still gives its own'
   }
 
@@ -2820,7 +2830,7 @@ Describe 'Gentle Shell found without FLOAT_GENTLE_PACKAGE' {
     $vars = @{ FLOAT_GENTLE_PACKAGE = $null }
     $run = Invoke-Float $sb @('install', '-SkipPlugins') -Environment $vars
     $run.ExitCode | Should -Be 0 -Because $run.Text
-    foreach ($file in 'skills/judgment-day/SKILL.md', 'skills/tui-design/SKILL.md', 'agents/jd-judge-a.md', 'agents/jd-judge-b.md', 'agents/jd-fix-agent.md', 'agents/gentle-ai-worker.md') {
+    foreach ($file in 'skills/judgment-day/SKILL.md', 'skills/work-unit-commits/SKILL.md', 'agents/jd-judge-a.md', 'agents/jd-judge-b.md', 'agents/jd-fix-agent.md', 'agents/gentle-ai-worker.md') {
       Join-Path $sb.Home $file | Should -Exist
     }
     $run.Text | Should -Not -Match 'Gentle Shell was not found|npm install -g gentle-pi'
@@ -2843,11 +2853,11 @@ Describe 'Gentle Shell found without FLOAT_GENTLE_PACKAGE' {
     $sb = New-FloatSandbox (Join-Path $TestDrive 'npm-override')
     $npm = Join-Path $sb.NpmRoot 'gentle-pi'
     New-GentlePackage $npm
-    [IO.File]::WriteAllText((Join-Path $npm 'skills/tui-design/SKILL.md'), "---`nname: gentle-ai-tui-design`ndescription: `"Trigger: tui.`"`n---`n`nnpm's own tui-design.`n")
+    [IO.File]::WriteAllText((Join-Path $npm 'skills/work-unit-commits/SKILL.md'), "---`nname: gentle-ai-work-unit-commits`ndescription: `"Trigger: commits.`"`n---`n`nnpm's own work-unit-commits.`n")
     $run = Invoke-Float $sb @('install', '-SkipPlugins')
     $run.ExitCode | Should -Be 0 -Because $run.Text
-    $skill = Get-Content -Raw (Join-Path $sb.Home 'skills/tui-design/SKILL.md')
-    $skill | Should -Match "Gentle Shell's tui-design"
+    $skill = Get-Content -Raw (Join-Path $sb.Home 'skills/work-unit-commits/SKILL.md')
+    $skill | Should -Match "Gentle Shell's work-unit-commits"
     $skill | Should -Not -Match "npm's own"
   }
 
@@ -2896,7 +2906,7 @@ Describe 'Gentle Shell missing or out of scope' {
     $run = Invoke-Float $sb @('install', '-SkipPlugins', '-Prune') -Environment $none
     $run.ExitCode | Should -Be 0 -Because $run.Text
     $run.Text | Should -Match 'Gentle Shell was not found, so these were not installed: [^\n]*skills/chained-pr, '
-    $run.Text | Should -Match 'not installed: [^\n]*skills/tui-design'
+    $run.Text | Should -Match 'not installed: [^\n]*skills/work-unit-commits'
     $run.Text | Should -Match 'agents/jd-fix-agent\.md'
     $run.Text | Should -Not -Match 'not installed: [^\n]*skills/judgment-day'
     $run.Text | Should -Not -Match 'only on this machine: skills/judgment-day'
