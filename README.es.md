@@ -81,7 +81,7 @@ cd float-ai
 
 Cada instalación agrega el comando `float-ai` a tu PATH si falta, sin importar cómo obtuviste float-ai.
 
-Una configuración hecha cuando el kit se llamaba poly o batrix sigue funcionando: install lee tus elecciones de `poly.local.json` hasta guardar `float.local.json`, toma la sección de `CLAUDE.md` que marcó con `<!-- poly:` (y la vuelve a escribir como `<!-- float:`), cuenta sus copias `poly-<hora>` y los marcadores `.poly-source.json` de sus skills como de float-ai, y borra un comando `poly` o `batrix` cuyo script ya no está.
+Una configuración hecha cuando el kit se llamaba poly o batrix sigue funcionando: install lee tus elecciones de `poly.local.json`, junto a `float.ps1`, hasta guardar `float.local.json` (si clonas de nuevo, copia antes ahí el archivo viejo), toma la sección de `CLAUDE.md` que marcó con `<!-- poly:` (y la vuelve a escribir como `<!-- float:`), cuenta sus copias `poly-<hora>` y los marcadores `.poly-source.json` de sus skills como de float-ai, y borra un comando `poly` o `batrix` cuyo script ya no está.
 
 `float-ai` abre el menú desde cualquier carpeta. Los menús están en inglés o en español: la primera vez eliges uno, y **Idioma / Language** en el menú lo cambia. La consola dibuja en color verdadero; define `NO_COLOR=1` para texto plano. **Configurar** te guía por nueve pasos con las flechas, la barra espaciadora y Enter:
 

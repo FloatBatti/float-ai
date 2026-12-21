@@ -81,7 +81,7 @@ cd float-ai
 
 Every install adds the `float-ai` command to your PATH when it is missing, however you got float-ai.
 
-A setup made while the kit was called poly or batrix keeps working: install reads its choices from `poly.local.json` until it saves `float.local.json`, takes over the `CLAUDE.md` section it marked `<!-- poly:` (writing it back as `<!-- float:`), counts its `poly-<time>` backups and its skills' `.poly-source.json` markers as float-ai's, and removes a `poly` or `batrix` command whose script is gone.
+A setup made while the kit was called poly or batrix keeps working: install reads its choices from `poly.local.json`, next to `float.ps1`, until it saves `float.local.json` (after a new clone, copy the old file there first), takes over the `CLAUDE.md` section it marked `<!-- poly:` (writing it back as `<!-- float:`), counts its `poly-<time>` backups and its skills' `.poly-source.json` markers as float-ai's, and removes a `poly` or `batrix` command whose script is gone.
 
 `float-ai` opens the menu from any folder. The menus are in English or Spanish: the first time, you pick one, and **Language / Idioma** in the menu changes it. The console draws in true color; set `NO_COLOR=1` for plain text. **Set up** walks you through nine steps with the arrow keys, space and enter:
 

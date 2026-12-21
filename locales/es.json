@@ -248,6 +248,7 @@
     "up to date": "al día",
     "new version": "versión nueva",
     "new Gentle Shell": "Gentle Shell nuevo",
+    "{0} is not the one float-ai wrote, so it stays as it is: delete it and install again to have float-ai keep it up to date": "{0} no es el que escribió float-ai, así que queda como está: bórralo y vuelve a instalar para que float-ai lo mantenga al día",
     "add the gentle-ai command: {0}": "agregar el comando gentle-ai: {0}",
     "could not write the gentle-ai command {0}: {1}": "no se pudo escribir el comando gentle-ai {0}: {1}",
     "gentle-ai is not on your PATH, so Gentle AI's review cannot run: add {0} to it, or run float-ai install": "gentle-ai no está en tu PATH, así que la revisión de Gentle AI no puede ejecutarse: agrega {0} o ejecuta float-ai install",

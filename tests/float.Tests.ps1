@@ -2888,7 +2888,10 @@ Describe 'Gentle Shell found without FLOAT_GENTLE_PACKAGE' {
     $run.ExitCode | Should -Be 0 -Because $run.Text
     # Its rules and hooks are installed; its skills and agents, as with FLOAT_GENTLE_AI, only with the package.
     Get-Content -Raw (Join-Path $sb.Home 'CLAUDE.md') | Should -Match "Gentle AI's (neutral|gentleman) rules"
-    Join-Path $sb.Home 'float-ai/bin/gentle-ai.ps1' | Should -Exist
+    # It may be a launcher that needs the files beside it: the hooks call it where it is.
+    Join-Path $sb.Home 'float-ai/bin/gentle-ai.ps1' | Should -Not -Exist
+    Get-Content -Raw (Join-Path $sb.Home 'settings.json') | Should -Match 'path-bin[\\/]+gentle-ai\.ps1'
+    (Invoke-Float $sb @('doctor', '-Offline') -Environment $vars).Text | Should -Not -Match "Gentle AI's hooks run its installer"
     $run.Text | Should -Not -Match 'npm install -g gentle-pi'
     $run.Text | Should -Match 'Gentle Shell was not found, so these were not installed'
     $override = Join-Path $TestDrive 'gentle-ai-path/override/gentle-ai.ps1'
@@ -3066,12 +3069,18 @@ Describe 'after the renames from batrix and poly' {
     [IO.File]::ReadAllText($former) | Should -Be $before
   }
 
-  It 'reads float.local.json, not poly.local.json, when both are there' {
+  It 'reads the newer of float.local.json and poly.local.json: float-ai was the name before poly too' {
     $sb = New-FloatSandbox (Join-Path $TestDrive 'renamed-choices-both')
     Write-TestJson (Join-Path $sb.Repo 'poly.local.json') ([ordered]@{ language = 'en'; persona = 'neutral' })
     Write-TestJson (Join-Path $sb.Repo 'float.local.json') ([ordered]@{ language = 'en'; persona = 'gentleman' })
+    $old = [datetime]::new(2001, 1, 1, 0, 0, 0, [DateTimeKind]::Utc)
+    [IO.File]::SetLastWriteTimeUtc((Join-Path $sb.Repo 'poly.local.json'), $old)
     $choices = ((Invoke-Float $sb @('api', 'state')).Text | ConvertFrom-Json -AsHashtable)['choices']
     $choices['persona'] | Should -Be 'gentleman'
+    # Left from before the kit was called poly.
+    [IO.File]::SetLastWriteTimeUtc((Join-Path $sb.Repo 'float.local.json'), $old.AddYears(-1))
+    $choices = ((Invoke-Float $sb @('api', 'state')).Text | ConvertFrom-Json -AsHashtable)['choices']
+    $choices['persona'] | Should -Be 'neutral'
   }
 
   It 'counts a skill whose source marker has the name poly gave it as installed by float-ai' {
@@ -3325,6 +3334,15 @@ Describe "the gentle-ai command Gentle AI's rules call by name" {
     $run.ExitCode | Should -Be 0 -Because $run.Text
     (Get-FileHash -LiteralPath $command).Hash | Should -Be (Get-FileHash -LiteralPath $installer).Hash
     (Invoke-Float $sb @('doctor', '-Offline') -Environment ($vars + @{ PATH = $path })).Text | Should -Not -Match 'gentle-ai is not on your PATH'
+  }
+
+  It 'does not write over the one there once it is no longer the file it wrote' {
+    Set-Content -LiteralPath $command -Value 'a newer build of the user'
+    Add-Content -LiteralPath $installer -Value '# newer still'
+    $run = Invoke-Float $sb @('install', '-SkipPlugins') -Environment $vars
+    $run.ExitCode | Should -Be 0 -Because $run.Text
+    $run.Text | Should -Match 'is not the one float-ai wrote'
+    Get-Content -Raw -LiteralPath $command | Should -Match 'a newer build of the user'
   }
 
   It "leaves the user's own gentle-ai alone, in that folder or elsewhere on the PATH" {

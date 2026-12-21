@@ -665,13 +665,19 @@ $SeedLocalPath = Join-Path $Root 'float.local.json'
 
 # This machine's choices at $Path. The global ones come from $Root's float.local.json while
 # the state folder has none yet; that file is only read, the next save goes to the state folder.
-# While the kit was called poly the choices were kept in poly.local.json next to it: read, never written.
+# While the kit was called poly the choices were kept in poly.local.json next to it: read, never
+# written. The kit was float-ai before poly too, so a float.local.json older than it holds the
+# choices from before that: the newer of the two counts.
 function Read-Local([string] $Path) {
-  $former = { param([string] $File) Join-Path (Split-Path -Parent $File) 'poly.local.json' }
-  $candidates = @($Path, (& $former $Path))
-  if ($Path -eq $GlobalLocalPath -and $GlobalLocalPath -ne $SeedLocalPath) { $candidates += @($SeedLocalPath, (& $former $SeedLocalPath)) }
-  $found = @($candidates | Where-Object { Test-Path -LiteralPath $_ -PathType Leaf }) + @($Path)
-  return Rename-ReplacedModels (Read-Json $found[0])
+  $files = @($Path)
+  if ($Path -eq $GlobalLocalPath -and $GlobalLocalPath -ne $SeedLocalPath) { $files += $SeedLocalPath }
+  foreach ($file in $files) {
+    $former = Join-Path (Split-Path -Parent $file) 'poly.local.json'
+    $here = Test-Path -LiteralPath $file -PathType Leaf
+    if ((Test-Path -LiteralPath $former -PathType Leaf) -and (-not $here -or [IO.File]::GetLastWriteTimeUtc($former) -gt [IO.File]::GetLastWriteTimeUtc($file))) { return Rename-ReplacedModels (Read-Json $former) }
+    if ($here) { return Rename-ReplacedModels (Read-Json $file) }
+  }
+  return Rename-ReplacedModels (Read-Json $Path)
 }
 
 # $Local with a model chosen for one of float-ai's old agents (manifest/gentle.json replaces)
@@ -2189,11 +2195,21 @@ function Get-GentleAiCopyPath([string] $Bin) {
   return [IO.Path]::GetFullPath((Join-Path $ClaudeDir 'float-ai' 'bin' $name))
 }
 
+# Whether $Bin is a gentle-ai the user installed, found on the PATH (Find-GentleAi's last
+# resort). It is called where it is, never copied: it may be a package manager's launcher,
+# which finds the real program through the files beside it.
+function Test-GentleAiOnPath([string] $Bin) {
+  if ($env:FLOAT_GENTLE_AI) { return $false }
+  $onPath = Get-Command 'gentle-ai' -CommandType Application, ExternalScript -ErrorAction SilentlyContinue | Select-Object -First 1
+  return $null -ne $onPath -and $onPath.Source -eq $Bin
+}
+
 # The program Gentle AI's hooks call for the installer $Bin: install's copy (Get-GentleAiCopyPath),
 # or $Bin itself while there is no copy and the last install recorded that its hooks call $Bin
 # (it could not write the copy; Get-GentleAiRecordedPrograms). A copy that went missing after
 # install wrote it stays the target: doctor names it, and the next install writes it again.
 function Get-GentleAiHookTarget([string] $Bin) {
+  if (Test-GentleAiOnPath $Bin) { return $Bin }
   $copy = Get-GentleAiCopyPath $Bin
   if (Test-Path -LiteralPath $copy -PathType Leaf) { return $copy }
   $comparison = if ($IsWindows) { [StringComparison]::OrdinalIgnoreCase } else { [StringComparison]::Ordinal }
@@ -2231,21 +2247,25 @@ function Test-SameProgram([string] $A, [string] $B) {
 
 # The gentle-ai command, next to float-ai's (Get-LinkTarget): Gentle AI's rules and /rdd call it
 # by name, so without it on the PATH its review never starts. A gentle-ai of the user's own,
-# elsewhere on the PATH or already in that folder, is left alone: install writes over only the
-# one it recorded (installed.gentleAiCommand).
+# elsewhere on the PATH or in that folder, is left alone: install writes over only the very
+# file it wrote, whose SHA-256 it recorded (installed.gentleAiCommand), and names any other.
 function Install-GentleAiCommand {
   if ($script:ProjectDir -or -not (Get-GentleAiOutput)) { return }
   $bin = $script:GentleAiRun.Bin
   $file = Join-Path (Get-LinkTarget).Bin (Split-Path -Leaf (Get-GentleAiCopyPath $bin))
-  $own = @(Get-InstalledRecord 'gentleAiCommand') -contains $file
-  if (Test-Path -LiteralPath $file -PathType Leaf) { if (-not $own) { return } }
-  elseif (Get-Command 'gentle-ai' -CommandType Application, ExternalScript -ErrorAction SilentlyContinue) { return }
   if (Test-SameProgram $file $bin) { return }
+  if (Test-Path -LiteralPath $file -PathType Leaf) {
+    if (@(Get-InstalledRecord 'gentleAiCommand') -notcontains (Get-Hash $file)) {
+      Note (T '{0} is not the one float-ai wrote, so it stays as it is: delete it and install again to have float-ai keep it up to date' @(Format-Home $file))
+      return
+    }
+  }
+  elseif (Get-Command 'gentle-ai' -CommandType Application, ExternalScript -ErrorAction SilentlyContinue) { return }
   Step (T 'add the gentle-ai command: {0}' @(Format-Home $file))
   if ($DryRun) { return }
   try {
     Copy-Program $bin $file
-    Write-InstalledRecord 'gentleAiCommand' @($file)
+    Write-InstalledRecord 'gentleAiCommand' @(Get-Hash $file)
   }
   catch { Warn (T 'could not write the gentle-ai command {0}: {1}' @((Format-Home $file), $_.Exception.Message)) }
 }
@@ -2259,6 +2279,7 @@ function Install-GentleAiCommand {
 function Install-GentleAiCopy {
   if (-not (Get-GentleAiOutput)) { return }
   $bin = $script:GentleAiRun.Bin
+  if (Test-GentleAiOnPath $bin) { $script:GentleAiRun.Hooks = Read-GentleAiHooks $script:GentleAiRun.Dir $bin; return }
   $copy = Get-GentleAiCopyPath $bin
   if (Test-SameProgram $copy $bin) {
     $script:GentleAiRun.Hooks = Read-GentleAiHooks $script:GentleAiRun.Dir $copy
@@ -3657,7 +3678,7 @@ function Test-All {
     # Without install's copy, Gentle AI's hooks call the installer itself (Get-GentleAiOutput).
     if ((Get-GentleAiOutput) -and $script:GentleAiRun.Bin) {
       $copy = Get-GentleAiCopyPath $script:GentleAiRun.Bin
-      if ((Get-GentleAiHookTarget $script:GentleAiRun.Bin) -ne $copy) { Drift-Note (T "Gentle AI's hooks run its installer {0} because its copy {1} is not there (the next install writes it)" @((Format-Home $script:GentleAiRun.Bin), (Format-Home $copy))) }
+      if (-not (Test-GentleAiOnPath $script:GentleAiRun.Bin) -and (Get-GentleAiHookTarget $script:GentleAiRun.Bin) -ne $copy) { Drift-Note (T "Gentle AI's hooks run its installer {0} because its copy {1} is not there (the next install writes it)" @((Format-Home $script:GentleAiRun.Bin), (Format-Home $copy))) }
     }
   }
 
