@@ -1,4 +1,4 @@
-# Helpers for the poly.ps1 tests. Each sandbox holds a copy of the repository, a fake
+# Helpers for the float.ps1 tests. Each sandbox holds a copy of the repository, a fake
 # Claude Code home, a claude shim and a git repository for a catalog skill, so a run never
 # touches the network, the real ~/.claude, the real claude CLI or the user's PATH.
 
@@ -8,7 +8,7 @@ $script:RepoRoot = Split-Path -Parent $PSScriptRoot
 # in <CLAUDE_CONFIG_DIR>/.claude.json and `claude plugin install/uninstall` in
 # plugins/installed_plugins.json, as the real CLI does, so doctor can check the result.
 $script:ClaudeShim = @'
-$log = $env:POLYMATE_TEST_CLAUDE_LOG
+$log = $env:FLOAT_TEST_CLAUDE_LOG
 if ($log) { Add-Content -LiteralPath $log -Value ($args -join ' ') }
 if ($args.Count -ge 1 -and $args[0] -eq '--version') { Write-Output '9.9.9 (Claude Code)'; exit 0 }
 if ($args.Count -ge 3 -and $args[0] -eq 'mcp') {
@@ -31,11 +31,11 @@ if ($args.Count -ge 3 -and $args[0] -eq 'plugin' -and $args[1] -eq 'install') {
 }
 # A plugin whose id starts with "stuck" cannot be uninstalled, as when the real CLI fails.
 if ($args.Count -ge 3 -and $args[0] -eq 'plugin' -and $args[1] -in @('uninstall', 'remove') -and $args[2] -like 'stuck*') { exit 1 }
-# claude -p: keeps the prompt it read from stdin and answers POLYMATE_TEST_CLAUDE_REPLY.
+# claude -p: keeps the prompt it read from stdin and answers FLOAT_TEST_CLAUDE_REPLY.
 if ($args.Count -ge 1 -and $args[0] -eq '-p') {
-  if ($env:POLYMATE_TEST_CLAUDE_PROMPT) { Set-Content -LiteralPath $env:POLYMATE_TEST_CLAUDE_PROMPT -Value (@($input) -join "`n") }
-  if ($env:POLYMATE_TEST_CLAUDE_FAIL) { exit 1 }
-  Write-Output $env:POLYMATE_TEST_CLAUDE_REPLY
+  if ($env:FLOAT_TEST_CLAUDE_PROMPT) { Set-Content -LiteralPath $env:FLOAT_TEST_CLAUDE_PROMPT -Value (@($input) -join "`n") }
+  if ($env:FLOAT_TEST_CLAUDE_FAIL) { exit 1 }
+  Write-Output $env:FLOAT_TEST_CLAUDE_REPLY
   exit 0
 }
 if ($args.Count -ge 3 -and $args[0] -eq 'plugin' -and $args[1] -in @('uninstall', 'remove')) {
@@ -79,7 +79,7 @@ function New-SkillRepo([string] $Dir) {
 # the network) and has one catalog skill, demo, pinned at its first commit. The copy is the
 # working tree, or the commit $Ref. $SkillFrom reuses another sandbox's skill repository, so
 # two sandboxes print the same commit ids.
-function New-PolySandbox([string] $Path, [string] $Ref, $SkillFrom) {
+function New-FloatSandbox([string] $Path, [string] $Ref, $SkillFrom) {
   $sb = [pscustomobject]@{
     Root = $Path
     Repo = Join-Path $Path 'repo'
@@ -89,7 +89,7 @@ function New-PolySandbox([string] $Path, [string] $Ref, $SkillFrom) {
     Bin = Join-Path $Path 'bin'
     Log = Join-Path $Path 'claude.log'
     SkillRepo = Join-Path $Path 'skill-demo'
-    # The gentle-pi package the app names in POLYMATE_GENTLE_PACKAGE (Invoke-Poly passes it).
+    # The gentle-pi package the app names in FLOAT_GENTLE_PACKAGE (Invoke-Float passes it).
     GentlePackage = Join-Path $Path 'gentle-pi'
     Refs = $null
   }
@@ -120,8 +120,8 @@ function New-PolySandbox([string] $Path, [string] $Ref, $SkillFrom) {
   $tools = Read-TestJson (Join-Path $sb.Repo 'manifest/tools.json')
   $tools['tools'] = @($tools['tools'] | Where-Object { $_['name'] -in @('claude', 'git') })
   Write-TestJson (Join-Path $sb.Repo 'manifest/tools.json') $tools
-  # Two skills of poly's own under claude/skills, so the tests of those have some to work
-  # with (the skills poly ships come from Gentle Shell: New-GentlePackage).
+  # Two skills of float-ai's own under claude/skills, so the tests of those have some to work
+  # with (the skills float-ai ships come from Gentle Shell: New-GentlePackage).
   foreach ($name in 'own-one', 'own-two') {
     $skill = Join-Path $sb.Repo "claude/skills/$name"
     New-Item -ItemType Directory -Force -Path (Join-Path $skill 'references') | Out-Null
@@ -132,12 +132,12 @@ function New-PolySandbox([string] $Path, [string] $Ref, $SkillFrom) {
   if ($SkillFrom) { $sb.SkillRepo = $SkillFrom.SkillRepo; $sb.Refs = $SkillFrom.Refs } else { $sb.Refs = New-SkillRepo $sb.SkillRepo }
   Set-SkillPin $sb $sb.Refs[0]
   Set-Content -LiteralPath (Join-Path $sb.Shim 'claude.ps1') -Value $ClaudeShim
-  # A poly command on PATH, as after any install: menus then look the same on every machine.
-  Set-Content -LiteralPath (Join-Path $sb.Shim 'poly.ps1') -Value 'exit 0'
+  # A float-ai command on PATH, as after any install: menus then look the same on every machine.
+  Set-Content -LiteralPath (Join-Path $sb.Shim 'float-ai.ps1') -Value 'exit 0'
   return $sb
 }
 
-# A gentle-pi package as Gentle Shell 5.1 ships it, with what poly takes from it
+# A gentle-pi package as Gentle Shell 5.1 ships it, with what float-ai takes from it
 # (manifest/gentle.json): its skills, named gentle-ai-<name>, one of them with a reference
 # file, the doc they link, and the workflow and Judgment Day agents with Gentle Shell's tool names.
 function New-GentlePackage([string] $Dir) {
@@ -173,23 +173,23 @@ function New-GentlePackage([string] $Dir) {
   [IO.File]::WriteAllText((Join-Path $Dir 'assets/agents/jd-fix-agent.md'), "---`nname: jd-fix-agent`ndescription: Fixer.`ntools:`n  - read`n  - grep`n  - find`n  - edit`n  - write`n  - bash`n  - codemode`n---`n`nYou are the fix agent.`n")
 }
 
-# A fake gentle-ai, Gentle AI's installer, at $Path (a script POLYMATE_GENTLE_AI names). It logs
-# its arguments and the variables it ran with to POLYMATE_TEST_GENTLE_AI_LOG, fails when
-# POLYMATE_TEST_GENTLE_AI_FAIL is set, never ends when POLYMATE_TEST_GENTLE_AI_HANG is set, writes a
-# settings.json that is not JSON when POLYMATE_TEST_GENTLE_AI_BAD_SETTINGS is set, and otherwise
+# A fake gentle-ai, Gentle AI's installer, at $Path (a script FLOAT_GENTLE_AI names). It logs
+# its arguments and the variables it ran with to FLOAT_TEST_GENTLE_AI_LOG, fails when
+# FLOAT_TEST_GENTLE_AI_FAIL is set, never ends when FLOAT_TEST_GENTLE_AI_HANG is set, writes a
+# settings.json that is not JSON when FLOAT_TEST_GENTLE_AI_BAD_SETTINGS is set, and otherwise
 # writes into $HOME/.claude what the real one writes for Claude Code: CLAUDE.md with its marked
 # sections, skills (Claude Code's edition), their shared files, agents, an output style and
 # settings.json with its hooks.
 function New-GentleAiInstaller([string] $Path) {
   New-Item -ItemType Directory -Force -Path (Split-Path -Parent $Path) | Out-Null
   Set-Content -LiteralPath $Path -Value @'
-$log = $env:POLYMATE_TEST_GENTLE_AI_LOG
+$log = $env:FLOAT_TEST_GENTLE_AI_LOG
 if ($log) {
   Add-Content -LiteralPath $log -Value ("args=" + ($args -join ' '))
   foreach ($name in 'HOME', 'USERPROFILE', 'CLAUDE_CONFIG_DIR', 'GENTLE_AI_HOME', 'DO_NOT_TRACK', 'GENTLE_AI_NO_SELF_UPDATE') { Add-Content -LiteralPath $log -Value "$name=$([Environment]::GetEnvironmentVariable($name))" }
 }
-if ($env:POLYMATE_TEST_GENTLE_AI_FAIL) { Write-Output 'install failed: boom'; exit 3 }
-if ($env:POLYMATE_TEST_GENTLE_AI_HANG) { Start-Sleep -Seconds 600 }
+if ($env:FLOAT_TEST_GENTLE_AI_FAIL) { Write-Output 'install failed: boom'; exit 3 }
+if ($env:FLOAT_TEST_GENTLE_AI_HANG) { Start-Sleep -Seconds 600 }
 $persona = $args[[array]::IndexOf($args, '--persona') + 1]
 $claude = Join-Path $env:HOME '.claude'
 function Put([string] $Relative, [string] $Text) {
@@ -197,8 +197,8 @@ function Put([string] $Relative, [string] $Text) {
   New-Item -ItemType Directory -Force -Path (Split-Path -Parent $file) | Out-Null
   [IO.File]::WriteAllText($file, $Text)
 }
-# POLYMATE_TEST_GENTLE_AI_UNMARKED adds text outside its marked sections, as a newer installer may.
-$unmarked = if ($env:POLYMATE_TEST_GENTLE_AI_UNMARKED) { "# Gentle AI`r`n`r`nGentle AI's unmarked preface.`r`n`r`n" } else { '' }
+# FLOAT_TEST_GENTLE_AI_UNMARKED adds text outside its marked sections, as a newer installer may.
+$unmarked = if ($env:FLOAT_TEST_GENTLE_AI_UNMARKED) { "# Gentle AI`r`n`r`nGentle AI's unmarked preface.`r`n`r`n" } else { '' }
 Put 'CLAUDE.md' "$unmarked<!-- gentle-ai:persona -->`r`n## Rules`r`n`r`nGentle AI's $persona rules.`r`n<!-- /gentle-ai:persona -->`r`n`r`n<!-- gentle-ai:orchestrator -->`r`n# Native Compact Review Orchestration`r`n`r`nRun gentle-ai review assess.`r`n<!-- /gentle-ai:orchestrator -->`r`n"
 Put 'skills/judgment-day/SKILL.md' "---`nname: judgment-day`ndescription: Judgment day.`n---`n`nGentle AI's Claude Code judgment-day.`n"
 Put 'skills/go-testing/SKILL.md' "---`nname: go-testing`ndescription: Go tests.`n---`n`nGentle AI's go-testing.`n"
@@ -206,8 +206,8 @@ Put 'skills/skill-registry/SKILL.md' "---`nname: skill-registry`ndescription: Sk
 Put 'skills/_shared/skill-resolver.md' "Gentle AI's skill resolver.`n"
 Put 'agents/jd-judge-a.md' "---`nname: jd-judge-a`ndescription: Judge.`nmodel: sonnet`ntools: Read, Glob, Grep`n---`n`nGentle AI's judge A for Claude Code.`n"
 foreach ($lens in 'review-risk', 'review-resilience', 'review-readability', 'review-reliability', 'review-refuter') {
-  # POLYMATE_TEST_GENTLE_AI_SKIP names an agent this installer leaves out.
-  if ($lens -eq $env:POLYMATE_TEST_GENTLE_AI_SKIP) { continue }
+  # FLOAT_TEST_GENTLE_AI_SKIP names an agent this installer leaves out.
+  if ($lens -eq $env:FLOAT_TEST_GENTLE_AI_SKIP) { continue }
   Put "agents/$lens.md" "---`nname: $lens`ndescription: A review lens.`nmodel: sonnet`ntools: []`n---`n`nGentle AI's $lens.`n"
 }
 Put 'output-styles/gentleman.md' "Gentle AI's output style.`n"
@@ -223,7 +223,7 @@ Put 'settings.json' (@{
     UserPromptSubmit = @(@{ matcher = ''; hooks = @(@{ type = 'command'; command = 'gentle-ai skill-registry refresh --quiet' }) })
   }
 } | ConvertTo-Json -Depth 10)
-if ($env:POLYMATE_TEST_GENTLE_AI_BAD_SETTINGS) { Put 'settings.json' '{ "hooks": ' }
+if ($env:FLOAT_TEST_GENTLE_AI_BAD_SETTINGS) { Put 'settings.json' '{ "hooks": ' }
 exit 0
 '@
 }
@@ -236,31 +236,31 @@ function Set-SkillPin($Sandbox, [string] $Ref) {
     })
 }
 
-# Runs poly.ps1 from the sandbox in a fresh pwsh. Returns the exit code and the output
-# without colors. $Environment adds or overrides variables (POLYMATE_KEYS, POLYMATE_LINES...).
-function Invoke-Poly($Sandbox, [string[]] $Arguments = @(), [hashtable] $Environment = @{}, [string] $In, [switch] $PipedInput) {
+# Runs float.ps1 from the sandbox in a fresh pwsh. Returns the exit code and the output
+# without colors. $Environment adds or overrides variables (FLOAT_KEYS, FLOAT_LINES...).
+function Invoke-Float($Sandbox, [string[]] $Arguments = @(), [hashtable] $Environment = @{}, [string] $In, [switch] $PipedInput) {
   $values = [ordered]@{
     CLAUDE_CONFIG_DIR = $Sandbox.Home
-    POLYMATE_BIN = $Sandbox.Bin
-    POLYMATE_LANG = 'en'
-    POLYMATE_TEST_CLAUDE_LOG = $Sandbox.Log
-    POLYMATE_KEYS = $null
-    POLYMATE_STATE_DIR = $null
-    POLYMATE_BUNDLED = $null
-    POLYMATE_GENTLE_DIR = $null
+    FLOAT_AI_BIN = $Sandbox.Bin
+    FLOAT_LANG = 'en'
+    FLOAT_TEST_CLAUDE_LOG = $Sandbox.Log
+    FLOAT_KEYS = $null
+    FLOAT_STATE_DIR = $null
+    FLOAT_BUNDLED = $null
+    FLOAT_GENTLE_DIR = $null
     # As the app does when Gentle Shell is installed; a test passes $null for a machine without it.
-    POLYMATE_GENTLE_PACKAGE = $Sandbox.GentlePackage
+    FLOAT_GENTLE_PACKAGE = $Sandbox.GentlePackage
     # No Gentle AI installer unless a test names one (New-GentleAiInstaller).
-    POLYMATE_GENTLE_AI = $null
-    POLYMATE_TEST_GENTLE_AI_LOG = $null
-    POLYMATE_TEST_GENTLE_AI_FAIL = $null
-    POLYMATE_TEST_GENTLE_AI_SKIP = $null
-    POLYMATE_TEST_GENTLE_AI_HANG = $null
-    POLYMATE_TEST_GENTLE_AI_BAD_SETTINGS = $null
-    POLYMATE_GENTLE_AI_TIMEOUT = $null
-    POLYMATE_LINES = $null
-    POLYMATE_COLUMNS = $null
-    POLYMATE_COLOR = $null
+    FLOAT_GENTLE_AI = $null
+    FLOAT_TEST_GENTLE_AI_LOG = $null
+    FLOAT_TEST_GENTLE_AI_FAIL = $null
+    FLOAT_TEST_GENTLE_AI_SKIP = $null
+    FLOAT_TEST_GENTLE_AI_HANG = $null
+    FLOAT_TEST_GENTLE_AI_BAD_SETTINGS = $null
+    FLOAT_GENTLE_AI_TIMEOUT = $null
+    FLOAT_LINES = $null
+    FLOAT_COLUMNS = $null
+    FLOAT_COLOR = $null
     NO_COLOR = $null
     PATH = $Sandbox.Shim + [IO.Path]::PathSeparator + $env:PATH
   }
@@ -272,8 +272,8 @@ function Invoke-Poly($Sandbox, [string[]] $Arguments = @(), [hashtable] $Environ
   Push-Location -LiteralPath $(if ($In) { $In } else { $Sandbox.Work })
   try {
     # -PipedInput runs it with its input from a pipe, as a script or CI job would.
-    $out = if ($PipedInput) { '' | & pwsh -NoProfile -NonInteractive -File (Join-Path $Sandbox.Repo 'poly.ps1') @Arguments 2>&1 | ForEach-Object { "$_" } }
-      else { & pwsh -NoProfile -NonInteractive -File (Join-Path $Sandbox.Repo 'poly.ps1') @Arguments 2>&1 | ForEach-Object { "$_" } }
+    $out = if ($PipedInput) { '' | & pwsh -NoProfile -NonInteractive -File (Join-Path $Sandbox.Repo 'float.ps1') @Arguments 2>&1 | ForEach-Object { "$_" } }
+      else { & pwsh -NoProfile -NonInteractive -File (Join-Path $Sandbox.Repo 'float.ps1') @Arguments 2>&1 | ForEach-Object { "$_" } }
     $code = $LASTEXITCODE
   }
   finally {
@@ -290,7 +290,7 @@ function Invoke-Poly($Sandbox, [string[]] $Arguments = @(), [hashtable] $Environ
 function Get-MenuFrames([string] $Text) {
   $lines = $Text -split "`n"
   $starts = @(for ($i = 1; $i -lt $lines.Count; $i++) {
-      if ($lines[$i - 1].Trim() -eq '' -and ($lines[$i].StartsWith("  $([char] 0x25C6) poly") -or $lines[$i].StartsWith("  $([char] 0x2554)"))) { $i - 1 }
+      if ($lines[$i - 1].Trim() -eq '' -and ($lines[$i].StartsWith("  $([char] 0x25C6) float-ai") -or $lines[$i].StartsWith("  $([char] 0x2554)"))) { $i - 1 }
     }) + $lines.Count
   $frames = [System.Collections.Generic.List[object]]::new()
   for ($n = 0; $n -lt $starts.Count - 1; $n++) {
@@ -305,7 +305,7 @@ function Get-MenuFrames([string] $Text) {
   return , $frames.ToArray()
 }
 
-# The keys for POLYMATE_KEYS: names repeated, comma-joined. Keys 'Down' 3 'Enter' -> Down,Down,Down,Enter.
+# The keys for FLOAT_KEYS: names repeated, comma-joined. Keys 'Down' 3 'Enter' -> Down,Down,Down,Enter.
 function Join-Keys([object[]] $Steps) {
   $keys = [System.Collections.Generic.List[string]]::new()
   for ($i = 0; $i -lt $Steps.Count; $i++) {
@@ -317,9 +317,9 @@ function Join-Keys([object[]] $Steps) {
   return $keys -join ','
 }
 
-# Adds $Text inside poly's section of the CLAUDE.md at $Path, as a hand edit poly owns.
-function Edit-PolySection([string] $Path, [string] $Text) {
+# Adds $Text inside float-ai's section of the CLAUDE.md at $Path, as a hand edit float-ai owns.
+function Edit-FloatSection([string] $Path, [string] $Text) {
   $content = [IO.File]::ReadAllText($Path)
-  if (-not $content.Contains('<!-- poly:end -->')) { throw "no poly section in $Path" }
-  [IO.File]::WriteAllText($Path, $content.Replace('<!-- poly:end -->', "$Text`n<!-- poly:end -->"), [Text.UTF8Encoding]::new($false))
+  if (-not $content.Contains('<!-- float:end -->')) { throw "no float-ai section in $Path" }
+  [IO.File]::WriteAllText($Path, $content.Replace('<!-- float:end -->', "$Text`n<!-- float:end -->"), [Text.UTF8Encoding]::new($false))
 }
