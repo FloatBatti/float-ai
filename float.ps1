@@ -28,7 +28,7 @@
   export   Copies this machine's state back into the repository (the reverse of install);
            from CLAUDE.md, only float-ai's section.
   doctor   Reports what differs between the repository and this machine. Changes nothing.
-  list     Lists everything float-ai can install: plugins, skills (with their pinned
+  list     Lists everything float-ai can install: plugins and mods, skills (with their pinned
            commit and whether a newer one exists), subagent models, MCP servers, tools.
   tools    Shows the version of each program the setup uses (claude, codegraph, engram, git,
            node) and whether a newer one exists. With names, updates those: tools codegraph.
@@ -1934,8 +1934,8 @@ function Get-Checkout([string] $Repo, [string] $Ref) {
   return $dir
 }
 
-# The marker tells tools where a skill came from and which float-ai checkout
-# installed it, so they can run its update.
+# The marker tells tools (and the inventory mod) where a skill came from and which
+# float-ai checkout installed it, so they can run its update.
 function Write-Marker([string] $Dir, $Skill) {
   Write-Json (Join-Path $Dir $SourceMarker) ([ordered]@{ repo = $Skill.repo; path = $Skill.path; ref = $Skill.ref; workspace = $Root.Replace('\', '/') })
 }
@@ -3354,7 +3354,7 @@ function Show-List {
   $width = [Math]::Min(28, 2 + (@(@($Catalog | ForEach-Object name) + $repoSkills + @($models.Keys) + $mcp + @('Permissions') | ForEach-Object { "$_".Length }) | Measure-Object -Maximum).Maximum)
   $row = { param($Name, $Text, $Pad = $width) Say (("  {0,-$Pad} {1}" -f $Name, $Text).TrimEnd()) }
   if ($plugins.Count -gt 0) {
-    Section 'Plugins (manifest/settings.json)'
+    Section 'Plugins and mods (manifest/settings.json)'
     $pad = [Math]::Min(48, 2 + ($plugins | ForEach-Object { $_.Length } | Measure-Object -Maximum).Maximum)
     foreach ($id in $plugins) {
       $state = if (-not $settings.enabledPlugins[$id]) { 'off' } elseif (-not (Test-Chosen 'plugins' $id)) { 'not selected' } elseif (Test-PluginInstalled $id) { 'installed' } else { 'not installed' }
@@ -4601,7 +4601,7 @@ function Invoke-Setup {
         5 {
           $options = @(foreach ($id in $choices.allPlugins) { New-Option $id ($id.Split('@')[0]) (T 'from {0}' @($id.Split('@')[-1])) })
           if ($options.Count -eq 0) { $choices.plugins = [string[]] @(); if ($back) { $step-- } else { $step++ }; continue }
-          $value = Select-Many (T 'Plugins') $options $choices.plugins @(T 'Extensions for Claude Code.')
+          $value = Select-Many (T 'Plugins and mods') $options $choices.plugins @(T 'Extensions for Claude Code. Mods change its interface, such as /inventory.')
           if ($null -eq $value) { $step--; continue }
           $choices.plugins = $value; $step++
         }

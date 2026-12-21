@@ -10,18 +10,34 @@ BeforeAll {
   $script:Check = [string] [char] 0x2713
 }
 
-Describe 'the manifest, for the app that runs Claude Code headless' {
-  It 'lists no Claude Code mod: the app does not show their panes' {
+Describe 'the manifest lists the Claude Code mods' {
+  It 'enables float-ai''s own mods and the community ones, from marketplaces it adds' {
     $settings = Read-TestJson (Join-Path $RepoRoot 'manifest/settings.json')
-    $mods = 'filetree', 'skins', 'reflect-mod', 'next-steps', 'recording-mode', 'flightdeck', 'blast-radius', 'replay-theater', 'secret-box', 'inventory', 'prompt-polish'
+    $mods = 'filetree@claude-code-filetree', 'skins@hellosverre-mods', 'reflect-mod@claude-reflect-marketplace', 'next-steps@claude-community',
+      'recording-mode@nateherk-mods', 'flightdeck@claude-flightdeck', 'blast-radius@claude-code-playground-mods', 'replay-theater@claude-code-playground-mods',
+      'secret-box@ray-amjad-mods', 'inventory@float-ai', 'prompt-polish@float-ai'
+    foreach ($id in $mods) { $settings['enabledPlugins'][$id] | Should -BeTrue -Because $id }
+    # The unreal-engine plugin stays out.
+    @($settings['enabledPlugins'].Keys) | Should -Not -Contain 'unreal-engine-skills-for-claude-code@claude-plugins-official'
+    $settings['pluginConfigs']['filetree@claude-code-filetree']['options']['hidden'] | Should -Be 'show'
+    $settings['pluginConfigs']['next-steps@claude-community']['options']['suggestSkills'] | Should -BeFalse
+    # Every plugin's marketplace is one it adds or Claude Code's own, and every marketplace it adds serves a plugin it lists.
     $plugins = @($settings['enabledPlugins'].Keys)
-    @($plugins | Where-Object { $mods -contains $_.Split('@')[0] }) | Should -BeNullOrEmpty
-    @(@($settings['pluginConfigs'].Keys) | Where-Object { $mods -contains $_.Split('@')[0] }) | Should -BeNullOrEmpty
-    # Every marketplace it adds serves a plugin it lists.
-    $used = @($plugins | ForEach-Object { $_.Split('@')[1] })
-    @(@($settings['extraKnownMarketplaces'].Keys) | Where-Object { $used -notcontains $_ }) | Should -BeNullOrEmpty
-    @((Read-TestJson (Join-Path $RepoRoot 'manifest/clones.json'))['clones']) | Should -BeNullOrEmpty
-    Join-Path $RepoRoot 'mods' | Should -Not -Exist
+    $markets = @($settings['extraKnownMarketplaces'].Keys)
+    $used = @($plugins | ForEach-Object { $_.Split('@')[1] } | Sort-Object -Unique)
+    @($used | Where-Object { $markets -notcontains $_ -and $_ -ne 'anthropic-plugin-directory' }) | Should -BeNullOrEmpty
+    @($markets | Where-Object { $used -notcontains $_ }) | Should -BeNullOrEmpty
+    $settings['extraKnownMarketplaces']['float-ai']['source']['path'] | Should -Be '{{WORKSPACE}}/mods'
+    $clones = @((Read-TestJson (Join-Path $RepoRoot 'manifest/clones.json'))['clones'])
+    @($clones | ForEach-Object { $_['dir'] }) | Should -Be @('claude-code-playground', 'ray-amjad-claude-code-mods')
+    $clones[1]['marketplacePatch']['name'] | Should -Be 'ray-amjad-mods'
+    # The mods made here form a marketplace named float-ai, with one folder per plugin.
+    $marketplace = Read-TestJson (Join-Path $RepoRoot 'mods/.claude-plugin/marketplace.json')
+    $marketplace['name'] | Should -Be 'float-ai'
+    @($marketplace['plugins'] | ForEach-Object { $_['name'] } | Sort-Object) | Should -Be @('inventory', 'prompt-polish')
+    foreach ($name in 'inventory', 'prompt-polish') {
+      (Read-TestJson (Join-Path $RepoRoot "mods/$name/.claude-plugin/plugin.json"))['name'] | Should -Be $name
+    }
   }
 }
 
@@ -599,7 +615,7 @@ Describe 'the console output speaks the menu language' {
     $sb = New-FloatSandbox (Join-Path $TestDrive 'spanish')
     $es = @{ FLOAT_LANG = 'es' }
     # The section names install, doctor and list print in English.
-    $english = @('Models', 'Files', 'Settings', 'MCP servers', 'Skills from their repositories', 'Not managed by float-ai', 'Tools', 'Subagent models')
+    $english = @('Models', 'Files', 'Settings', 'MCP servers', 'Skills from their repositories', 'Not managed by float-ai', 'Tools', 'Plugins and mods', 'Subagent models')
     function Get-Sections([string] $Text) { return @([regex]::Matches($Text, "(?m)^\s*$([char] 0x25C6) (.+?)\s*$") | ForEach-Object { $_.Groups[1].Value }) }
   }
 
