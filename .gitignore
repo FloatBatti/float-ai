@@ -3,3 +3,7 @@
 float.local.json
 odd/
 float.cache.json
+# The names from earlier versions, still in existing checkouts.
+poly.local.json
+poly.cache.json
+batrix.cache.json

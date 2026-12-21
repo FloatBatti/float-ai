@@ -20,7 +20,8 @@ const explanations = atom({ plugin: 'inventory', key: 'explanations' } as const,
 })
 const updates = atom({ plugin: 'inventory', key: 'updates' } as const, {}, { shape: 'updates-1' })
 
-const MARKER = '.float-source.json'
+/** The marker float-ai leaves in a skill it installs, and the name it had while the kit was called poly. */
+const MARKERS = ['.float-source.json', '.poly-source.json']
 const UPDATE_MS = 5 * 60_000
 
 const TABS: { kind: Kind; label: string; hotkey: string }[] = [
@@ -84,11 +85,14 @@ export function frontMatter(text: string): { name: string; description: string; 
 
 /** A skill's `.float-source.json`, when float-ai installed it. */
 async function sourceOf($: EngineInterface, dir: string): Promise<Source | null> {
-  const marker = await readJson($, `${dir}/${MARKER}`)
-  const repo = str(marker?.repo)
-  const ref = str(marker?.ref)
-  const workspace = str(marker?.workspace)
-  return repo && ref && workspace ? { repo, ref, workspace } : null
+  for (const name of MARKERS) {
+    const marker = await readJson($, `${dir}/${name}`)
+    const repo = str(marker?.repo)
+    const ref = str(marker?.ref)
+    const workspace = str(marker?.workspace)
+    if (repo && ref && workspace) return { repo, ref, workspace }
+  }
+  return null
 }
 
 async function skillsIn($: EngineInterface, dir: string, origin: string): Promise<Item[]> {

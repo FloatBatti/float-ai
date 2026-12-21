@@ -155,7 +155,7 @@ for (const surface of SURFACES) {
 
   test(`${surface}: an API error says which one, and a rate limit says it is the usage limit`, async ($, on) => {
     const usage = { input_tokens: 0, output_tokens: 0 }
-    let error = { isAnswered: false, reason: 'api-error', status: 429, error: 'rate_limit', usage }
+    let error = { isAnswered: false, reason: 'api-error', status: 429 as number | null, error: 'rate_limit', usage }
     on('model.fork', () => ({ value: error }) as never)
     const command = ($ as unknown as { command: { run: (e: unknown) => Promise<{ text?: string }> } }).command
 

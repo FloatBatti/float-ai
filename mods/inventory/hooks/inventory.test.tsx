@@ -208,7 +208,8 @@ for (const surface of ['terminal', 'desktop'] as const) {
     const files: Record<string, string> = {
       ...FILES,
       [`${CLAUDE}/skills/archify/SKILL.md`]: '---\nname: archify\ndescription: Diagrams\n---\n',
-      [`${CLAUDE}/skills/archify/.float-source.json`]: JSON.stringify({
+      // Installed while the kit was called poly.
+      [`${CLAUDE}/skills/archify/.poly-source.json`]: JSON.stringify({
         repo: 'https://github.com/someone/archify.git',
         path: '',
         ref: OLD,

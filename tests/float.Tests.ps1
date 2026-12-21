@@ -10,6 +10,37 @@ BeforeAll {
   $script:Check = [string] [char] 0x2713
 }
 
+Describe 'the manifest lists the Claude Code mods' {
+  It 'enables float-ai''s own mods and the community ones, from marketplaces it adds' {
+    $settings = Read-TestJson (Join-Path $RepoRoot 'manifest/settings.json')
+    $mods = 'filetree@claude-code-filetree', 'skins@hellosverre-mods', 'reflect-mod@claude-reflect-marketplace', 'next-steps@claude-community',
+      'recording-mode@nateherk-mods', 'flightdeck@claude-flightdeck', 'blast-radius@claude-code-playground-mods', 'replay-theater@claude-code-playground-mods',
+      'secret-box@ray-amjad-mods', 'inventory@float-ai', 'prompt-polish@float-ai'
+    foreach ($id in $mods) { $settings['enabledPlugins'][$id] | Should -BeTrue -Because $id }
+    # The unreal-engine plugin stays out.
+    @($settings['enabledPlugins'].Keys) | Should -Not -Contain 'unreal-engine-skills-for-claude-code@claude-plugins-official'
+    $settings['pluginConfigs']['filetree@claude-code-filetree']['options']['hidden'] | Should -Be 'show'
+    $settings['pluginConfigs']['next-steps@claude-community']['options']['suggestSkills'] | Should -BeFalse
+    # Every plugin's marketplace is one it adds or Claude Code's own, and every marketplace it adds serves a plugin it lists.
+    $plugins = @($settings['enabledPlugins'].Keys)
+    $markets = @($settings['extraKnownMarketplaces'].Keys)
+    $used = @($plugins | ForEach-Object { $_.Split('@')[1] } | Sort-Object -Unique)
+    @($used | Where-Object { $markets -notcontains $_ -and $_ -ne 'anthropic-plugin-directory' }) | Should -BeNullOrEmpty
+    @($markets | Where-Object { $used -notcontains $_ }) | Should -BeNullOrEmpty
+    $settings['extraKnownMarketplaces']['float-ai']['source']['path'] | Should -Be '{{WORKSPACE}}/mods'
+    $clones = @((Read-TestJson (Join-Path $RepoRoot 'manifest/clones.json'))['clones'])
+    @($clones | ForEach-Object { $_['dir'] }) | Should -Be @('claude-code-playground', 'ray-amjad-claude-code-mods')
+    $clones[1]['marketplacePatch']['name'] | Should -Be 'ray-amjad-mods'
+    # The mods made here form a marketplace named float-ai, with one folder per plugin.
+    $marketplace = Read-TestJson (Join-Path $RepoRoot 'mods/.claude-plugin/marketplace.json')
+    $marketplace['name'] | Should -Be 'float-ai'
+    @($marketplace['plugins'] | ForEach-Object { $_['name'] } | Sort-Object) | Should -Be @('inventory', 'prompt-polish')
+    foreach ($name in 'inventory', 'prompt-polish') {
+      (Read-TestJson (Join-Path $RepoRoot "mods/$name/.claude-plugin/plugin.json"))['name'] | Should -Be $name
+    }
+  }
+}
+
 Describe 'install and doctor, global scope' {
   BeforeAll {
     $sb = New-FloatSandbox (Join-Path $TestDrive 'global')
@@ -22,7 +53,7 @@ Describe 'install and doctor, global scope' {
 
   It 'copies the files under claude/ into the Claude Code home' {
     Join-Path $sb.Home 'CLAUDE.md' | Should -Exist
-    Join-Path $sb.Home 'skills/judgment-day/SKILL.md' | Should -Exist
+    Join-Path $sb.Home 'skills/own-one/SKILL.md' | Should -Exist
   }
 
   It 'installs a catalog skill at its pinned commit, with its source marker' {
@@ -66,7 +97,7 @@ Describe "CLAUDE.md: float-ai's own section" {
     $sb = New-FloatSandbox (Join-Path $TestDrive 'section')
     $file = Join-Path $sb.Home 'CLAUDE.md'
     $repoFile = Join-Path $sb.Repo 'claude/CLAUDE.md'
-    $heading = '## Organic Driven Development (ODD)'
+    $heading = '## Engram memory'
     function Get-Count([string] $Text, [string] $Part) { return ([regex]::Matches($Text, [regex]::Escape($Part))).Count }
     # The user's own CLAUDE.md, there before float-ai's first install.
     Set-Content -LiteralPath $file -Value "# My rules`nAlways use tabs." -NoNewline
@@ -110,7 +141,7 @@ Describe "CLAUDE.md: float-ai's own section" {
     (Invoke-Float $sb @('export')).ExitCode | Should -Be 0
     $repo = Get-Content -Raw $repoFile
     $repo | Should -Match 'a rule for the repository'
-    $repo | Should -Not -Match 'Always use tabs|Prefer small functions|float:start|float:end'
+    $repo | Should -Not -Match 'Always use tabs|Prefer small functions|float:start|float:end|poly:start|poly:end'
     (Get-Count $repo $heading) | Should -Be 1
     (Invoke-Float $sb @('doctor', '-Offline')).ExitCode | Should -Be 0
   }
@@ -445,16 +476,19 @@ Describe 'the console: header, update stars, live install and its summary' {
 
   It 'lists every warning in the summary box, and runs the plugin commands under the live screen' {
     $live = New-FloatSandbox (Join-Path $TestDrive 'look-warn')
-    (Invoke-Float $live @('install', '-SkipPlugins')).ExitCode | Should -Be 0
+    # Gentle Shell as it ships, with Gentle AI's installer: no warning of its own.
+    $installer = Join-Path $TestDrive 'look-warn/installer/gentle-ai.ps1'
+    New-GentleAiInstaller $installer
+    (Invoke-Float $live @('install', '-SkipPlugins') -Environment @{ FLOAT_GENTLE_AI = $installer }).ExitCode | Should -Be 0
     Set-Content -LiteralPath (Join-Path $live.Home 'agents/stray.md') -Value 'stray'
     # A file install replaces (so a backup is made), and a plugin to install through claude.
-    Set-Content -LiteralPath (Join-Path $live.Home 'agents/jd-judge-a.md') -Value 'changed here'
+    Set-Content -LiteralPath (Join-Path $live.Home 'skills/own-one/SKILL.md') -Value 'changed here'
     $settingsFile = Join-Path $live.Repo 'manifest/settings.json'
     $settings = Read-TestJson $settingsFile
     $settings['enabledPlugins']['new@m'] = $true
     Write-TestJson $settingsFile $settings
     Set-Content -LiteralPath $live.Log -Value $null
-    $run = Invoke-Float $live @('install') -Environment @{ FLOAT_LIVE = '1'; FLOAT_COLUMNS = '100'; FLOAT_LINES = '40' }
+    $run = Invoke-Float $live @('install') -Environment @{ FLOAT_LIVE = '1'; FLOAT_COLUMNS = '100'; FLOAT_LINES = '40'; FLOAT_GENTLE_AI = $installer }
     $run.ExitCode | Should -Be 0 -Because $run.Text
     $summary = Get-Summary $run.Text
     $summary | Should -Match '1 warning'
@@ -494,9 +528,9 @@ Describe 'the console: header, update stars, live install and its summary' {
   It 'shows no star and keeps working when float.cache.json is not what check-updates writes' -TestCases @(
     @{ text = '5' }
     @{ text = '[1]' }
-    @{ text = '{"floatAi": null}' }
-    @{ text = '{"floatAi": 5, "tools": "abc", "skills": {"a": 1}}' }
-    @{ text = '{"floatAi": {"behind": "many"}, "tools": [1, 2]}' }
+    @{ text = '{"float-ai": null}' }
+    @{ text = '{"float-ai": 5, "tools": "abc", "skills": {"a": 1}}' }
+    @{ text = '{"float-ai": {"behind": "many"}, "tools": [1, 2]}' }
   ) {
     Set-Content -LiteralPath $cache -Value $text
     $run = Invoke-Float $sb -Environment @{ FLOAT_KEYS = 'Escape'; FLOAT_LINES = '31'; FLOAT_COLUMNS = '100' }
@@ -556,7 +590,7 @@ Describe 'the console: header, update stars, live install and its summary' {
     $toolsFile = Join-Path $sb.Repo 'manifest/tools.json'
     $saved = [IO.File]::ReadAllText($toolsFile)
     # git is on every test machine; its updater here is a program that does not exist.
-    $git = [ordered]@{ name = 'git'; neededBy = 'tests'; install = 'git'; version = @('git', '--version'); update = [ordered]@{ windows = @('float-ai-no-such-updater'); other = @('float-ai-no-such-updater') } }
+    $git = [ordered]@{ name = 'git'; neededBy = 'tests'; install = 'git'; version = @('git', '--version'); update = [ordered]@{ windows = @('float-no-such-updater'); other = @('float-no-such-updater') } }
     Write-TestJson $toolsFile ([ordered]@{ tools = @($git) })
     try {
       Write-TestJson $cache ([ordered]@{ checked = (Get-Date).ToUniversalTime().ToString('o'); scope = ''; floatAi = [ordered]@{ behind = 0 }; tools = @('git'); skills = @() })
@@ -573,6 +607,127 @@ Describe 'the console: header, update stars, live install and its summary' {
     $run.Text | Should -Match "$([char] 0x25C6) Files"
     $run.Text | Should -Not -Match '100%'
     $run.Text | Should -Not -Match ([regex]::Escape([string] [char] 0x256D))
+  }
+}
+
+Describe 'the console output speaks the menu language' {
+  BeforeAll {
+    $sb = New-FloatSandbox (Join-Path $TestDrive 'spanish')
+    $es = @{ FLOAT_LANG = 'es' }
+    # The section names install, doctor and list print in English.
+    $english = @('Models', 'Files', 'Settings', 'MCP servers', 'Skills from their repositories', 'Not managed by float-ai', 'Tools', 'Plugins and mods', 'Subagent models')
+    function Get-Sections([string] $Text) { return @([regex]::Matches($Text, "(?m)^\s*$([char] 0x25C6) (.+?)\s*$") | ForEach-Object { $_.Groups[1].Value }) }
+  }
+
+  It 'has a Spanish translation for every fixed text the script translates' {
+    $source = Get-Content -Raw -LiteralPath (Join-Path $PSScriptRoot '../float.ps1')
+    $strings = (Read-TestJson (Join-Path $PSScriptRoot '../locales/es.json'))['strings']
+    $keys = @([regex]::Matches($source, "\bT '((?:[^']|'')*)'") | ForEach-Object { $_.Groups[1].Value.Replace("''", "'") }) +
+      @([regex]::Matches($source, "\b(?:Section|Say|Ok|Warn|Step|Done|Note|Drift-Note) '((?:[^']|'')+)'") | ForEach-Object { $_.Groups[1].Value.Replace("''", "'") })
+    $missing = @($keys | Sort-Object -Unique | Where-Object { -not $strings.Contains($_) })
+    $missing | Should -BeNullOrEmpty
+  }
+
+  It 'prints install, its summary box, doctor and list in Spanish' {
+    $plain = Invoke-Float $sb @('install', '-SkipPlugins') -Environment $es
+    $plain.ExitCode | Should -Be 0 -Because $plain.Text
+    $live = Invoke-Float $sb @('install', '-SkipPlugins') -Environment ($es + @{ FLOAT_LIVE = '1'; FLOAT_COLUMNS = '100'; FLOAT_LINES = '40' })
+    $doctor = Invoke-Float $sb @('doctor', '-Offline') -Environment $es
+    $list = Invoke-Float $sb @('list', '-Offline') -Environment $es
+    foreach ($run in $plain, $doctor, $list) {
+      foreach ($name in (Get-Sections $run.Text)) { $name | Should -Not -BeIn $english -Because $run.Text }
+    }
+    $plain.Text | Should -Match "$([char] 0x25C6) Modelos"
+    $plain.Text | Should -Not -Match 'Backups go to|Restart Claude Code|Done\.'
+    $summary = $live.Text.Substring($live.Text.LastIndexOf([string] [char] 0x256D))
+    $summary | Should -Not -Match 'Done|Restart|Models|Files'
+    $doctor.Text | Should -Not -Match 'In sync|files checked'
+    $list.Text | Should -Not -Match 'Update one with|Skills kept in this repository'
+  }
+}
+
+Describe 'the machine interface: api state, api save and JSON events' {
+  BeforeAll {
+    $sb = New-FloatSandbox (Join-Path $TestDrive 'api')
+    # Each line a program reads: one JSON object per event.
+    function Get-Events([string] $Text) {
+      return @($Text -split "`n" | Where-Object { $_.Trim() } | ForEach-Object { $_ | ConvertFrom-Json -AsHashtable })
+    }
+  }
+
+  It 'describes the choices, what can be chosen, the scope and the version as JSON' {
+    $run = Invoke-Float $sb @('api', 'state')
+    $run.ExitCode | Should -Be 0 -Because $run.Text
+    $state = $run.Text | ConvertFrom-Json -AsHashtable
+    $state['choices']['persona'] | Should -Be 'gentleman'
+    @($state['choices']['skills']) | Should -Contain 'demo'
+    @($state['options']['personas'] | ForEach-Object { $_['value'] }) | Should -Contain 'neutral'
+    @($state['options']['skills'] | ForEach-Object { $_['name'] }) | Should -Contain 'demo'
+    # Nothing installed yet, and no Gentle Shell on this machine.
+    $demo = @($state['options']['skills'] | Where-Object { $_['name'] -eq 'demo' })[0]
+    $demo['installed']['claude'] | Should -Be 'missing'
+    $demo['installed']['gentle'] | Should -BeNullOrEmpty
+    @($state['options']['modelPresets'] | ForEach-Object { $_['value'] }) | Should -Contain 'balanced'
+    $state['scope']['project'] | Should -BeNullOrEmpty
+    $state.Contains('version') | Should -BeTrue
+    $state.Contains('updates') | Should -BeTrue
+  }
+
+  It 'answers when the repository has no claude/skills folder, as a fresh clone has' {
+    $bare = New-FloatSandbox (Join-Path $TestDrive 'api-no-skills')
+    Remove-Item -LiteralPath (Join-Path $bare.Repo 'claude/skills') -Recurse -Force
+    $run = Invoke-Float $bare @('api', 'state')
+    $run.ExitCode | Should -Be 0 -Because $run.Text
+    $state = $run.Text | ConvertFrom-Json -AsHashtable
+    @($state['options']['skills'] | ForEach-Object { $_['name'] }) | Should -Contain 'demo'
+    @($state['options']['skills'] | Where-Object { $_['kind'] -eq 'repository' } | ForEach-Object { $_['name'] }) | Should -Not -Contain 'own-one'
+  }
+
+  It 'saves choices given as JSON, and api state reads them back' {
+    $choices = (Invoke-Float $sb @('api', 'state')).Text | ConvertFrom-Json -AsHashtable
+    $wanted = $choices['choices']
+    $wanted['persona'] = 'neutral'
+    $wanted['skills'] = @($wanted['skills'] | Where-Object { $_ -ne 'demo' })
+    $file = Join-Path $TestDrive 'api-choices.json'
+    Write-TestJson $file $wanted
+    $run = Invoke-Float $sb @('api', 'save', $file)
+    $run.ExitCode | Should -Be 0 -Because $run.Text
+    ($run.Text | ConvertFrom-Json -AsHashtable)['saved'] | Should -BeTrue
+    $local = Read-TestJson (Join-Path $sb.Repo 'float.local.json')
+    $local['persona'] | Should -Be 'neutral'
+    $local['skills']['demo'] | Should -BeFalse
+    $again = (Invoke-Float $sb @('api', 'state')).Text | ConvertFrom-Json -AsHashtable
+    $again['choices']['persona'] | Should -Be 'neutral'
+  }
+
+  It 'refuses choices it does not know, and says why as JSON' {
+    $file = Join-Path $TestDrive 'api-bad.json'
+    Set-Content -LiteralPath $file -Value '{"persona": "pirate"}'
+    $before = [IO.File]::ReadAllText((Join-Path $sb.Repo 'float.local.json'))
+    $run = Invoke-Float $sb @('api', 'save', $file)
+    $run.ExitCode | Should -Be 1 -Because $run.Text
+    ($run.Text | ConvertFrom-Json -AsHashtable)['error'] | Should -Match 'pirate'
+    [IO.File]::ReadAllText((Join-Path $sb.Repo 'float.local.json')) | Should -Be $before
+  }
+
+  It 'reports install as one JSON event per line, from its first section to done' {
+    $run = Invoke-Float $sb @('install', '-SkipPlugins') -Environment @{ FLOAT_EVENTS = 'json'; FLOAT_LIVE = '1' }
+    $run.ExitCode | Should -Be 0 -Because $run.Text
+    $events = Get-Events $run.Text
+    $events[0]['type'] | Should -BeIn @('section', 'say')
+    $events[-1]['type'] | Should -Be 'done'
+    @($events | Where-Object { $_['type'] -eq 'section' } | ForEach-Object { $_['text'] }) | Should -Contain 'MCP servers'
+    @($events | Where-Object { $_['type'] -eq 'step' }).Count | Should -BeGreaterThan 0
+    # The claude commands run under the events too: their own lines arrive as output events.
+    @($events | Where-Object { $_['type'] -eq 'step' -and $_['text'] -match '^claude mcp' }).Count | Should -BeGreaterThan 0
+  }
+
+  It 'reports doctor as JSON events, differences included' {
+    Remove-Item -LiteralPath (Join-Path $sb.Home 'CLAUDE.md') -Force
+    $run = Invoke-Float $sb @('doctor', '-Offline') -Environment @{ FLOAT_EVENTS = 'json' }
+    $events = Get-Events $run.Text
+    @($events | Where-Object { $_['type'] -eq 'drift' -and $_['text'] -match 'CLAUDE\.md' }).Count | Should -Be 1
+    @($events | Where-Object { $_['type'] -eq 'ok' }).Count | Should -BeGreaterThan 0
   }
 }
 
@@ -656,7 +811,7 @@ Describe 'extras: what float-ai does not manage' {
     $run.Text | Should -Match 'plugin\s+extra@market'
     $run.Text | Should -Match 'mcp\s+higgsfield'
     $run.Text | Should -Match 'skill\s+mine'
-    foreach ($kept in 'synced', 'unity-mcp-skill', 'not-a-skill', 'demo', 'judgment-day', 'codegraph') { $run.Text | Should -Not -Match "\s$kept\b" }
+    foreach ($kept in 'synced', 'unity-mcp-skill', 'not-a-skill', 'demo', 'own-one', 'codegraph') { $run.Text | Should -Not -Match "\s$kept\b" }
   }
 
   It 'removes nothing with -DryRun' {
@@ -1041,7 +1196,7 @@ Describe 'skills made by hand and skills the repository dropped' {
   It 'records the repository and catalog skills it installs, and never one made by hand' {
     $first.ExitCode | Should -Be 0 -Because $first.Text
     $skills = @((Read-TestJson $local)['installed']['skills'])
-    foreach ($name in 'judgment-day', 'skill-improver', 'demo') { $skills | Should -Contain $name }
+    foreach ($name in 'own-one', 'own-two', 'demo') { $skills | Should -Contain $name }
     $skills | Should -Not -Contain 'mine'
     $skills | Should -Not -Contain 'notes'
     $skills | Should -Not -Contain '_shared'
@@ -1061,14 +1216,14 @@ Describe 'skills made by hand and skills the repository dropped' {
 
   It 'still points out and prunes a stray file among the files it manages' {
     Add-File 'agents/stray.md'
-    Add-File 'skills/judgment-day/stray.md'
+    Add-File 'skills/own-one/stray.md'
     $run = Invoke-Float $sb @('install')
     $run.Text | Should -Match 'only on this machine: agents/stray.md \(use -Prune to delete it\)'
-    $run.Text | Should -Match 'only on this machine: skills/judgment-day/stray.md \(use -Prune to delete it\)'
-    (Invoke-Float $sb @('doctor', '-Offline')).Text | Should -Match 'only on this machine: skills/judgment-day/stray.md'
+    $run.Text | Should -Match 'only on this machine: skills/own-one/stray.md \(use -Prune to delete it\)'
+    (Invoke-Float $sb @('doctor', '-Offline')).Text | Should -Match 'only on this machine: skills/own-one/stray.md'
     (Invoke-Float $sb @('install', '-Prune')).ExitCode | Should -Be 0
     Join-Path $sb.Home 'agents/stray.md' | Should -Not -Exist
-    Join-Path $sb.Home 'skills/judgment-day/stray.md' | Should -Not -Exist
+    Join-Path $sb.Home 'skills/own-one/stray.md' | Should -Not -Exist
   }
 
   It 'records a skill the repository adds once a record exists' {
@@ -1080,32 +1235,32 @@ Describe 'skills made by hand and skills the repository dropped' {
   }
 
   It 'points out the repository and catalog skills it installed that the repository dropped' {
-    Remove-Item -Recurse -Force -LiteralPath (Join-Path $sb.Repo 'claude/skills/skill-improver')
+    Remove-Item -Recurse -Force -LiteralPath (Join-Path $sb.Repo 'claude/skills/own-two')
     Write-TestJson (Join-Path $sb.Repo 'manifest/skills.json') ([ordered]@{ skills = @() })
     $run = Invoke-Float $sb @('install')
     $run.ExitCode | Should -Be 0 -Because $run.Text
-    $run.Text | Should -Match 'no longer in the repository: skill skill-improver \(use -Prune to remove it\)'
+    $run.Text | Should -Match 'no longer in the repository: skill own-two \(use -Prune to remove it\)'
     $run.Text | Should -Match 'no longer in the repository: skill demo \(use -Prune to remove it\)'
-    $run.Text | Should -Not -Match 'only on this machine: skills/skill-improver/'
+    $run.Text | Should -Not -Match 'only on this machine: skills/own-two/'
     $run.Text | Should -Not -Match 'no longer in the repository: skill mine'
-    Join-Path $sb.Home 'skills/skill-improver/SKILL.md' | Should -Exist
+    Join-Path $sb.Home 'skills/own-two/SKILL.md' | Should -Exist
     $doctor = Invoke-Float $sb @('doctor', '-Offline')
-    $doctor.Text | Should -Match 'no longer in the repository: skill skill-improver'
+    $doctor.Text | Should -Match 'no longer in the repository: skill own-two'
     $doctor.ExitCode | Should -Not -Be 0
   }
 
   It 'moves them to the backups with -Prune, and leaves the skills made by hand' {
     $run = Invoke-Float $sb @('install', '-Prune')
     $run.ExitCode | Should -Be 0 -Because $run.Text
-    foreach ($name in 'skill-improver', 'demo') {
+    foreach ($name in 'own-two', 'demo') {
       Join-Path $sb.Home "skills/$name" | Should -Not -Exist
       @(Get-ChildItem -Recurse -Force -Filter 'SKILL.md' (Join-Path $sb.Home 'backups') | Where-Object { $_.Directory.Name -eq $name }) | Should -Not -BeNullOrEmpty
     }
     Join-Path $sb.Home 'skills/mine/SKILL.md' | Should -Exist
     $skills = @((Read-TestJson $local)['installed']['skills'])
-    $skills | Should -Not -Contain 'skill-improver'
+    $skills | Should -Not -Contain 'own-two'
     $skills | Should -Not -Contain 'demo'
-    $skills | Should -Contain 'judgment-day'
+    $skills | Should -Contain 'own-one'
     (Invoke-Float $sb @('doctor', '-Offline')).ExitCode | Should -Be 0
   }
 }
@@ -1149,7 +1304,7 @@ Describe 'the skills record: installing, removing by name, and a move that fails
   }
 
   It 'reports a skill it cannot move to the backups, goes on to the next one, and exits 1' {
-    foreach ($name in 'judgment-day', 'skill-improver') { Remove-Item -Recurse -Force -LiteralPath (Join-Path $sb.Repo "claude/skills/$name") }
+    foreach ($name in 'own-one', 'own-two') { Remove-Item -Recurse -Force -LiteralPath (Join-Path $sb.Repo "claude/skills/$name") }
     # A file where the backups' skills folder would go makes every move fail. The run's stamp
     # is not known in advance, so every second ahead is taken.
     $skills = Join-Path $sb.Home 'skills'
@@ -1167,12 +1322,12 @@ Describe 'the skills record: installing, removing by name, and a move that fails
     }
     $run = Invoke-Float $sb @('install', '-SkipPlugins', '-Prune')
     $run.ExitCode | Should -Be 1 -Because $run.Text
-    $run.Text | Should -Match 'could not move skill judgment-day to the backups'
-    $run.Text | Should -Match 'could not move skill skill-improver to the backups'
+    $run.Text | Should -Match 'could not move skill own-one to the backups'
+    $run.Text | Should -Match 'could not move skill own-two to the backups'
     # Said once each, and still recorded, so the next install -Prune tries again.
     $run.Text | Should -Not -Match 'is still here'
     $run.Text | Should -Not -Match 'removed skill'
-    foreach ($name in 'judgment-day', 'skill-improver') {
+    foreach ($name in 'own-one', 'own-two') {
       Join-Path $sb.Home "skills/$name/SKILL.md" | Should -Exist
       Get-Recorded | Should -Contain $name
     }
@@ -1309,6 +1464,83 @@ Describe 'update float-ai' {
   }
 }
 
+Describe 'a copy that ships with an app: FLOAT_STATE_DIR and FLOAT_BUNDLED' {
+  It 'keeps the choices and the update check in the state folder, creating it, and never in its own folder' {
+    $sb = New-FloatSandbox (Join-Path $TestDrive 'state-dir')
+    $state = Join-Path $TestDrive 'state-dir/app-data/kit'
+    $vars = @{ FLOAT_STATE_DIR = $state }
+    $choices = (Invoke-Float $sb @('api', 'state') -Environment $vars).Text | ConvertFrom-Json -AsHashtable
+    $state | Should -Exist
+    $wanted = $choices['choices']
+    $wanted['persona'] = 'neutral'
+    $file = Join-Path $TestDrive 'state-dir/choices.json'
+    Write-TestJson $file $wanted
+    $run = Invoke-Float $sb @('api', 'save', $file) -Environment $vars
+    $run.ExitCode | Should -Be 0 -Because $run.Text
+    ($run.Text | ConvertFrom-Json -AsHashtable)['path'] | Should -Be (Join-Path $state 'float.local.json')
+    (Read-TestJson (Join-Path $state 'float.local.json'))['persona'] | Should -Be 'neutral'
+    ((Invoke-Float $sb @('api', 'state') -Environment $vars).Text | ConvertFrom-Json -AsHashtable)['choices']['persona'] | Should -Be 'neutral'
+    $run = Invoke-Float $sb @('check-updates', '-Offline') -Environment $vars
+    $run.ExitCode | Should -Be 0 -Because $run.Text
+    Join-Path $state 'float.cache.json' | Should -Exist
+    Join-Path $sb.Repo 'float.local.json' | Should -Not -Exist
+    Join-Path $sb.Repo 'float.cache.json' | Should -Not -Exist
+  }
+
+  It 'starts from the choices in its own folder until the state folder has some, and never writes them' {
+    $sb = New-FloatSandbox (Join-Path $TestDrive 'state-seed')
+    $state = Join-Path $TestDrive 'state-seed/app-data/kit'
+    $seed = Join-Path $sb.Repo 'float.local.json'
+    Write-TestJson $seed ([ordered]@{ language = 'en'; persona = 'neutral' })
+    $before = [IO.File]::ReadAllText($seed)
+    $vars = @{ FLOAT_STATE_DIR = $state }
+    $choices = (Invoke-Float $sb @('api', 'state') -Environment $vars).Text | ConvertFrom-Json -AsHashtable
+    $choices['choices']['persona'] | Should -Be 'neutral'
+    $file = Join-Path $TestDrive 'state-seed/choices.json'
+    Write-TestJson $file $choices['choices']
+    (Invoke-Float $sb @('api', 'save', $file) -Environment $vars).ExitCode | Should -Be 0
+    $saved = Read-TestJson (Join-Path $state 'float.local.json')
+    $saved['persona'] | Should -Be 'neutral'
+    $saved['language'] | Should -Be 'en'
+    [IO.File]::ReadAllText($seed) | Should -Be $before
+  }
+
+  It 'refuses to pull the folder of a bundled copy, and its update check never fetches it' {
+    $sb = New-FloatSandbox (Join-Path $TestDrive 'bundled')
+    $remote = Join-Path $TestDrive 'bundled/remote.git'
+    Invoke-TestGit $sb.Repo @('init', '-q') | Out-Null
+    Invoke-TestGit $sb.Repo @('add', '-A') | Out-Null
+    Invoke-TestGit $sb.Repo @('commit', '-q', '-m', 'sandbox') | Out-Null
+    Invoke-TestGit $TestDrive @('clone', '-q', '--bare', $sb.Repo, $remote) | Out-Null
+    Invoke-TestGit $sb.Repo @('remote', 'add', 'origin', $remote) | Out-Null
+    Invoke-TestGit $sb.Repo @('fetch', '-q', 'origin') | Out-Null
+    $branch = "$(Invoke-TestGit $sb.Repo @('rev-parse', '--abbrev-ref', 'HEAD'))".Trim()
+    Invoke-TestGit $sb.Repo @('branch', '-q', '-u', "origin/$branch") | Out-Null
+    # The remote moves on: a pull or a fetch would bring that commit.
+    $other = Join-Path $TestDrive 'bundled/other'
+    Invoke-TestGit $TestDrive @('clone', '-q', $remote, $other) | Out-Null
+    Set-Content (Join-Path $other 'remote.txt') 'r'
+    Invoke-TestGit $other @('add', '-A') | Out-Null
+    Invoke-TestGit $other @('commit', '-q', '-m', 'remote') | Out-Null
+    Invoke-TestGit $other @('push', '-q') | Out-Null
+    $head = "$(Invoke-TestGit $sb.Repo @('rev-parse', 'HEAD'))".Trim()
+    $tracked = "$(Invoke-TestGit $sb.Repo @('rev-parse', '@{u}'))".Trim()
+    $state = Join-Path $TestDrive 'bundled/app-data/kit'
+    $vars = @{ FLOAT_STATE_DIR = $state; FLOAT_BUNDLED = '1' }
+    $run = Invoke-Float $sb @('upgrade') -Environment $vars
+    $run.ExitCode | Should -Be 1 -Because $run.Text
+    $run.Text | Should -Match 'ships with the app and updates with it'
+    $es = Invoke-Float $sb @('upgrade') -Environment ($vars + @{ FLOAT_LANG = 'es' })
+    $es.Text | Should -Match 'se actualiza con ella'
+    Write-TestJson (Join-Path $sb.Repo 'manifest/tools.json') ([ordered]@{ tools = @() })
+    $run = Invoke-Float $sb @('check-updates') -Environment $vars
+    $run.ExitCode | Should -Be 0 -Because $run.Text
+    (Read-TestJson (Join-Path $state 'float.cache.json'))['floatAi']['behind'] | Should -BeNullOrEmpty
+    "$(Invoke-TestGit $sb.Repo @('rev-parse', 'HEAD'))".Trim() | Should -Be $head
+    "$(Invoke-TestGit $sb.Repo @('rev-parse', '@{u}'))".Trim() | Should -Be $tracked
+  }
+}
+
 Describe 'old backups' {
   BeforeAll {
     $sb = New-FloatSandbox (Join-Path $TestDrive 'old-backups')
@@ -1318,22 +1550,27 @@ Describe 'old backups' {
 
   It 'keeps the 10 newest float-ai backups and the first one once a run writes one, and leaves other folders alone' {
     Remove-Item -Recurse -Force $backups -ErrorAction SilentlyContinue
-    foreach ($day in 1..12) { New-Item -ItemType Directory -Force -Path (Join-Path $backups ('float-202001{0:00}-120000' -f $day)) | Out-Null }
+    # The three oldest were written while the kit was called poly, as poly-<time>: they count as float-ai's.
+    foreach ($day in 1..12) {
+      $prefix = if ($day -le 3) { 'poly' } else { 'float' }
+      New-Item -ItemType Directory -Force -Path (Join-Path $backups ('{0}-202001{1:00}-120000' -f $prefix, $day)) | Out-Null
+    }
     # Look-alikes that are not float-ai's backup folders.
-    foreach ($other in 'manual-20200101', 'float-20200101-120000-old', 'Float-20000101-000000') { New-Item -ItemType Directory -Force -Path (Join-Path $backups $other) | Out-Null }
+    foreach ($other in 'manual-20200101', 'float-20200101-120000-old', 'Poly-20000101-000000') { New-Item -ItemType Directory -Force -Path (Join-Path $backups $other) | Out-Null }
     Set-Content -LiteralPath (Join-Path $backups 'float-19990101-000000') -Value 'a file'
     Edit-FloatSection (Join-Path $sb.Home 'CLAUDE.md') 'edited by hand'
     $run = Invoke-Float $sb @('install', '-SkipPlugins')
     $run.ExitCode | Should -Be 0 -Because $run.Text
     $run.Text | Should -Match 'removed 2 old backups'
     $left = @(Get-ChildItem -Directory $backups | ForEach-Object Name)
-    @($left | Where-Object { $_ -cmatch '^float-\d{8}-\d{6}$' }).Count | Should -Be 11
-    foreach ($other in 'manual-20200101', 'float-20200101-120000-old', 'Float-20000101-000000') { $left | Should -Contain $other }
+    @($left | Where-Object { $_ -cmatch '^(float|poly)-\d{8}-\d{6}$' }).Count | Should -Be 11
+    foreach ($other in 'manual-20200101', 'float-20200101-120000-old', 'Poly-20000101-000000') { $left | Should -Contain $other }
     Join-Path $backups 'float-19990101-000000' | Should -Exist
     # The first one is float-ai's first run, with the files that run changed.
-    $left | Should -Contain 'float-20200101-120000'
-    $left | Should -Not -Contain 'float-20200102-120000'
-    $left | Should -Not -Contain 'float-20200103-120000'
+    $left | Should -Contain 'poly-20200101-120000'
+    $left | Should -Not -Contain 'poly-20200102-120000'
+    $left | Should -Not -Contain 'poly-20200103-120000'
+    $left | Should -Contain 'float-20200104-120000'
     $left | Should -Contain 'float-20200112-120000'
   }
 
@@ -1412,7 +1649,7 @@ Describe 'backups: the .md files float-ai saved' {
 
   It 'lists each float-ai backup, newest first, with the full path of every .md file in it' {
     $first = Add-Backup 'float-20200101-120000/.claude/CLAUDE.md'
-    $agent = Add-Backup 'float-20200101-120000/.claude/agents/odd-worker.md'
+    $agent = Add-Backup 'float-20200101-120000/.claude/agents/gentle-ai-worker.md'
     $style = Add-Backup 'float-20200105-090000/.claude/output-styles/gentleman.md'
     Add-Backup 'float-20200105-090000/.claude/settings.json' | Out-Null
     Add-Backup 'float-20200103-120000/.claude/settings.json' | Out-Null
@@ -1481,7 +1718,7 @@ Describe 'optimize: your part of CLAUDE.md, with Claude' {
     (Get-Content $sb.Log) -join "`n" | Should -Match '(?m)^-p --model sonnet --tools +--strict-mcp-config --no-session-persistence$'
     $sent = Get-Content -Raw $prompt
     $sent | Should -Match 'Please, always use tabs\.'
-    $sent | Should -Match '## Organic Driven Development'
+    $sent | Should -Match '## Engram memory'
     $run.Text | Should -Match '- Please, always use tabs\.'
     $run.Text | Should -Match '\+ - Use tabs\.'
     $run.Text | Should -Match 'Always commit after each change vs Never commit unless the user asks'
@@ -1532,7 +1769,7 @@ Describe 'optimize: your part of CLAUDE.md, with Claude' {
     (Invoke-Optimize 'Enter').ExitCode | Should -Be 0
     $sent = Get-Content -Raw $prompt
     $sent | Should -Match ([regex]::Escape('Write {0} and {1} literally.'))
-    ([regex]::Matches($sent, '## Organic Driven Development')).Count | Should -Be 1
+    ([regex]::Matches($sent, '## Engram memory')).Count | Should -Be 1
   }
 
   It 'only shows the proposal without a terminal to answer in' {
@@ -1571,5 +1808,1551 @@ Describe 'other commands' {
     (Invoke-Float $sb @('link')).ExitCode | Should -Be 3
     $name = if ($IsWindows) { 'float-ai.cmd' } else { 'float-ai' }
     Join-Path $sb.Bin $name | Should -Exist
+  }
+}
+
+Describe 'Gentle Shell: the same skills and agents for both engines' {
+  BeforeAll {
+    $sb = New-FloatSandbox (Join-Path $TestDrive 'gentle')
+    $package = Join-Path $TestDrive 'gentle/gentle-pi'
+    New-GentlePackage $package
+    $gentle = Join-Path $TestDrive 'gentle/gentle-home'
+    # A context7 server set up in Gentle Shell by hand: install leaves it as it is.
+    Write-TestJson (Join-Path $gentle 'mcp.json') ([ordered]@{ mcpServers = [ordered]@{ context7 = [ordered]@{ command = 'npx'; args = @('mine') } } })
+    $vars = @{ FLOAT_GENTLE_PACKAGE = $package; FLOAT_GENTLE_DIR = $gentle }
+    $local = Join-Path $sb.Repo 'float.local.json'
+    $install = Invoke-Float $sb @('install', '-SkipPlugins') -Environment $vars
+  }
+
+  It 'installs without errors' {
+    $install.ExitCode | Should -Be 0 -Because $install.Text
+  }
+
+  It "copies Gentle Shell's version of its skills into the Claude Code folder, each named as its folder, with what they link" {
+    foreach ($name in 'branch-pr', 'chained-pr', 'cognitive-doc-design', 'comment-writer', 'issue-creation', 'judgment-day', 'skill-creator', 'skill-improver', 'work-unit-commits') {
+      $text = Get-Content -Raw (Join-Path $sb.Home "skills/$name/SKILL.md")
+      $text | Should -Match "(?m)^name: $name$"
+      $text | Should -Match "Gentle Shell's $name\."
+    }
+    Get-Content -Raw (Join-Path $sb.Home 'skills/judgment-day/references/prompts-and-formats.md') | Should -Match 'Prompts'
+    Get-Content -Raw (Join-Path $sb.Home 'docs/skill-style-guide.md') | Should -Match 'Style guide'
+    Join-Path $sb.Home 'skills/skill-registry' | Should -Not -Exist
+    @((Read-TestJson $local)['installed']['skills']) | Should -Contain 'judgment-day'
+  }
+
+  It "turns Gentle Shell's Judgment Day agents into Claude Code agents, with Claude Code's tool names and this machine's model" {
+    $judge = Get-Content -Raw (Join-Path $sb.Home 'agents/jd-judge-a.md')
+    $judge | Should -Match '(?m)^name: jd-judge-a$'
+    $judge | Should -Match '(?m)^tools: Read, Grep, Glob, Bash$'
+    $judge | Should -Match '(?m)^model: opus$'
+    $judge | Should -Match '(?m)^effort: high$'
+    $judge | Should -Match 'You are jd-judge-a for Gentle AI\.'
+    $judge | Should -Not -Match '\*'
+    $fix = Get-Content -Raw (Join-Path $sb.Home 'agents/jd-fix-agent.md')
+    $fix | Should -Match '(?m)^tools: Read, Grep, Glob, Edit, Write, Bash$'
+    $fix | Should -Match '(?m)^model: sonnet$'
+    $fix | Should -Match '(?m)^effort: medium$'
+  }
+
+  It "puts the catalog skills in Gentle Shell's skills folder too, with their source marker" {
+    (Read-TestJson (Join-Path $gentle 'skills/demo/.float-source.json'))['ref'] | Should -Be $sb.Refs[0]
+    Get-Content -Raw (Join-Path $gentle 'skills/demo/SKILL.md') | Should -Match 'Version A'
+  }
+
+  It "adds the MCP servers to Gentle Shell's mcp.json without Claude Code's own keys, leaves one it already lists, and skips engram, which Gentle Shell brings" {
+    $servers = (Read-TestJson (Join-Path $gentle 'mcp.json'))['mcpServers']
+    $servers['context7']['args'] | Should -Be @('mine')
+    $servers['codegraph']['command'] | Should -Be 'codegraph'
+    $servers['codegraph']['args'] | Should -Be @('serve', '--mcp')
+    $servers['codegraph'].Contains('alwaysLoad') | Should -BeFalse
+    $servers.Contains('engram') | Should -BeFalse
+  }
+
+  It 'names the copied skills as the Claude Code folder does inside them too' {
+    $text = Get-Content -Raw (Join-Path $sb.Home 'skills/skill-improver/SKILL.md')
+    $text | Should -Match 'go through skill-creator\.'
+    $text | Should -Not -Match 'gentle-ai-'
+  }
+
+  It 'leaves out the design skills the package still ships, which need the Polymate app' {
+    foreach ($name in 'design', 'gentle-ui-design', 'tui-design') {
+      Join-Path $sb.Home "skills/$name" | Should -Not -Exist
+      $install.Text | Should -Not -Match "skills/$name\b"
+    }
+    @((Read-TestJson $local)['installed']['skills']) | Should -Not -Contain 'design'
+  }
+
+  It 'leaves nothing for doctor to report, and changes nothing when it runs again' {
+    $doctor = Invoke-Float $sb @('doctor', '-Offline') -Environment $vars
+    $doctor.ExitCode | Should -Be 0 -Because $doctor.Text
+    $again = Invoke-Float $sb @('install', '-SkipPlugins') -Environment $vars
+    $again.ExitCode | Should -Be 0
+    $again.Text | Should -Not -Match ([regex]::Escape($Arrow))
+  }
+
+  It 'makes doctor report a copied skill edited by hand, and install put it back with a backup' {
+    Add-Content -LiteralPath (Join-Path $sb.Home 'skills/judgment-day/SKILL.md') -Value 'edited by hand'
+    $doctor = Invoke-Float $sb @('doctor', '-Offline') -Environment $vars
+    $doctor.ExitCode | Should -Be 1
+    $doctor.Text | Should -Match 'differs: skills/judgment-day'
+    (Invoke-Float $sb @('install', '-SkipPlugins') -Environment $vars).ExitCode | Should -Be 0
+    Get-Content -Raw (Join-Path $sb.Home 'skills/judgment-day/SKILL.md') | Should -Not -Match 'edited by hand'
+    @(Get-ChildItem -Recurse -Force -Filter 'SKILL.md' (Join-Path $sb.Home 'backups') | Where-Object { (Get-Content -Raw $_.FullName) -match 'edited by hand' }) | Should -Not -BeNullOrEmpty
+  }
+
+  It 'never reports the copied skills and agents as only on this machine, even with -Prune' {
+    $run = Invoke-Float $sb @('install', '-SkipPlugins', '-Prune') -Environment $vars
+    $run.ExitCode | Should -Be 0 -Because $run.Text
+    $run.Text | Should -Not -Match 'only on this machine|no longer in the repository'
+    Join-Path $sb.Home 'skills/judgment-day/SKILL.md' | Should -Exist
+    Join-Path $sb.Home 'agents/jd-judge-a.md' | Should -Exist
+  }
+
+  It 'lists the skills it takes from Gentle Shell among the ones to choose, described by Gentle Shell' {
+    $state = (Invoke-Float $sb @('api', 'state') -Environment $vars).Text | ConvertFrom-Json -AsHashtable
+    $skill = @($state['options']['skills'] | Where-Object { $_['name'] -eq 'judgment-day' })
+    $skill.Count | Should -Be 1
+    $skill[0]['description'] | Should -Match "Gentle Shell's judgment-day"
+  }
+
+  It 'says where each skill is installed: in the Claude Code folder, and in Gentle Shell or with it' {
+    $installed = {
+      $state = (Invoke-Float $sb @('api', 'state') -Environment $vars).Text | ConvertFrom-Json -AsHashtable
+      $byName = @{}
+      foreach ($skill in $state['options']['skills']) { $byName[$skill['name']] = $skill['installed'] }
+      return $byName
+    }
+    $now = & $installed
+    $now['demo']['claude'] | Should -Be 'ok'
+    $now['demo']['gentle'] | Should -Be 'ok'
+    $now['judgment-day']['claude'] | Should -Be 'ok'
+    $now['judgment-day']['gentle'] | Should -Be 'builtin'
+    Add-Content -LiteralPath (Join-Path $sb.Home 'skills/judgment-day/SKILL.md') -Value 'edited by hand'
+    (& $installed)['judgment-day']['claude'] | Should -Be 'outdated'
+    (Invoke-Float $sb @('install', '-SkipPlugins') -Environment $vars).ExitCode | Should -Be 0
+    (& $installed)['judgment-day']['claude'] | Should -Be 'ok'
+  }
+
+  It 'gives the agents the model preset chosen later' {
+    $choices = ((Invoke-Float $sb @('api', 'state') -Environment $vars).Text | ConvertFrom-Json -AsHashtable)['choices']
+    $choices['modelPreset'] = 'performance'
+    $file = Join-Path $TestDrive 'gentle/choices.json'
+    Write-TestJson $file $choices
+    $save = Invoke-Float $sb @('api', 'save', $file) -Environment $vars
+    $save.ExitCode | Should -Be 0 -Because $save.Text
+    (Invoke-Float $sb @('install', '-SkipPlugins') -Environment $vars).ExitCode | Should -Be 0
+    $fix = Get-Content -Raw (Join-Path $sb.Home 'agents/jd-fix-agent.md')
+    $fix | Should -Match '(?m)^model: opus$'
+    $fix | Should -Match '(?m)^effort: high$'
+  }
+
+  It 'names a design skill an earlier install copied as no longer in the repository, and removes it only with -Prune' {
+    $design = Join-Path $sb.Home 'skills/design'
+    New-Item -ItemType Directory -Force -Path $design | Out-Null
+    [IO.File]::WriteAllText((Join-Path $design 'SKILL.md'), "---`nname: design`n---`nAn earlier copy.`n")
+    $record = Read-TestJson $local
+    $record['installed']['skills'] = @(@($record['installed']['skills']) + 'design')
+    Write-TestJson $local $record
+    $run = Invoke-Float $sb @('install', '-SkipPlugins') -Environment $vars
+    $run.ExitCode | Should -Be 0 -Because $run.Text
+    $run.Text | Should -Match 'no longer in the repository: skill design \(use -Prune to remove it\)'
+    Join-Path $design 'SKILL.md' | Should -Exist
+    $prune = Invoke-Float $sb @('install', '-SkipPlugins', '-Prune') -Environment $vars
+    $prune.ExitCode | Should -Be 0 -Because $prune.Text
+    $design | Should -Not -Exist
+    @((Read-TestJson $local)['installed']['skills']) | Should -Not -Contain 'design'
+  }
+}
+
+Describe "Gentle Shell: its workflow agents in place of float-ai's own" {
+  BeforeAll {
+    $sb = New-FloatSandbox (Join-Path $TestDrive 'gentle-flow')
+    $agents = Join-Path $sb.Home 'agents'
+    New-Item -ItemType Directory -Force -Path $agents | Out-Null
+    # What an older float-ai installed: its own explorer, worker and verifier.
+    foreach ($name in 'odd-explorer', 'odd-worker', 'odd-verify') { Set-Content -LiteralPath (Join-Path $agents "$name.md") -Value "---`nname: $name`n---`nOld $name." }
+    # A variable of the user's own in Claude Code's settings.
+    Write-TestJson (Join-Path $sb.Home 'settings.json') ([ordered]@{ env = [ordered]@{ MINE = 'kept' } })
+    # Gentle Shell as it ships, with Gentle AI's installer.
+    $installer = Join-Path $TestDrive 'gentle-flow/installer/gentle-ai.ps1'
+    New-GentleAiInstaller $installer
+    $install = Invoke-Float $sb @('install', '-SkipPlugins') -Environment @{ FLOAT_GENTLE_AI = $installer }
+    function Get-Env { return (Read-TestJson (Join-Path $sb.Home 'settings.json'))['env'] }
+    $preparer = [IO.Path]::GetFullPath((Join-Path $sb.GentlePackage 'scripts/prepare-verifier.mjs'))
+    $runner = [IO.Path]::GetFullPath((Join-Path $sb.GentlePackage 'scripts/run-probe.mjs'))
+    function Get-Agent([string] $Name) { return [IO.File]::ReadAllText((Join-Path $agents "$Name.md")) }
+  }
+
+  It 'installs without warnings' {
+    $install.ExitCode | Should -Be 0 -Because $install.Text
+    $install.Text | Should -Not -Match ([regex]::Escape([string] [char] 0x26A0))
+  }
+
+  It "copies Gentle Shell's explorer, verifier and worker with Claude Code's tool names" {
+    Get-Agent 'gentle-ai-explore' | Should -Match '(?m)^tools: Read, Grep, Glob, WebSearch, WebFetch, '
+    Get-Agent 'gentle-ai-verify' | Should -Match '(?m)^tools: Read, Grep, Glob, Bash, '
+    Get-Agent 'gentle-ai-worker' | Should -Match '(?m)^tools: Read, Grep, Glob, Edit, Write, Bash, mcp__engram__mem_save, '
+  }
+
+  It "adds the tools of the MCP servers float-ai installs that float-ai's own agents had" {
+    Get-Agent 'gentle-ai-explore' | Should -Match '(?m)^tools: [^\n]*, mcp__codegraph__codegraph_explore, mcp__engram__mem_search, mcp__engram__mem_get_observation$'
+    Get-Agent 'gentle-ai-worker' | Should -Match '(?m)^tools: [^\n]*, mcp__codegraph__codegraph_explore, mcp__engram__mem_search, mcp__engram__mem_get_observation$'
+    Get-Agent 'gentle-ai-verify' | Should -Match '(?m)^tools: Read, Grep, Glob, Bash, mcp__codegraph__codegraph_explore$'
+  }
+
+  It "points Claude Code at the helpers Gentle Shell's verifier runs, and keeps your own variables" {
+    $env = Get-Env
+    $env['GENTLE_PI_VERIFIER_PREPARER'] | Should -Be $preparer
+    $env['GENTLE_PI_VERIFIER_PROBE_RUNNER'] | Should -Be $runner
+    $env['MINE'] | Should -Be 'kept'
+  }
+
+  It 'checks those variables in doctor' {
+    $settings = Read-TestJson (Join-Path $sb.Home 'settings.json')
+    $settings['env']['GENTLE_PI_VERIFIER_PREPARER'] = 'elsewhere.mjs'
+    Write-TestJson (Join-Path $sb.Home 'settings.json') $settings
+    $doctor = Invoke-Float $sb @('doctor', '-Offline')
+    $doctor.Text | Should -Match 'settings\.env\.GENTLE_PI_VERIFIER_PREPARER differs'
+    $doctor.Text | Should -Not -Match 'GENTLE_PI_VERIFIER_PROBE_RUNNER differs'
+    (Invoke-Float $sb @('install', '-SkipPlugins')).ExitCode | Should -Be 0
+    (Get-Env)['GENTLE_PI_VERIFIER_PREPARER'] | Should -Be $preparer
+  }
+
+  It 'leaves those variables as they are where Gentle Shell is not given' {
+    (Invoke-Float $sb @('install', '-SkipPlugins') -Environment @{ FLOAT_GENTLE_PACKAGE = $null }).ExitCode | Should -Be 0
+    (Get-Env)['GENTLE_PI_VERIFIER_PREPARER'] | Should -Be $preparer
+  }
+
+  It 'checks in doctor, even without Gentle Shell, that those variables name files that are there' {
+    $moved = New-FloatSandbox (Join-Path $TestDrive 'gentle-flow-moved')
+    (Invoke-Float $moved @('install', '-SkipPlugins')).ExitCode | Should -Be 0
+    $ok = Invoke-Float $moved @('doctor', '-Offline') -Environment @{ FLOAT_GENTLE_PACKAGE = $null }
+    $ok.Text | Should -Match 'settings\.env\.GENTLE_PI_VERIFIER_PREPARER'
+    $ok.Text | Should -Not -Match 'not there'
+    # The package moved, as after a change of Node version.
+    $gone = Join-Path $TestDrive 'gentle-flow-moved/gentle-pi-old'
+    Rename-Item -LiteralPath $moved.GentlePackage -NewName 'gentle-pi-old'
+    $doctor = Invoke-Float $moved @('doctor', '-Offline') -Environment @{ FLOAT_GENTLE_PACKAGE = $null }
+    $doctor.Text | Should -Match ([regex]::Escape('settings.env.GENTLE_PI_VERIFIER_PREPARER names a file that is not there: ' + [IO.Path]::GetFullPath((Join-Path $moved.GentlePackage 'scripts/prepare-verifier.mjs')) + ' (the next install fixes it)'))
+    $doctor.Text | Should -Match 'settings\.env\.GENTLE_PI_VERIFIER_PROBE_RUNNER names a file that is not there'
+  }
+
+  It "says in doctor when Gentle Shell's package lacks a helper of its verifier" {
+    $lack = New-FloatSandbox (Join-Path $TestDrive 'gentle-flow-lack')
+    Remove-Item -LiteralPath (Join-Path $lack.GentlePackage 'scripts/run-probe.mjs')
+    $run = Invoke-Float $lack @('install', '-SkipPlugins')
+    $run.Text | Should -Match 'Gentle Shell has no scripts/run-probe\.mjs that Claude Code can use'
+    $doctor = Invoke-Float $lack @('doctor', '-Offline')
+    $doctor.Text | Should -Match 'Gentle Shell has no scripts/run-probe\.mjs that Claude Code can use'
+  }
+
+  It 'takes those variables out when the workflow is not chosen' {
+    $off = New-FloatSandbox (Join-Path $TestDrive 'gentle-flow-off')
+    (Invoke-Float $off @('install', '-SkipPlugins')).ExitCode | Should -Be 0
+    Write-TestJson (Join-Path $off.Repo 'float.local.json') ([ordered]@{ components = [ordered]@{ workflow = $false } })
+    (Invoke-Float $off @('install', '-SkipPlugins')).ExitCode | Should -Be 0
+    (Read-TestJson (Join-Path $off.Home 'settings.json')).Contains('env') | Should -BeFalse
+  }
+
+  It "puts them in a project's settings.local.json, not in its shared settings.json" {
+    $proj = New-FloatSandbox (Join-Path $TestDrive 'gentle-flow-project')
+    $project = Join-Path $TestDrive 'gentle-flow-project/app'
+    New-Item -ItemType Directory -Force -Path $project | Out-Null
+    $run = Invoke-Float $proj @('install', '-SkipPlugins', '-Project', $project)
+    $run.ExitCode | Should -Be 0 -Because $run.Text
+    (Read-TestJson (Join-Path $project '.claude/settings.local.json'))['env']['GENTLE_PI_VERIFIER_PROBE_RUNNER'] | Should -Be ([IO.Path]::GetFullPath((Join-Path $proj.GentlePackage 'scripts/run-probe.mjs')))
+    (Read-TestJson (Join-Path $project '.claude/settings.json')).Contains('env') | Should -BeFalse
+  }
+
+  It 'names those tools the same way in what each agent says' {
+    $explore = Get-Agent 'gentle-ai-explore'
+    $explore | Should -Match 'use `Read`, `Grep`, and `Glob`\.'
+    $explore | Should -Match 'search and fetch\. Cite the URLs\.'
+    $explore | Should -Not -Match 'web_enable'
+    Get-Agent 'gentle-ai-verify' | Should -Match 'dedicated `Grep`/`Glob` tools over raw `Bash` grep'
+    $worker = Get-Agent 'gentle-ai-worker'
+    $worker | Should -Match 'Never delegate or invoke `Agent` tools\.'
+    $worker | Should -Match '(?m)^- Use `Glob` for scoped file discovery\.$'
+    $worker | Should -Match 'one `Edit` call'
+    $worker | Should -Match 'Use `mcp__engram__mem_save` only'
+    $worker | Should -Match 'Never run `git add` or any `Agent` tool\.'
+  }
+
+  It 'gives them the models of the chosen preset' {
+    Get-Agent 'gentle-ai-explore' | Should -Match '(?m)^model: sonnet\neffort: medium$'
+    Get-Agent 'gentle-ai-worker' | Should -Match '(?m)^model: opus\neffort: high$'
+    Get-Agent 'gentle-ai-verify' | Should -Match '(?m)^model: sonnet\neffort: low$'
+  }
+
+  It "removes float-ai's old agents that Gentle Shell's replace, after a backup" {
+    foreach ($pair in @(@('odd-explorer', 'gentle-ai-explore'), @('odd-worker', 'gentle-ai-worker'), @('odd-verify', 'gentle-ai-verify'))) {
+      Join-Path $agents "$($pair[0]).md" | Should -Not -Exist
+      $install.Text | Should -Match ([regex]::Escape("delete agents/$($pair[0]).md ($($pair[1]) replaces it)"))
+      $install.Text | Should -Not -Match "only on this machine: agents/$($pair[0])"
+    }
+    $backup = Get-ChildItem -LiteralPath (Join-Path $sb.Home '..') -Recurse -Filter 'odd-worker.md' -File -Force | Where-Object { $_.FullName -match 'float-\d{8}-\d{6}' }
+    $backup | Should -Not -BeNullOrEmpty
+    Get-Content -Raw $backup[0].FullName | Should -Match 'Old odd-worker\.'
+  }
+
+  It 'says in doctor that an install from the app removes an old agent left behind' {
+    $left = New-FloatSandbox (Join-Path $TestDrive 'gentle-flow-left')
+    (Invoke-Float $left @('install', '-SkipPlugins')).ExitCode | Should -Be 0
+    Set-Content -LiteralPath (Join-Path $left.Home 'agents/odd-worker.md') -Value 'Old odd-worker.'
+    $doctor = Invoke-Float $left @('doctor', '-Offline')
+    $doctor.Text | Should -Match ([regex]::Escape('agents/odd-worker.md is still here, replaced by gentle-ai-worker (the next install removes it)'))
+  }
+
+  It 'finds nothing to report in doctor' {
+    $doctor = Invoke-Float $sb @('doctor')
+    $doctor.Text | Should -Not -Match 'gentle-ai-(explore|verify|worker)[^\n]*(differs|missing|lacks)'
+    $doctor.Text | Should -Not -Match 'odd-'
+  }
+
+  It 'keeps a model chosen for an old agent as the choice for the agent that replaces it' {
+    $own = New-FloatSandbox (Join-Path $TestDrive 'gentle-flow-own')
+    Write-TestJson (Join-Path $own.Repo 'float.local.json') ([ordered]@{ modelPreset = 'custom'; models = [ordered]@{ 'odd-worker' = [ordered]@{ model = 'haiku'; effort = '' }; 'jd-fix-agent' = [ordered]@{ model = 'opus'; effort = 'max' } } })
+    $run = Invoke-Float $own @('install', '-SkipPlugins')
+    $run.ExitCode | Should -Be 0 -Because $run.Text
+    $worker = [IO.File]::ReadAllText((Join-Path $own.Home 'agents/gentle-ai-worker.md'))
+    $worker | Should -Match '(?m)^model: haiku$'
+    $worker | Should -Not -Match '(?m)^effort:'
+    $models = ((Invoke-Float $own @('api', 'state')).Text | ConvertFrom-Json -AsHashtable)['choices']['models']
+    $models.Keys | Should -Contain 'gentle-ai-worker'
+    $models.Keys | Should -Not -Contain 'odd-worker'
+    $models['jd-fix-agent']['effort'] | Should -Be 'max'
+  }
+
+  It 'warns when an agent still names a tool Claude Code lacks' {
+    $gap = New-FloatSandbox (Join-Path $TestDrive 'gentle-flow-gap')
+    Add-Content -LiteralPath (Join-Path $gap.GentlePackage 'assets/agents/gentle-ai-verify.md') -Value 'Batch reads with `codemode`.'
+    $run = Invoke-Float $gap @('install', '-SkipPlugins')
+    $run.ExitCode | Should -Be 0 -Because $run.Text
+    $run.Text | Should -Match 'agents/gentle-ai-verify\.md names codemode, a Gentle Shell tool Claude Code lacks'
+    (Invoke-Float $gap @('doctor')).Text | Should -Match 'agents/gentle-ai-verify\.md names codemode, a Gentle Shell tool Claude Code lacks'
+  }
+
+  It "keeps float-ai's old agents where Gentle Shell is not installed" {
+    $none = New-FloatSandbox (Join-Path $TestDrive 'gentle-flow-none')
+    New-Item -ItemType Directory -Force -Path (Join-Path $none.Home 'agents') | Out-Null
+    Set-Content -LiteralPath (Join-Path $none.Home 'agents/odd-worker.md') -Value 'Old odd-worker.'
+    $run = Invoke-Float $none @('install', '-SkipPlugins') -Environment @{ FLOAT_GENTLE_PACKAGE = $null }
+    $run.ExitCode | Should -Be 0 -Because $run.Text
+    Join-Path $none.Home 'agents/odd-worker.md' | Should -Exist
+    $run.Text | Should -Not -Match 'only on this machine: agents/odd-worker'
+  }
+}
+
+Describe 'Gentle Shell: a copied skill keeps what is yours' {
+  BeforeAll {
+    $sb = New-FloatSandbox (Join-Path $TestDrive 'gentle-yours')
+    $gentle = Join-Path $TestDrive 'gentle-yours/gentle-home'
+    $vars = @{ FLOAT_GENTLE_DIR = $gentle }
+    $skill = Join-Path $sb.Home 'skills/judgment-day'
+    $install = Invoke-Float $sb @('install', '-SkipPlugins') -Environment $vars
+  }
+
+  It 'copies empty files too' {
+    $install.ExitCode | Should -Be 0 -Because $install.Text
+    (Get-Item -LiteralPath (Join-Path $skill 'references/empty.md')).Length | Should -Be 0
+    (Get-Item -LiteralPath (Join-Path $skill 'assets/.keep') -Force).Length | Should -Be 0
+    (Invoke-Float $sb @('doctor', '-Offline') -Environment $vars).ExitCode | Should -Be 0
+  }
+
+  It 'names a file of yours inside a copied skill without touching it, and ignores .DS_Store' {
+    Set-Content -LiteralPath (Join-Path $skill 'mine.md') -Value 'my notes'
+    Set-Content -LiteralPath (Join-Path $skill '.DS_Store') -Value 'finder'
+    $run = Invoke-Float $sb @('install', '-SkipPlugins') -Environment $vars
+    $run.ExitCode | Should -Be 0 -Because $run.Text
+    $run.Text | Should -Match 'only on this machine: skills/judgment-day/mine\.md \(use -Prune to delete it\)'
+    $run.Text | Should -Not -Match '\.DS_Store'
+    $run.Text | Should -Not -Match ([regex]::Escape($Arrow))
+    Join-Path $skill 'mine.md' | Should -Exist
+    $doctor = Invoke-Float $sb @('doctor', '-Offline') -Environment $vars
+    $doctor.ExitCode | Should -Be 1
+    $doctor.Text | Should -Match 'only on this machine: skills/judgment-day/mine\.md'
+    $doctor.Text | Should -Not -Match 'differs: skills/judgment-day|\.DS_Store'
+  }
+
+  It 'puts back an edited file of the skill and keeps the files of yours beside it' {
+    Add-Content -LiteralPath (Join-Path $skill 'SKILL.md') -Value 'edited by hand'
+    $run = Invoke-Float $sb @('install', '-SkipPlugins') -Environment $vars
+    $run.ExitCode | Should -Be 0 -Because $run.Text
+    Get-Content -Raw (Join-Path $skill 'SKILL.md') | Should -Not -Match 'edited by hand'
+    Get-Content -Raw (Join-Path $skill 'mine.md') | Should -Match 'my notes'
+    Join-Path $skill '.DS_Store' | Should -Exist
+  }
+
+  It 'deletes a file of yours only with -Prune, after a backup' {
+    $run = Invoke-Float $sb @('install', '-SkipPlugins', '-Prune') -Environment $vars
+    $run.ExitCode | Should -Be 0 -Because $run.Text
+    $run.Text | Should -Match 'delete skills/judgment-day/mine\.md'
+    Join-Path $skill 'mine.md' | Should -Not -Exist
+    Join-Path $skill 'SKILL.md' | Should -Exist
+    @(Get-ChildItem -Recurse -Force -Filter 'mine.md' (Join-Path $sb.Home 'backups')) | Should -Not -BeNullOrEmpty
+    (Invoke-Float $sb @('doctor', '-Offline') -Environment $vars).ExitCode | Should -Be 0
+  }
+
+  It "updates a catalog skill in Gentle Shell's folder too" {
+    (Read-TestJson (Join-Path $gentle 'skills/demo/.float-source.json'))['ref'] | Should -Be $sb.Refs[0]
+    $run = Invoke-Float $sb @('skills', 'demo') -Environment $vars
+    $run.ExitCode | Should -Be 0 -Because $run.Text
+    (Read-TestJson (Join-Path $sb.Home 'skills/demo/.float-source.json'))['ref'] | Should -Be $sb.Refs[2]
+    (Read-TestJson (Join-Path $gentle 'skills/demo/.float-source.json'))['ref'] | Should -Be $sb.Refs[2]
+  }
+
+  It "keeps the permissions of Gentle Shell's mcp.json" -Skip:$IsWindows {
+    $file = Join-Path $gentle 'mcp.json'
+    Write-TestJson $file ([ordered]@{ mcpServers = [ordered]@{} })
+    [IO.File]::SetUnixFileMode($file, [IO.UnixFileMode] 'UserRead, UserWrite')
+    (Invoke-Float $sb @('install', '-SkipPlugins') -Environment $vars).ExitCode | Should -Be 0
+    (Read-TestJson $file)['mcpServers'].Contains('codegraph') | Should -BeTrue
+    [IO.File]::GetUnixFileMode($file) | Should -Be ([IO.UnixFileMode] 'UserRead, UserWrite')
+  }
+}
+
+Describe 'Gentle Shell: what the repository dropped' {
+  BeforeAll {
+    $sb = New-FloatSandbox (Join-Path $TestDrive 'gentle-dropped')
+    $gentle = Join-Path $TestDrive 'gentle-dropped/gentle-home'
+    $mcpFile = Join-Path $gentle 'mcp.json'
+    # Servers set up in Gentle Shell by hand: context7 with other arguments than the
+    # repository's, and one the repository never lists. Neither is float-ai's to remove.
+    Write-TestJson $mcpFile ([ordered]@{ mcpServers = [ordered]@{ context7 = [ordered]@{ command = 'npx'; args = @('mine') }; mine = [ordered]@{ command = 'mine' } } })
+    # A skill folder made by hand.
+    New-Item -ItemType Directory -Force -Path (Join-Path $gentle 'skills/own') | Out-Null
+    Set-Content -LiteralPath (Join-Path $gentle 'skills/own/SKILL.md') -Value "---`nname: own`n---`nmine"
+    $vars = @{ FLOAT_GENTLE_DIR = $gentle }
+    $local = Join-Path $sb.Repo 'float.local.json'
+    $first = Invoke-Float $sb @('install', '-SkipPlugins') -Environment $vars
+  }
+
+  It "records the catalog skills and MCP servers it puts in Gentle Shell's folder, and none set up by hand" {
+    $first.ExitCode | Should -Be 0 -Because $first.Text
+    $installed = (Read-TestJson $local)['installed']
+    @($installed['gentleSkills']) | Should -Contain 'demo'
+    @($installed['gentleSkills']) | Should -Not -Contain 'own'
+    @($installed['gentleMcp']) | Should -Contain 'codegraph'
+    @($installed['gentleMcp']) | Should -Not -Contain 'context7'
+    @($installed['gentleMcp']) | Should -Not -Contain 'mine'
+  }
+
+  It 'points out what the repository dropped from Gentle Shell, and removes nothing without -Prune' {
+    $skills = Join-Path $sb.Repo 'manifest/skills.json'
+    $manifest = Read-TestJson $skills
+    $manifest['skills'] = @()
+    Write-TestJson $skills $manifest
+    $repoMcp = Join-Path $sb.Repo 'manifest/mcp.json'
+    $mcp = Read-TestJson $repoMcp
+    $mcp['mcpServers'].Remove('codegraph')
+    $mcp['mcpServers'].Remove('context7')
+    Write-TestJson $repoMcp $mcp
+    $run = Invoke-Float $sb @('install', '-SkipPlugins') -Environment $vars
+    $run.ExitCode | Should -Be 0 -Because $run.Text
+    $run.Text | Should -Match 'no longer in the repository: skill demo in Gentle Shell \(use -Prune to remove it\)'
+    $run.Text | Should -Match 'no longer in the repository: mcp codegraph in Gentle Shell \(use -Prune to remove it\)'
+    $run.Text | Should -Not -Match '(context7|mine|own) in Gentle Shell'
+    Join-Path $gentle 'skills/demo/SKILL.md' | Should -Exist
+    (Read-TestJson $mcpFile)['mcpServers'].Contains('codegraph') | Should -BeTrue
+  }
+
+  It 'counts them as differences in doctor' {
+    $doctor = Invoke-Float $sb @('doctor', '-Offline') -Environment $vars
+    $doctor.ExitCode | Should -Be 1
+    $doctor.Text | Should -Match 'no longer in the repository: skill demo in Gentle Shell \(float-ai install -Prune removes it\)'
+    $doctor.Text | Should -Match 'no longer in the repository: mcp codegraph in Gentle Shell'
+  }
+
+  It 'removes nothing with -Prune -DryRun' {
+    (Invoke-Float $sb @('install', '-SkipPlugins', '-Prune', '-DryRun') -Environment $vars).ExitCode | Should -Be 0
+    Join-Path $gentle 'skills/demo/SKILL.md' | Should -Exist
+    (Read-TestJson $mcpFile)['mcpServers'].Contains('codegraph') | Should -BeTrue
+  }
+
+  It 'removes them with -Prune, after a backup, and leaves what was set up by hand' {
+    $run = Invoke-Float $sb @('install', '-SkipPlugins', '-Prune') -Environment $vars
+    $run.ExitCode | Should -Be 0 -Because $run.Text
+    $run.Text | Should -Match 'removed skill demo from Gentle Shell'
+    $run.Text | Should -Match 'removed mcp codegraph from Gentle Shell'
+    Join-Path $gentle 'skills/demo' | Should -Not -Exist
+    Join-Path $gentle 'skills/own/SKILL.md' | Should -Exist
+    $servers = (Read-TestJson $mcpFile)['mcpServers']
+    $servers.Contains('codegraph') | Should -BeFalse
+    $servers['context7']['args'] | Should -Be @('mine')
+    $servers.Contains('mine') | Should -BeTrue
+    $backups = Join-Path $sb.Home 'backups'
+    @(Get-ChildItem -Recurse -Force -Filter 'SKILL.md' $backups | Where-Object { $_.FullName -match 'gentle-home' -and $_.FullName -match 'demo' }) | Should -Not -BeNullOrEmpty
+    @(Get-ChildItem -Recurse -Force -Filter 'mcp*.json' $backups | Where-Object { (Read-TestJson $_.FullName)['mcpServers'].Contains('codegraph') }) | Should -Not -BeNullOrEmpty
+    $installed = (Read-TestJson $local)['installed']
+    @($installed['gentleSkills']) | Should -Not -Contain 'demo'
+    @($installed['gentleMcp']) | Should -Not -Contain 'codegraph'
+    $doctor = Invoke-Float $sb @('doctor', '-Offline') -Environment $vars
+    $doctor.ExitCode | Should -Be 0 -Because $doctor.Text
+  }
+}
+
+Describe "Gentle AI's installer: its Claude Code edition, with float-ai's own on top" {
+  BeforeAll {
+    $sb = New-FloatSandbox (Join-Path $TestDrive 'gentle-ai')
+    $installer = Join-Path $TestDrive 'gentle-ai/installer/gentle-ai.ps1'
+    New-GentleAiInstaller $installer
+    $log = Join-Path $TestDrive 'gentle-ai/installer.log'
+    $vars = @{ FLOAT_GENTLE_AI = $installer; FLOAT_TEST_GENTLE_AI_LOG = $log }
+    $install = Invoke-Float $sb @('install', '-SkipPlugins') -Environment $vars
+    $claudeMd = Get-Content -Raw (Join-Path $sb.Home 'CLAUDE.md')
+    $settings = Read-TestJson (Join-Path $sb.Home 'settings.json')
+    $doctor = Invoke-Float $sb @('doctor') -Environment $vars
+    # The copy of the installer install keeps in the profile, for the hooks to call.
+    $copy = [IO.Path]::GetFullPath((Join-Path $sb.Home 'float-ai/bin/gentle-ai.ps1'))
+  }
+
+  It 'installs without errors' {
+    $install.ExitCode | Should -Be 0 -Because $install.Text
+  }
+
+  It "runs the installer for Claude Code's persona and skills in a staging folder, with no telemetry and no self-update" {
+    $lines = Get-Content -LiteralPath $log
+    $lines | Should -Contain 'args=install --agent claude-code --components persona,skills --persona gentleman'
+    $lines | Should -Contain 'DO_NOT_TRACK=1'
+    $lines | Should -Contain 'GENTLE_AI_NO_SELF_UPDATE=1'
+    # The install's run (doctor runs it again, into a folder of its own).
+    $first = { param($Name) $lines | Where-Object { $_.StartsWith("$Name=") } | Select-Object -First 1 }
+    $stageHome = (& $first 'HOME') -replace '^HOME=', ''
+    $stageHome | Should -Not -BeNullOrEmpty
+    & $first 'USERPROFILE' | Should -Be "USERPROFILE=$stageHome"
+    & $first 'CLAUDE_CONFIG_DIR' | Should -Be "CLAUDE_CONFIG_DIR=$(Join-Path $stageHome '.claude')"
+    $stageHome | Should -Not -Be (Split-Path -Parent $sb.Home)
+    Split-Path -Leaf $stageHome | Should -Match '^float-gentle-ai-[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$' -Because 'each run gets a folder no one can guess'
+    Test-Path -LiteralPath $stageHome | Should -BeFalse -Because 'the staging folder is removed when float-ai ends'
+  }
+
+  It "calls a copy of the gentle-ai it ran, kept in the profile, in the hooks it takes" {
+    $gentle = @($settings['hooks'].Values | ForEach-Object { $_ } | ForEach-Object { $_['hooks'] } | ForEach-Object { [string] $_['command'] } | Where-Object { $_ -match 'gentle-ai' })
+    $gentle.Count | Should -BeGreaterThan 0
+    foreach ($command in $gentle) { $command.StartsWith("`"$copy`" ") | Should -BeTrue -Because $command }
+    $copy | Should -Exist
+    (Get-FileHash -LiteralPath $copy -Algorithm SHA256).Hash | Should -Be (Get-FileHash -LiteralPath $installer -Algorithm SHA256).Hash
+  }
+
+  It 'does not write the copy again when install runs with the same installer' {
+    $old = [datetime]::new(2001, 1, 1, 0, 0, 0, [DateTimeKind]::Utc)
+    [IO.File]::SetLastWriteTimeUtc($copy, $old)
+    $again = Invoke-Float $sb @('install', '-SkipPlugins') -Environment $vars
+    $again.ExitCode | Should -Be 0 -Because $again.Text
+    [IO.File]::GetLastWriteTimeUtc($copy) | Should -Be $old
+    $again.Text | Should -Not -Match 'float-ai[\\/]bin[\\/]gentle-ai'
+  }
+
+  It 'says what it would copy on -DryRun, and copies nothing' {
+    $dry = New-FloatSandbox (Join-Path $TestDrive 'gentle-ai-dry')
+    $run = Invoke-Float $dry @('install', '-SkipPlugins', '-DryRun') -Environment @{ FLOAT_GENTLE_AI = $installer }
+    $run.ExitCode | Should -Be 0 -Because $run.Text
+    $run.Text | Should -Match 'copy \S*gentle-ai\.ps1 to \S*float-ai[\\/]bin[\\/]gentle-ai\.ps1'
+    Join-Path $dry.Home 'float-ai/bin/gentle-ai.ps1' | Should -Not -Exist
+  }
+
+  It "calls the installer itself in the hooks when its first copy cannot be written" {
+    $blocked = New-FloatSandbox (Join-Path $TestDrive 'gentle-ai-blocked-copy')
+    # A file where the copy's folder goes: the copy cannot be written.
+    New-Item -ItemType Directory -Path (Join-Path $blocked.Home 'float-ai') -Force | Out-Null
+    Set-Content -LiteralPath (Join-Path $blocked.Home 'float-ai/bin') -Value 'not a folder'
+    $run = Invoke-Float $blocked @('install', '-SkipPlugins') -Environment @{ FLOAT_GENTLE_AI = $installer }
+    $run.ExitCode | Should -Be 0 -Because $run.Text
+    $run.Text | Should -Match "could not copy .*: Gentle AI's hooks run \S*gentle-ai\.ps1 until a copy can be written"
+    $run.Text | Should -Not -Match 'keep the copy that is there'
+    $hooks = (Read-TestJson (Join-Path $blocked.Home 'settings.json'))['hooks']
+    $gentle = @($hooks.Values | ForEach-Object { $_ } | ForEach-Object { $_['hooks'] } | ForEach-Object { [string] $_['command'] } | Where-Object { $_ -match 'gentle-ai' })
+    $gentle.Count | Should -BeGreaterThan 0
+    $quoted = '"' + [IO.Path]::GetFullPath($installer) + '" '
+    foreach ($command in $gentle) { $command.StartsWith($quoted) | Should -BeTrue -Because $command }
+  }
+
+  It "names its copy plain gentle-ai when the installer's extension is not only letters and digits" {
+    $odd = New-FloatSandbox (Join-Path $TestDrive 'gentle-ai-odd-ext')
+    # A release name whose last dot is not an extension Windows runs a program by.
+    $named = Join-Path $TestDrive 'gentle-ai-odd-ext/installer/gentle-ai_1.2.3_linux_amd64'
+    New-Item -ItemType Directory -Force -Path (Split-Path -Parent $named) | Out-Null
+    if ($IsWindows) {
+      # Windows runs a program under any name; .NET Framework's compiler makes one that runs the fake installer.
+      $csc = Join-Path $env:WINDIR 'Microsoft.NET/Framework64/v4.0.30319/csc.exe'
+      if (-not (Test-Path -LiteralPath $csc -PathType Leaf)) { Set-ItResult -Skipped -Because 'no C# compiler to build a program with that name'; return }
+      $source = Join-Path $TestDrive 'gentle-ai-odd-ext/stub.cs'
+      $exe = Join-Path $TestDrive 'gentle-ai-odd-ext/stub.exe'
+      # pwsh by name: a Store install's own path cannot be run from another program.
+      Set-Content -LiteralPath $source -Value ('class P { static int Main(string[] a) { var i = new System.Diagnostics.ProcessStartInfo("pwsh", "-NoProfile -NonInteractive -File \"' + $installer.Replace('\', '\\') + '\" " + string.Join(" ", a)); i.UseShellExecute = false; var p = System.Diagnostics.Process.Start(i); p.WaitForExit(); return p.ExitCode; } }')
+      & $csc /nologo "/out:$exe" $source | Out-Null
+      Move-Item -LiteralPath $exe -Destination $named
+    } else {
+      Set-Content -LiteralPath $named -Value "#!/bin/sh`nexec pwsh -NoProfile -NonInteractive -File '$installer' `"`$@`""
+      [IO.File]::SetUnixFileMode($named, [IO.UnixFileMode] 'UserRead, UserWrite, UserExecute')
+    }
+    $run = Invoke-Float $odd @('install', '-SkipPlugins') -Environment @{ FLOAT_GENTLE_AI = $named }
+    $run.ExitCode | Should -Be 0 -Because $run.Text
+    $oddCopy = [IO.Path]::GetFullPath((Join-Path $odd.Home 'float-ai/bin/gentle-ai'))
+    @(Get-ChildItem -LiteralPath (Join-Path $odd.Home 'float-ai/bin') -Force | ForEach-Object Name) | Should -Be @('gentle-ai')
+    $hooks = (Read-TestJson (Join-Path $odd.Home 'settings.json'))['hooks']
+    $gentle = @($hooks.Values | ForEach-Object { $_ } | ForEach-Object { $_['hooks'] } | ForEach-Object { [string] $_['command'] } | Where-Object { $_ -match 'gentle-ai' })
+    $gentle.Count | Should -BeGreaterThan 0
+    foreach ($command in $gentle) { $command.StartsWith("`"$oddCopy`" ") | Should -BeTrue -Because $command }
+    $export = Invoke-Float $odd @('export') -Environment @{ FLOAT_GENTLE_AI = $named }
+    $export.ExitCode | Should -Be 0 -Because $export.Text
+    $text = Get-Content -Raw (Join-Path $odd.Repo 'manifest/settings.json')
+    $text | Should -Not -Match 'float-ai[\\/]+bin'
+    $text.Contains((Split-Path -Parent $odd.Home).Replace('\', '\\')) | Should -BeFalse
+  }
+
+  It "keeps the installer's path out of the repository's settings when the hooks call it, whatever its name" {
+    $renamedBox = New-FloatSandbox (Join-Path $TestDrive 'gentle-ai-renamed')
+    $renamed = Join-Path $TestDrive 'gentle-ai-renamed/installer/Gentle-AI-dev.ps1'
+    New-Item -ItemType Directory -Force -Path (Split-Path -Parent $renamed) | Out-Null
+    Copy-Item -LiteralPath $installer -Destination $renamed
+    # A file where the copy's folder goes: the hooks call the installer itself.
+    New-Item -ItemType Directory -Path (Join-Path $renamedBox.Home 'float-ai') -Force | Out-Null
+    Set-Content -LiteralPath (Join-Path $renamedBox.Home 'float-ai/bin') -Value 'not a folder'
+    $renamedVars = @{ FLOAT_GENTLE_AI = $renamed }
+    $run = Invoke-Float $renamedBox @('install', '-SkipPlugins') -Environment $renamedVars
+    $run.ExitCode | Should -Be 0 -Because $run.Text
+    $hooks = (Read-TestJson (Join-Path $renamedBox.Home 'settings.json'))['hooks']
+    $commands = @($hooks.Values | ForEach-Object { $_ } | ForEach-Object { $_['hooks'] } | ForEach-Object { [string] $_['command'] })
+    @($commands | Where-Object { $_.StartsWith('"' + [IO.Path]::GetFullPath($renamed) + '" ') }).Count | Should -BeGreaterThan 0
+    $export = Invoke-Float $renamedBox @('export') -Environment $renamedVars
+    $export.ExitCode | Should -Be 0 -Because $export.Text
+    $text = Get-Content -Raw (Join-Path $renamedBox.Repo 'manifest/settings.json')
+    $text | Should -Not -Match 'Gentle-AI-dev'
+    $text.Contains((Split-Path -Parent $renamedBox.Home).Replace('\', '\\')) | Should -BeFalse
+    $text.Contains($TestDrive.Replace('\', '\\')) | Should -BeFalse
+    $doctor = Invoke-Float $renamedBox @('doctor', '-Offline') -Environment $renamedVars
+    $doctor.Text | Should -Not -Match 'Gentle-AI-dev\.ps1, which is not there'
+  }
+
+  It "keeps a renamed installer the hooks call out of export and names it on doctor once it is gone, without FLOAT_GENTLE_AI" {
+    $gaiBox = New-FloatSandbox (Join-Path $TestDrive 'gentle-ai-gai')
+    $gai = Join-Path $TestDrive 'gentle-ai-gai/installer/gai.ps1'
+    New-Item -ItemType Directory -Force -Path (Split-Path -Parent $gai) | Out-Null
+    Copy-Item -LiteralPath $installer -Destination $gai
+    # A file where the copy's folder goes: the hooks call the installer itself.
+    New-Item -ItemType Directory -Path (Join-Path $gaiBox.Home 'float-ai') -Force | Out-Null
+    Set-Content -LiteralPath (Join-Path $gaiBox.Home 'float-ai/bin') -Value 'not a folder'
+    $run = Invoke-Float $gaiBox @('install', '-SkipPlugins') -Environment @{ FLOAT_GENTLE_AI = $gai }
+    $run.ExitCode | Should -Be 0 -Because $run.Text
+    $hooks = (Read-TestJson (Join-Path $gaiBox.Home 'settings.json'))['hooks']
+    $commands = @($hooks.Values | ForEach-Object { $_ } | ForEach-Object { $_['hooks'] } | ForEach-Object { [string] $_['command'] })
+    @($commands | Where-Object { $_.StartsWith('"' + [IO.Path]::GetFullPath($gai) + '" ') }).Count | Should -BeGreaterThan 0
+    # The app never sets FLOAT_GENTLE_AI: export and doctor run without it.
+    $export = Invoke-Float $gaiBox @('export')
+    $export.ExitCode | Should -Be 0 -Because $export.Text
+    $text = Get-Content -Raw (Join-Path $gaiBox.Repo 'manifest/settings.json')
+    $text | Should -Not -Match 'gai\.ps1'
+    $text | Should -Not -Match 'gentleAiPrograms'
+    $text.Contains((Split-Path -Parent $gaiBox.Home).Replace('\', '\\')) | Should -BeFalse
+    $text.Contains($TestDrive.Replace('\', '\\')) | Should -BeFalse
+    Remove-Item -LiteralPath $gai -Force
+    $doctor = Invoke-Float $gaiBox @('doctor', '-Offline')
+    $doctor.Text | Should -Match "Gentle AI's hooks run \S*gai\.ps1, which is not there"
+  }
+
+  It "calls the copy in the hooks once a later install in the same run writes it" {
+    $later = New-FloatSandbox (Join-Path $TestDrive 'gentle-ai-later-copy')
+    $blocker = Join-Path $later.Home 'float-ai/bin'
+    New-Item -ItemType Directory -Path (Join-Path $later.Home 'float-ai') -Force | Out-Null
+    Set-Content -LiteralPath $blocker -Value 'not a folder'
+    # The first install's MCP step clears the way, so the second install in the same run can write the copy.
+    $shim = Join-Path $later.Shim 'claude.ps1'
+    Set-Content -LiteralPath $shim -Value ("if (`$args[0] -eq 'mcp' -and (Test-Path -LiteralPath '$blocker' -PathType Leaf)) { Remove-Item -LiteralPath '$blocker' -Force }`n" + (Get-Content -Raw -LiteralPath $shim))
+    $laterLog = Join-Path $TestDrive 'gentle-ai-later-copy/installer.log'
+    # Setup and install, back to the menu, setup with the same choices and install, quit.
+    $keys = Join-Keys @('Enter', 2, 'Enter', 'Enter', 9, 'Enter', 'Enter', 7, 'Escape')
+    $run = Invoke-Float $later -Environment @{ FLOAT_GENTLE_AI = $installer; FLOAT_TEST_GENTLE_AI_LOG = $laterLog; FLOAT_KEYS = $keys; FLOAT_LINES = '40'; FLOAT_COLUMNS = '100' }
+    $run.ExitCode | Should -Be 0 -Because $run.Text
+    @(Get-Content -LiteralPath $laterLog | Where-Object { $_.StartsWith('args=') }) | Should -HaveCount 1 -Because 'both installs use the same run'
+    $laterCopy = [IO.Path]::GetFullPath((Join-Path $later.Home 'float-ai/bin/gentle-ai.ps1'))
+    $laterCopy | Should -Exist
+    $hooks = (Read-TestJson (Join-Path $later.Home 'settings.json'))['hooks']
+    $gentle = @($hooks.Values | ForEach-Object { $_ } | ForEach-Object { $_['hooks'] } | ForEach-Object { [string] $_['command'] } | Where-Object { $_ -match 'gentle-ai' })
+    $gentle.Count | Should -BeGreaterThan 0
+    foreach ($command in $gentle) { $command.StartsWith("`"$laterCopy`" ") | Should -BeTrue -Because $command }
+  }
+
+  It "finds no hooks drift on doctor while its first copy cannot be written, and says why the hooks run the installer" {
+    $still = New-FloatSandbox (Join-Path $TestDrive 'gentle-ai-still-blocked')
+    New-Item -ItemType Directory -Path (Join-Path $still.Home 'float-ai') -Force | Out-Null
+    Set-Content -LiteralPath (Join-Path $still.Home 'float-ai/bin') -Value 'not a folder'
+    (Invoke-Float $still @('install', '-SkipPlugins') -Environment @{ FLOAT_GENTLE_AI = $installer }).ExitCode | Should -Be 0
+    $check = Invoke-Float $still @('doctor', '-Offline') -Environment @{ FLOAT_GENTLE_AI = $installer }
+    $check.Text | Should -Not -Match 'settings\.hooks differs'
+    @([regex]::Matches($check.Text, "Gentle AI's hooks run its installer \S*gentle-ai\.ps1 because its copy \S*float-ai[\\/]bin[\\/]gentle-ai\.ps1 is not there \(the next install writes it\)")) | Should -HaveCount 1
+  }
+
+  It "keeps a .cmd installer's extension in its copy" -Skip:(-not $IsWindows) {
+    $cmdbox = New-FloatSandbox (Join-Path $TestDrive 'gentle-ai-cmd')
+    $wrapper = Join-Path $TestDrive 'gentle-ai-cmd/installer/gentle-ai.cmd'
+    New-Item -ItemType Directory -Force -Path (Split-Path -Parent $wrapper) | Out-Null
+    # pwsh by name: a Store install's own path cannot be run from cmd.
+    Set-Content -LiteralPath $wrapper -Value "@pwsh -NoProfile -NonInteractive -File `"$installer`" %*"
+    $run = Invoke-Float $cmdbox @('install', '-SkipPlugins') -Environment @{ FLOAT_GENTLE_AI = $wrapper }
+    $run.ExitCode | Should -Be 0 -Because $run.Text
+    $cmdCopy = [IO.Path]::GetFullPath((Join-Path $cmdbox.Home 'float-ai/bin/gentle-ai.cmd'))
+    $cmdCopy | Should -Exist
+    Join-Path $cmdbox.Home 'float-ai/bin/gentle-ai' | Should -Not -Exist
+    $hooks = (Read-TestJson (Join-Path $cmdbox.Home 'settings.json'))['hooks']
+    $gentle = @($hooks.Values | ForEach-Object { $_ } | ForEach-Object { $_['hooks'] } | ForEach-Object { [string] $_['command'] } | Where-Object { $_ -match 'gentle-ai' })
+    $gentle.Count | Should -BeGreaterThan 0
+    foreach ($command in $gentle) { $command.StartsWith("`"$cmdCopy`" ") | Should -BeTrue -Because $command }
+    $doctor = Invoke-Float $cmdbox @('doctor') -Environment @{ FLOAT_GENTLE_AI = $wrapper }
+    $doctor.Text | Should -Not -Match 'gentle-ai\.cmd.*(missing|not there|not found)'
+  }
+
+  It 'replaces the copy whole when the installer changes, and leaves no temporary file' {
+    $swap = New-FloatSandbox (Join-Path $TestDrive 'gentle-ai-swap')
+    (Invoke-Float $swap @('install', '-SkipPlugins') -Environment @{ FLOAT_GENTLE_AI = $installer }).ExitCode | Should -Be 0
+    $newer = Join-Path $TestDrive 'gentle-ai-swap/newer/gentle-ai.ps1'
+    New-Item -ItemType Directory -Force -Path (Split-Path -Parent $newer) | Out-Null
+    Set-Content -LiteralPath $newer -Value ((Get-Content -Raw -LiteralPath $installer) + "`n# a newer build`n")
+    $run = Invoke-Float $swap @('install', '-SkipPlugins') -Environment @{ FLOAT_GENTLE_AI = $newer }
+    $run.ExitCode | Should -Be 0 -Because $run.Text
+    $swapCopy = Join-Path $swap.Home 'float-ai/bin/gentle-ai.ps1'
+    (Get-FileHash -LiteralPath $swapCopy -Algorithm SHA256).Hash | Should -Be (Get-FileHash -LiteralPath $newer -Algorithm SHA256).Hash
+    @(Get-ChildItem -LiteralPath (Join-Path $swap.Home 'float-ai/bin') -Force | ForEach-Object Name) | Should -Be @('gentle-ai.ps1')
+  }
+
+  It 'keeps the old copy whole and leaves no temporary file when the copy is in use' -Skip:(-not $IsWindows) {
+    $busy = New-FloatSandbox (Join-Path $TestDrive 'gentle-ai-busy')
+    (Invoke-Float $busy @('install', '-SkipPlugins') -Environment @{ FLOAT_GENTLE_AI = $installer }).ExitCode | Should -Be 0
+    $busyCopy = Join-Path $busy.Home 'float-ai/bin/gentle-ai.ps1'
+    $before = (Get-FileHash -LiteralPath $busyCopy -Algorithm SHA256).Hash
+    $newer = Join-Path $TestDrive 'gentle-ai-busy/newer/gentle-ai.ps1'
+    New-Item -ItemType Directory -Force -Path (Split-Path -Parent $newer) | Out-Null
+    Set-Content -LiteralPath $newer -Value ((Get-Content -Raw -LiteralPath $installer) + "`n# a newer build`n")
+    # Held open as Windows holds a running program: readable, not replaceable.
+    $held = [IO.File]::Open($busyCopy, 'Open', 'Read', 'Read')
+    try { $run = Invoke-Float $busy @('install', '-SkipPlugins') -Environment @{ FLOAT_GENTLE_AI = $newer } }
+    finally { $held.Dispose() }
+    $run.ExitCode | Should -Be 0 -Because $run.Text
+    $run.Text | Should -Match "keep the copy that is there"
+    (Get-FileHash -LiteralPath $busyCopy -Algorithm SHA256).Hash | Should -Be $before
+    @(Get-ChildItem -LiteralPath (Join-Path $busy.Home 'float-ai/bin') -Force | ForEach-Object Name) | Should -Be @('gentle-ai.ps1')
+  }
+
+  It "keeps the user's own hooks that call gentle-ai by name on export" {
+    $own = New-FloatSandbox (Join-Path $TestDrive 'gentle-ai-export-own')
+    (Invoke-Float $own @('install', '-SkipPlugins') -Environment @{ FLOAT_GENTLE_AI = $installer }).ExitCode | Should -Be 0
+    $path = Join-Path $own.Home 'settings.json'
+    $settings = Read-TestJson $path
+    $settings['hooks']['SessionEnd'] = @([ordered]@{ hooks = @([ordered]@{ type = 'command'; command = 'gentle-ai sdd-status --quiet' }) })
+    Write-TestJson $path $settings
+    $export = Invoke-Float $own @('export')
+    $export.ExitCode | Should -Be 0 -Because $export.Text
+    $text = Get-Content -Raw (Join-Path $own.Repo 'manifest/settings.json')
+    $text | Should -Match 'gentle-ai sdd-status --quiet'
+    $text | Should -Not -Match 'float-ai[\\/]+bin'
+    $text.Contains((Split-Path -Parent $own.Home).Replace('\', '\\')) | Should -BeFalse
+  }
+
+  It 'replaces a read-only copy when the installer changes' -Skip:(-not $IsWindows) {
+    $ro = New-FloatSandbox (Join-Path $TestDrive 'gentle-ai-read-only')
+    (Invoke-Float $ro @('install', '-SkipPlugins') -Environment @{ FLOAT_GENTLE_AI = $installer }).ExitCode | Should -Be 0
+    $roCopy = Join-Path $ro.Home 'float-ai/bin/gentle-ai.ps1'
+    Set-ItemProperty -LiteralPath $roCopy -Name IsReadOnly -Value $true
+    $newer = Join-Path $TestDrive 'gentle-ai-read-only/newer/gentle-ai.ps1'
+    New-Item -ItemType Directory -Force -Path (Split-Path -Parent $newer) | Out-Null
+    Set-Content -LiteralPath $newer -Value ((Get-Content -Raw -LiteralPath $installer) + "`n# a newer build`n")
+    Set-ItemProperty -LiteralPath $newer -Name IsReadOnly -Value $true
+    $run = Invoke-Float $ro @('install', '-SkipPlugins') -Environment @{ FLOAT_GENTLE_AI = $newer }
+    $run.ExitCode | Should -Be 0 -Because $run.Text
+    $run.Text | Should -Not -Match 'could not copy'
+    (Get-FileHash -LiteralPath $roCopy -Algorithm SHA256).Hash | Should -Be (Get-FileHash -LiteralPath $newer -Algorithm SHA256).Hash
+    (Get-Item -LiteralPath $roCopy).IsReadOnly | Should -BeFalse -Because 'the next update must be able to replace it'
+  }
+
+  It "drops a repository hook that calls gentle-ai by name for what Gentle AI's own hook already runs" {
+    $dup = New-FloatSandbox (Join-Path $TestDrive 'gentle-ai-duplicate-hook')
+    $manifest = Join-Path $dup.Repo 'manifest/settings.json'
+    $repo = Read-TestJson $manifest
+    if (-not $repo.Contains('hooks')) { $repo['hooks'] = [ordered]@{} }
+    $repo['hooks']['Stop'] = @(@($repo['hooks']['Stop'] | Where-Object { $null -ne $_ }) + [ordered]@{ matcher = ''; hooks = @([ordered]@{ type = 'command'; command = 'gentle-ai review stop-hook --agent claude-code'; timeout = 60 }) })
+    $repo['hooks']['SessionEnd'] = @([ordered]@{ hooks = @([ordered]@{ type = 'command'; command = 'gentle-ai sdd-status --quiet' }) })
+    Write-TestJson $manifest $repo
+    $run = Invoke-Float $dup @('install', '-SkipPlugins') -Environment @{ FLOAT_GENTLE_AI = $installer }
+    $run.ExitCode | Should -Be 0 -Because $run.Text
+    $hooks = (Read-TestJson (Join-Path $dup.Home 'settings.json'))['hooks']
+    $stop = @($hooks['Stop'] | ForEach-Object { $_['hooks'] } | ForEach-Object { [string] $_['command'] } | Where-Object { $_ -match 'review stop-hook' })
+    $stop.Count | Should -Be 1 -Because ($stop -join ' | ')
+    $stop[0].StartsWith('"') | Should -BeTrue -Because "Gentle AI's own hook, by its path, is the one kept"
+    @($hooks['SessionEnd'] | ForEach-Object { $_['hooks'] } | ForEach-Object { [string] $_['command'] }) | Should -Contain 'gentle-ai sdd-status --quiet'
+  }
+
+  It "names only the missing copy on doctor when the copy install wrote is gone" {
+    $gone = New-FloatSandbox (Join-Path $TestDrive 'gentle-ai-copy-gone')
+    (Invoke-Float $gone @('install', '-SkipPlugins') -Environment @{ FLOAT_GENTLE_AI = $installer }).ExitCode | Should -Be 0
+    $goneCopy = Join-Path $gone.Home 'float-ai/bin/gentle-ai.ps1'
+    Remove-Item -LiteralPath $goneCopy
+    $doctor = Invoke-Float $gone @('doctor') -Environment @{ FLOAT_GENTLE_AI = $installer }
+    $doctor.Text | Should -Match "Gentle AI's hooks run \S*gentle-ai\.ps1, which is not there"
+    $doctor.Text | Should -Not -Match 'hooks differs'
+    $doctor.Text | Should -Not -Match 'hooks run its installer'
+  }
+
+  It "keeps Gentle AI's hooks and this machine's paths out of the repository's settings on export" {
+    $ex = New-FloatSandbox (Join-Path $TestDrive 'gentle-ai-export-hooks')
+    (Invoke-Float $ex @('install', '-SkipPlugins') -Environment @{ FLOAT_GENTLE_AI = $installer }).ExitCode | Should -Be 0
+    $local = Join-Path $ex.Home 'float.local.json'
+    if (Test-Path -LiteralPath $local) { (Read-TestJson $local).Contains('mcp') | Should -BeFalse }
+    $export = Invoke-Float $ex @('export')
+    $export.ExitCode | Should -Be 0 -Because $export.Text
+    $text = Get-Content -Raw (Join-Path $ex.Repo 'manifest/settings.json')
+    $text | Should -Not -Match 'gentle-ai'
+    $text | Should -Not -Match 'float-ai[\\/]+bin'
+    $homeDir = Split-Path -Parent $ex.Home
+    $text.Contains($homeDir) | Should -BeFalse
+    $text.Contains($homeDir.Replace('\', '\\')) | Should -BeFalse
+    $text.Contains($homeDir.Replace('\', '/')) | Should -BeFalse
+    $hooks = (Read-TestJson (Join-Path $ex.Repo 'manifest/settings.json'))['hooks']
+    $commands = @($hooks.Values | ForEach-Object { $_ } | ForEach-Object { $_['hooks'] } | ForEach-Object { [string] $_['command'] })
+    @($commands | Where-Object { $_ -match 'codegraph' }).Count | Should -BeGreaterThan 0 -Because "float-ai's own hooks stay"
+  }
+
+  It "turns off Gentle AI's telemetry and self-update in the profile's env" {
+    $settings['env']['DO_NOT_TRACK'] | Should -Be '1'
+    $settings['env']['GENTLE_AI_NO_SELF_UPDATE'] | Should -Be '1'
+  }
+
+  It "runs the installer again with the persona chosen in the menu's second setup" {
+    $menu = New-FloatSandbox (Join-Path $TestDrive 'gentle-ai-menu')
+    $menuLog = Join-Path $TestDrive 'gentle-ai-menu/installer.log'
+    # Setup with the Neutral persona and install, back to the menu, setup with Gentleman and install, quit.
+    $keys = Join-Keys @('Enter', 2, 'Down', 'Enter', 'Enter', 9, 'Up', 'Enter', 'Enter', 7, 'Escape')
+    $run = Invoke-Float $menu -Environment @{ FLOAT_GENTLE_AI = $installer; FLOAT_TEST_GENTLE_AI_LOG = $menuLog; FLOAT_KEYS = $keys; FLOAT_LINES = '40'; FLOAT_COLUMNS = '100' }
+    $run.ExitCode | Should -Be 0 -Because $run.Text
+    $runs = @(Get-Content -LiteralPath $menuLog | Where-Object { $_.StartsWith('args=') })
+    $runs | Should -Contain 'args=install --agent claude-code --components persona,skills --persona neutral'
+    $runs[-1] | Should -Be 'args=install --agent claude-code --components persona,skills --persona gentleman'
+    Get-Content -Raw (Join-Path $menu.Home 'CLAUDE.md') | Should -Match "Gentle AI's gentleman rules\."
+  }
+
+  It "keeps Gentle AI's rules out of the repository on export, so the next install has them once" {
+    $ex = New-FloatSandbox (Join-Path $TestDrive 'gentle-ai-export')
+    $exVars = @{ FLOAT_GENTLE_AI = $installer }
+    (Invoke-Float $ex @('install', '-SkipPlugins') -Environment $exVars).ExitCode | Should -Be 0
+    $export = Invoke-Float $ex @('export')
+    $export.ExitCode | Should -Be 0 -Because $export.Text
+    $repoMd = Get-Content -Raw (Join-Path $ex.Repo 'claude/CLAUDE.md')
+    $repoMd | Should -Not -Match 'gentle-ai:'
+    $repoMd | Should -CMatch '^# float-ai'
+    $again = Invoke-Float $ex @('install', '-SkipPlugins') -Environment $exVars
+    $again.ExitCode | Should -Be 0 -Because $again.Text
+    ([regex]::Matches((Get-Content -Raw (Join-Path $ex.Home 'CLAUDE.md')), '<!-- gentle-ai:persona -->')).Count | Should -Be 1
+  }
+
+  It "keeps Gentle AI's unmarked text above float-ai's heading out of the repository on export" {
+    $ex = New-FloatSandbox (Join-Path $TestDrive 'gentle-ai-export-unmarked')
+    $exVars = @{ FLOAT_GENTLE_AI = $installer; FLOAT_TEST_GENTLE_AI_UNMARKED = '1' }
+    (Invoke-Float $ex @('install', '-SkipPlugins') -Environment $exVars).ExitCode | Should -Be 0
+    $homeMd = Join-Path $ex.Home 'CLAUDE.md'
+    $text = [IO.File]::ReadAllText($homeMd)
+    $text | Should -Match "Gentle AI's unmarked preface\."
+    # A rule added to float-ai's own part, so export takes the section back.
+    [IO.File]::WriteAllText($homeMd, $text.Replace('<!-- float:end -->', "A rule of mine for the repository.`n<!-- float:end -->"))
+    $export = Invoke-Float $ex @('export') -Environment $exVars
+    $export.ExitCode | Should -Be 0 -Because $export.Text
+    $repoMd = Get-Content -Raw (Join-Path $ex.Repo 'claude/CLAUDE.md')
+    $repoMd | Should -Match 'A rule of mine for the repository\.'
+    $repoMd | Should -Not -Match 'unmarked preface|gentle-ai:|# Gentle AI'
+    $repoMd | Should -CMatch '^# float-ai'
+  }
+
+  It "puts Gentle AI's rules in float-ai's section of CLAUDE.md, then float-ai's own" {
+    $claudeMd | Should -Match "(?s)<!-- float:start -->.*<!-- gentle-ai:persona -->.*Gentle AI's gentleman rules\..*Run gentle-ai review assess\..*# float-ai.*## CodeGraph.*<!-- float:end -->"
+    $claudeMd | Should -Not -Match "`r"
+    $claudeMd | Should -Not -Match '## Organic Driven Development'
+  }
+
+  It "takes the installer's skills, shared files and agents as it wrote them" {
+    Get-Content -Raw (Join-Path $sb.Home 'skills/judgment-day/SKILL.md') | Should -Match "Gentle AI's Claude Code judgment-day\."
+    Join-Path $sb.Home 'skills/go-testing' | Should -Not -Exist -Because 'the installer writes it, but float-ai no longer takes it'
+    Get-Content -Raw (Join-Path $sb.Home 'skills/_shared/skill-resolver.md') | Should -Match "Gentle AI's skill resolver\."
+    foreach ($lens in 'review-risk', 'review-resilience', 'review-readability', 'review-reliability', 'review-refuter') {
+      Get-Content -Raw (Join-Path $sb.Home "agents/$lens.md") | Should -Match "Gentle AI's $lens\."
+    }
+    $install.Text | Should -Not -Match ([regex]::Escape([string] [char] 0x26A0)) -Because 'nothing is missing'
+    $judge = Get-Content -Raw (Join-Path $sb.Home 'agents/jd-judge-a.md')
+    $judge | Should -Match "Gentle AI's judge A for Claude Code\."
+    $judge | Should -Match '(?m)^tools: Read, Glob, Grep$'
+    $judge | Should -Match '(?m)^model: opus$' -Because "this machine's model choice still applies"
+    $lens = Get-Content -Raw (Join-Path $sb.Home 'agents/review-risk.md')
+    $lens | Should -Match '(?m)^model: sonnet$'
+    $lens | Should -Match '(?m)^effort: medium$' -Because "the preset chooses the review lenses' model too"
+    Get-Content -Raw (Join-Path $sb.Home 'agents/review-refuter.md') | Should -Match '(?m)^model: opus$'
+  }
+
+  It 'keeps taking from the package what the installer does not write' {
+    Get-Content -Raw (Join-Path $sb.Home 'skills/branch-pr/SKILL.md') | Should -Match "Gentle Shell's branch-pr\."
+    Get-Content -Raw (Join-Path $sb.Home 'agents/gentle-ai-explore.md') | Should -Match '(?m)^name: gentle-ai-explore$'
+  }
+
+  It "keeps float-ai's output style and settings, and adds the installer's hooks but the telemetry ones" {
+    Get-Content -Raw (Join-Path $sb.Home 'output-styles/gentleman.md') | Should -Not -Match "Gentle AI's output style"
+    $commands = @($settings['hooks'].Values | ForEach-Object { $_ } | ForEach-Object { $_['hooks'] } | ForEach-Object { $_['command'] })
+    $commands | Should -Contain "`"$copy`" review stop-hook --agent claude-code"
+    $prompt = @($settings['hooks']['UserPromptSubmit'] | ForEach-Object { $_['hooks'] } | ForEach-Object { $_['command'] })
+    $prompt | Should -Contain "`"$copy`" skill-registry refresh --quiet"
+    @($prompt | Where-Object { $_ -match 'codegraph' }).Count | Should -BeGreaterThan 0 -Because "float-ai's own prompt hook comes first and stays"
+    @($commands | Where-Object { $_ -match 'telemetry' }) | Should -HaveCount 0
+    $settings['hooks'].Contains('SubagentStop') | Should -BeFalse
+    @($settings['hooks']['Stop']) | Should -HaveCount 1
+    @($commands | Where-Object { $_ -match 'codegraph' }).Count | Should -BeGreaterThan 0 -Because "float-ai's own hooks stay"
+  }
+
+  It "keeps this machine's permission mode and output style over the installer's" {
+    $repo = Read-TestJson (Join-Path $sb.Repo 'manifest/settings.json')
+    "$($settings['permissions']['defaultMode'])" | Should -Be "$($repo['permissions']['defaultMode'])"
+    $settings['outputStyle'] | Should -Be 'Gentleman'
+  }
+
+  It 'adds nothing twice when install runs again' {
+    $again = Invoke-Float $sb @('install', '-SkipPlugins') -Environment $vars
+    $again.ExitCode | Should -Be 0 -Because $again.Text
+    $twice = Read-TestJson (Join-Path $sb.Home 'settings.json')
+    @($twice['hooks']['Stop']) | Should -HaveCount 1
+    @($twice['hooks']['SessionStart']) | Should -HaveCount 1
+    ([regex]::Matches((Get-Content -Raw (Join-Path $sb.Home 'CLAUDE.md')), '<!-- gentle-ai:persona -->')).Count | Should -Be 1
+  }
+
+  It 'runs no installer for a project, and gives it neither its rules nor /rdd' {
+    $project = Join-Path $TestDrive 'gentle-ai/project'
+    New-Item -ItemType Directory -Force -Path $project | Out-Null
+    $projectLog = Join-Path $TestDrive 'gentle-ai/project.log'
+    $run = Invoke-Float $sb @('install', '-SkipPlugins', '-Project', $project) -Environment @{ FLOAT_GENTLE_AI = $installer; FLOAT_TEST_GENTLE_AI_LOG = $projectLog }
+    $run.ExitCode | Should -Be 0 -Because $run.Text
+    Test-Path -LiteralPath $projectLog | Should -BeFalse
+    $run.Text | Should -Not -Match "Gentle AI's installer"
+    Join-Path $project '.claude/commands/rdd.md' | Should -Not -Exist
+    Get-Content -Raw (Join-Path $project '.claude/CLAUDE.md') | Should -Not -Match 'gentle-ai:persona'
+  }
+
+  It 'installs the /rdd command' {
+    Get-Content -Raw (Join-Path $sb.Home 'commands/rdd.md') | Should -Match 'gentle-ai review mode \$ARGUMENTS'
+  }
+
+  It 'finds nothing to change on doctor right after' {
+    $doctor.ExitCode | Should -Be 0 -Because $doctor.Text
+  }
+
+  # Last: it deletes the copy.
+  It "says on doctor that a Gentle AI hook's program is gone when its copy is deleted" {
+    Remove-Item -LiteralPath $copy -Force
+    $gone = Invoke-Float $sb @('doctor', '-Offline') -Environment $vars
+    $gone.ExitCode | Should -Be 1 -Because $gone.Text
+    @([regex]::Matches($gone.Text, "Gentle AI's hooks run \S*float-ai[\\/]bin[\\/]gentle-ai\.ps1, which is not there")) | Should -HaveCount 1
+  }
+}
+
+Describe "Gentle AI's installer missing or failing" {
+  It "installs float-ai's rules alone and says why, when the package has no installer" {
+    $sb = New-FloatSandbox (Join-Path $TestDrive 'no-installer')
+    $run = Invoke-Float $sb @('install', '-SkipPlugins')
+    $run.ExitCode | Should -Be 0 -Because $run.Text
+    $run.Text | Should -Match "Gentle AI's installer \(gentle-ai\) was not found"
+    $text = Get-Content -Raw (Join-Path $sb.Home 'CLAUDE.md')
+    $text | Should -Match '(?s)<!-- float:start -->.*# float-ai.*<!-- float:end -->'
+    $text | Should -Not -Match 'gentle-ai:persona'
+    $text | Should -Match '(?s)# float-ai.*## Safety.*Never commit unless the user asks.*### Remote operations.*<!-- float:end -->' -Because "float-ai's safety rules do not depend on the installer"
+    $text | Should -Match 'AI attribution'
+    $text | Should -Match '(?s)## Prototypes.*`design/<topic>/`.*built-in browser.*Design artifact.*<!-- float:end -->' -Because "float-ai's prototype rule does not depend on the installer"
+    $env = (Read-TestJson (Join-Path $sb.Home 'settings.json'))['env']
+    $env.Contains('DO_NOT_TRACK') | Should -BeFalse -Because 'without the installer there is nothing of it to turn off'
+    $env.Contains('GENTLE_AI_NO_SELF_UPDATE') | Should -BeFalse
+    Join-Path $sb.Home 'skills/skill-registry' | Should -Not -Exist
+    $run.Text | Should -Not -Match 'Gentle Shell has no skills/skill-registry'
+    Get-Content -Raw (Join-Path $sb.Home 'skills/judgment-day/SKILL.md') | Should -Match "Gentle Shell's judgment-day\." -Because 'the package still gives its own'
+  }
+
+  It "says the installer failed, with its last line, and keeps going without it" {
+    $sb = New-FloatSandbox (Join-Path $TestDrive 'failing-installer')
+    $installer = Join-Path $TestDrive 'failing-installer/installer/gentle-ai.ps1'
+    New-GentleAiInstaller $installer
+    $run = Invoke-Float $sb @('install', '-SkipPlugins') -Environment @{ FLOAT_GENTLE_AI = $installer; FLOAT_TEST_GENTLE_AI_FAIL = '1' }
+    $run.ExitCode | Should -Be 0 -Because $run.Text
+    $run.Text | Should -Match "Gentle AI's installer .*gentle-ai\.ps1 failed \(exit 3: install failed: boom\)"
+    Get-Content -Raw (Join-Path $sb.Home 'CLAUDE.md') | Should -Not -Match 'gentle-ai:persona'
+    $doctor = Invoke-Float $sb @('doctor', '-Offline') -Environment @{ FLOAT_GENTLE_AI = $installer; FLOAT_TEST_GENTLE_AI_FAIL = '1' }
+    $doctor.Text | Should -Match "Gentle AI's installer .*gentle-ai\.ps1 failed \(exit 3: install failed: boom\)"
+  }
+
+  It 'says the installer failed when there is no Gentle Shell package too' {
+    $sb = New-FloatSandbox (Join-Path $TestDrive 'failing-no-package')
+    $installer = Join-Path $TestDrive 'failing-no-package/installer/gentle-ai.ps1'
+    New-GentleAiInstaller $installer
+    # A first install with everything there, so nothing from the package is missing afterwards.
+    (Invoke-Float $sb @('install', '-SkipPlugins') -Environment @{ FLOAT_GENTLE_AI = $installer }).ExitCode | Should -Be 0
+    $vars = @{ FLOAT_GENTLE_PACKAGE = $null; FLOAT_GENTLE_AI = $installer; FLOAT_TEST_GENTLE_AI_FAIL = '1' }
+    $run = Invoke-Float $sb @('install', '-SkipPlugins') -Environment $vars
+    $run.ExitCode | Should -Be 0 -Because $run.Text
+    $run.Text | Should -Match "Gentle AI's installer .*gentle-ai\.ps1 failed \(exit 3: install failed: boom\)"
+    (Invoke-Float $sb @('doctor', '-Offline') -Environment $vars).Text | Should -Match "Gentle AI's installer .*gentle-ai\.ps1 failed"
+  }
+
+  It 'warns and finishes when the installer writes a settings.json that is not JSON' {
+    $sb = New-FloatSandbox (Join-Path $TestDrive 'bad-settings-installer')
+    $installer = Join-Path $TestDrive 'bad-settings-installer/installer/gentle-ai.ps1'
+    New-GentleAiInstaller $installer
+    $run = Invoke-Float $sb @('install', '-SkipPlugins') -Environment @{ FLOAT_GENTLE_AI = $installer; FLOAT_TEST_GENTLE_AI_BAD_SETTINGS = '1' }
+    $run.ExitCode | Should -Be 0 -Because $run.Text
+    $run.Text | Should -Match "Gentle AI's installer .*gentle-ai\.ps1 could not be used \(.*settings\.json"
+    Get-Content -Raw (Join-Path $sb.Home 'CLAUDE.md') | Should -Not -Match 'gentle-ai:persona'
+    Get-Content -Raw (Join-Path $sb.Home 'CLAUDE.md') | Should -Match '# float-ai'
+  }
+
+  It 'stops an installer that does not finish in time, warns and finishes' {
+    $sb = New-FloatSandbox (Join-Path $TestDrive 'hanging-installer')
+    $installer = Join-Path $TestDrive 'hanging-installer/installer/gentle-ai.ps1'
+    New-GentleAiInstaller $installer
+    $watch = [Diagnostics.Stopwatch]::StartNew()
+    $run = Invoke-Float $sb @('install', '-SkipPlugins') -Environment @{ FLOAT_GENTLE_AI = $installer; FLOAT_TEST_GENTLE_AI_HANG = '1'; FLOAT_GENTLE_AI_TIMEOUT = '3' }
+    $watch.Stop()
+    $run.ExitCode | Should -Be 0 -Because $run.Text
+    $run.Text | Should -Match "Gentle AI's installer .*gentle-ai\.ps1 did not finish in 3 s and was stopped"
+    $watch.Elapsed.TotalSeconds | Should -BeLessThan 120
+    Get-Content -Raw (Join-Path $sb.Home 'CLAUDE.md') | Should -Match '# float-ai'
+  }
+
+  It 'names an agent the installer was expected to write and did not' {
+    $sb = New-FloatSandbox (Join-Path $TestDrive 'partial-installer')
+    $installer = Join-Path $TestDrive 'partial-installer/installer/gentle-ai.ps1'
+    New-GentleAiInstaller $installer
+    $run = Invoke-Float $sb @('install', '-SkipPlugins') -Environment @{ FLOAT_GENTLE_AI = $installer; FLOAT_TEST_GENTLE_AI_SKIP = 'review-refuter' }
+    $run.ExitCode | Should -Be 0 -Because $run.Text
+    $run.Text | Should -Match 'Gentle Shell has no agents/review-refuter\.md that Claude Code can use'
+    Join-Path $sb.Home 'agents/review-risk.md' | Should -Exist
+  }
+
+  It 'finds the newest installer the package carries' {
+    $sb = New-FloatSandbox (Join-Path $TestDrive 'packaged-installer')
+    $name = if ($IsWindows) { 'gentle-ai.exe' } else { 'gentle-ai' }
+    foreach ($version in 'v5.1.0', 'v5.10.0', 'v5.9.2') {
+      $dir = Join-Path $sb.GentlePackage ".gentle-ai/$version"
+      New-Item -ItemType Directory -Force -Path $dir | Out-Null
+      Set-Content -LiteralPath (Join-Path $dir $name) -Value ''
+    }
+    $run = Invoke-Float $sb @('install', '-SkipPlugins', '-DryRun')
+    # An empty file is no program: the run says the newest one failed.
+    $run.Text | Should -Match "Gentle AI's installer \S*v5\.10\.0\S* failed"
+    $run.Text | Should -Not -Match 'was not found'
+  }
+}
+
+Describe 'Gentle Shell found without FLOAT_GENTLE_PACKAGE' {
+  It 'takes the gentle-pi package npm installed for the whole machine' {
+    $sb = New-FloatSandbox (Join-Path $TestDrive 'npm-found')
+    New-GentlePackage (Join-Path $sb.NpmRoot 'gentle-pi')
+    $vars = @{ FLOAT_GENTLE_PACKAGE = $null }
+    $run = Invoke-Float $sb @('install', '-SkipPlugins') -Environment $vars
+    $run.ExitCode | Should -Be 0 -Because $run.Text
+    foreach ($file in 'skills/judgment-day/SKILL.md', 'skills/work-unit-commits/SKILL.md', 'agents/jd-judge-a.md', 'agents/jd-judge-b.md', 'agents/jd-fix-agent.md', 'agents/gentle-ai-worker.md') {
+      Join-Path $sb.Home $file | Should -Exist
+    }
+    $run.Text | Should -Not -Match 'Gentle Shell was not found|npm install -g gentle-pi'
+    $doctor = Invoke-Float $sb @('doctor', '-Offline') -Environment $vars
+    $doctor.Text | Should -Not -Match 'Gentle Shell was not found|npm install -g gentle-pi|missing on this machine'
+  }
+
+  It 'leaves out a gentle-pi folder whose package.json names another package' {
+    $sb = New-FloatSandbox (Join-Path $TestDrive 'npm-other')
+    $other = Join-Path $sb.NpmRoot 'gentle-pi'
+    New-GentlePackage $other
+    Write-TestJson (Join-Path $other 'package.json') ([ordered]@{ name = 'not-gentle'; version = '1.0.0' })
+    $run = Invoke-Float $sb @('install', '-SkipPlugins') -Environment @{ FLOAT_GENTLE_PACKAGE = $null }
+    $run.ExitCode | Should -Be 0 -Because $run.Text
+    Join-Path $sb.Home 'agents/jd-judge-a.md' | Should -Not -Exist
+    $run.Text | Should -Match 'npm install -g gentle-pi'
+  }
+
+  It 'takes the package FLOAT_GENTLE_PACKAGE names over the one npm installed' {
+    $sb = New-FloatSandbox (Join-Path $TestDrive 'npm-override')
+    $npm = Join-Path $sb.NpmRoot 'gentle-pi'
+    New-GentlePackage $npm
+    [IO.File]::WriteAllText((Join-Path $npm 'skills/work-unit-commits/SKILL.md'), "---`nname: gentle-ai-work-unit-commits`ndescription: `"Trigger: commits.`"`n---`n`nnpm's own work-unit-commits.`n")
+    $run = Invoke-Float $sb @('install', '-SkipPlugins')
+    $run.ExitCode | Should -Be 0 -Because $run.Text
+    $skill = Get-Content -Raw (Join-Path $sb.Home 'skills/work-unit-commits/SKILL.md')
+    $skill | Should -Match "Gentle Shell's work-unit-commits"
+    $skill | Should -Not -Match "npm's own"
+  }
+
+  It 'runs a gentle-ai on PATH without a package, and the one FLOAT_GENTLE_AI names over it' {
+    $sb = New-FloatSandbox (Join-Path $TestDrive 'gentle-ai-path')
+    $onPath = Join-Path $TestDrive 'gentle-ai-path/path-bin/gentle-ai.ps1'
+    New-GentleAiInstaller $onPath
+    $sep = [IO.Path]::PathSeparator
+    $vars = @{ FLOAT_GENTLE_PACKAGE = $null; PATH = (Split-Path -Parent $onPath) + $sep + $sb.Shim + $sep + $script:TestPath }
+    $run = Invoke-Float $sb @('install', '-SkipPlugins') -Environment $vars
+    $run.ExitCode | Should -Be 0 -Because $run.Text
+    # Its rules and hooks are installed; its skills and agents, as with FLOAT_GENTLE_AI, only with the package.
+    Get-Content -Raw (Join-Path $sb.Home 'CLAUDE.md') | Should -Match "Gentle AI's (neutral|gentleman) rules"
+    # It may be a launcher that needs the files beside it: the hooks call it where it is.
+    Join-Path $sb.Home 'float-ai/bin/gentle-ai.ps1' | Should -Not -Exist
+    Get-Content -Raw (Join-Path $sb.Home 'settings.json') | Should -Match 'path-bin[\\/]+gentle-ai\.ps1'
+    (Invoke-Float $sb @('doctor', '-Offline') -Environment $vars).Text | Should -Not -Match "Gentle AI's hooks run its installer"
+    $run.Text | Should -Not -Match 'npm install -g gentle-pi'
+    $run.Text | Should -Match 'Gentle Shell was not found, so these were not installed'
+    $override = Join-Path $TestDrive 'gentle-ai-path/override/gentle-ai.ps1'
+    New-GentleAiInstaller $override
+    Add-Content -LiteralPath $override -Value '# the override'
+    $vars['FLOAT_GENTLE_AI'] = $override
+    (Invoke-Float $sb @('install', '-SkipPlugins') -Environment $vars).ExitCode | Should -Be 0
+    Get-Content -Raw (Join-Path $sb.Home 'float-ai/bin/gentle-ai.ps1') | Should -Match '# the override'
+  }
+
+  It 'says in one line how to get Gentle Shell when neither its package nor gentle-ai is found, and installs the rest' {
+    $sb = New-FloatSandbox (Join-Path $TestDrive 'gentle-none')
+    $vars = @{ FLOAT_GENTLE_PACKAGE = $null }
+    $run = Invoke-Float $sb @('install', '-SkipPlugins') -Environment $vars
+    $run.ExitCode | Should -Be 0 -Because $run.Text
+    $hint = "Gentle Shell (npm package gentle-pi) was not found, so Gentle AI's review, Judgment Day and agents are not installed: get it with npm install -g gentle-pi"
+    ([regex]::Matches($run.Text, [regex]::Escape($hint))).Count | Should -Be 1 -Because $run.Text
+    $run.Text | Should -Not -Match "Gentle AI's installer \(gentle-ai\) was not found"
+    Get-Content -Raw (Join-Path $sb.Home 'CLAUDE.md') | Should -Match '# float-ai'
+    Join-Path $sb.Home 'skills/demo/SKILL.md' | Should -Exist
+    $doctor = Invoke-Float $sb @('doctor', '-Offline') -Environment $vars
+    ([regex]::Matches($doctor.Text, [regex]::Escape($hint))).Count | Should -Be 1 -Because $doctor.Text
+  }
+}
+
+Describe 'Gentle Shell missing or out of scope' {
+  It 'copies nothing without a package, names what is missing, and keeps what an earlier install copied' {
+    $sb = New-FloatSandbox (Join-Path $TestDrive 'no-gentle')
+    New-Item -ItemType Directory -Force -Path (Join-Path $sb.Home 'skills/judgment-day') | Out-Null
+    Set-Content -LiteralPath (Join-Path $sb.Home 'skills/judgment-day/SKILL.md') -Value "---`nname: judgment-day`n---`nan earlier copy"
+    $none = @{ FLOAT_GENTLE_PACKAGE = $null }
+    $run = Invoke-Float $sb @('install', '-SkipPlugins', '-Prune') -Environment $none
+    $run.ExitCode | Should -Be 0 -Because $run.Text
+    $run.Text | Should -Match 'Gentle Shell was not found, so these were not installed: [^\n]*skills/chained-pr, '
+    $run.Text | Should -Match 'not installed: [^\n]*skills/work-unit-commits'
+    $run.Text | Should -Match 'agents/jd-fix-agent\.md'
+    $run.Text | Should -Not -Match 'not installed: [^\n]*skills/judgment-day'
+    $run.Text | Should -Not -Match 'only on this machine: skills/judgment-day'
+    Get-Content -Raw (Join-Path $sb.Home 'skills/judgment-day/SKILL.md') | Should -Match 'an earlier copy'
+    Join-Path $sb.Home 'agents/jd-judge-a.md' | Should -Not -Exist
+    (Invoke-Float $sb @('doctor', '-Offline') -Environment $none).Text | Should -Match 'Gentle Shell was not found, so these were not installed'
+  }
+
+  It "leaves a Gentle Shell mcp.json that is not valid JSON alone, with a warning, in install and doctor" {
+    $sb = New-FloatSandbox (Join-Path $TestDrive 'gentle-bad-mcp')
+    $gentle = Join-Path $TestDrive 'gentle-bad-mcp/gentle-home'
+    New-Item -ItemType Directory -Force -Path $gentle | Out-Null
+    Set-Content -LiteralPath (Join-Path $gentle 'mcp.json') -Value '{ bad' -NoNewline
+    $vars = @{ FLOAT_GENTLE_DIR = $gentle }
+    $run = Invoke-Float $sb @('install', '-SkipPlugins') -Environment $vars
+    $run.ExitCode | Should -Be 0 -Because $run.Text
+    $run.Text | Should -Match 'mcp\.json is not valid: its MCP servers were left as they are'
+    Get-Content -Raw (Join-Path $gentle 'mcp.json') | Should -Be '{ bad'
+    $doctor = Invoke-Float $sb @('doctor', '-Offline') -Environment $vars
+    $doctor.Text | Should -Match 'mcp\.json is not valid'
+  }
+
+  It 'converts an agent whatever the shape of its tools list, and leaves out one with no tool Claude Code knows' {
+    $sb = New-FloatSandbox (Join-Path $TestDrive 'gentle-agents')
+    $agents = Join-Path $sb.GentlePackage 'assets/agents'
+    # A list at column 0 with CRLF line endings, no tools key (every tool), and only unknown tools.
+    [IO.File]::WriteAllText((Join-Path $agents 'jd-judge-a.md'), "---`r`nname: jd-judge-a`r`ndescription: Judge.`r`ntools:`r`n- read`r`n- bash`r`n---`r`n`r`nBody.`r`n")
+    [IO.File]::WriteAllText((Join-Path $agents 'jd-judge-b.md'), "---`nname: jd-judge-b`ndescription: Judge.`n---`n`nBody.`n")
+    [IO.File]::WriteAllText((Join-Path $agents 'jd-fix-agent.md'), "---`nname: jd-fix-agent`ndescription: Fixer.`ntools: [codemode]`n---`n`nBody.`n")
+    $run = Invoke-Float $sb @('install', '-SkipPlugins')
+    $run.ExitCode | Should -Be 0 -Because $run.Text
+    $a = [IO.File]::ReadAllText((Join-Path $sb.Home 'agents/jd-judge-a.md'))
+    $a | Should -Match '(?m)^tools: Read, Bash$'
+    $a | Should -Not -Match '(?m)^- '
+    $a.Contains("`r") | Should -BeFalse
+    $b = [IO.File]::ReadAllText((Join-Path $sb.Home 'agents/jd-judge-b.md'))
+    $b | Should -Not -Match '(?m)^tools:'
+    $b | Should -Match '(?m)^model: sonnet$'
+    Join-Path $sb.Home 'agents/jd-fix-agent.md' | Should -Not -Exist
+    $run.Text | Should -Match 'Gentle Shell has no agents/jd-fix-agent\.md that Claude Code can use'
+  }
+
+  It 'warns when the package it was given is not there' {
+    $sb = New-FloatSandbox (Join-Path $TestDrive 'gentle-gone')
+    $run = Invoke-Float $sb @('install', '-SkipPlugins') -Environment @{ FLOAT_GENTLE_PACKAGE = (Join-Path $TestDrive 'gentle-gone/nowhere') }
+    $run.ExitCode | Should -Be 0 -Because $run.Text
+    $run.Text | Should -Match 'Gentle Shell was not found at'
+    Join-Path $sb.Home 'agents/jd-judge-a.md' | Should -Not -Exist
+  }
+
+  It "leaves Gentle Shell's folder alone for a project" {
+    $sb = New-FloatSandbox (Join-Path $TestDrive 'gentle-project')
+    $project = Join-Path $TestDrive 'gentle-project/app'
+    $gentle = Join-Path $TestDrive 'gentle-project/gentle-home'
+    New-Item -ItemType Directory -Force -Path $project, $gentle | Out-Null
+    $run = Invoke-Float $sb @('install', '-SkipPlugins', '-Project', $project) -Environment @{ FLOAT_GENTLE_DIR = $gentle }
+    $run.ExitCode | Should -Be 0 -Because $run.Text
+    Join-Path $gentle 'skills' | Should -Not -Exist
+    Join-Path $gentle 'mcp.json' | Should -Not -Exist
+  }
+}
+
+Describe 'commands of your own' {
+  It 'leaves a command float-ai does not ship alone: no warning, -Prune keeps it, export does not take it' {
+    $sb = New-FloatSandbox (Join-Path $TestDrive 'own-command')
+    $own = Join-Path $sb.Home 'commands/own.md'
+    New-Item -ItemType Directory -Force -Path (Split-Path -Parent $own) | Out-Null
+    Set-Content -LiteralPath $own -Value 'My own command.'
+    $run = Invoke-Float $sb @('install', '-SkipPlugins', '-Prune')
+    $run.ExitCode | Should -Be 0 -Because $run.Text
+    $run.Text | Should -Not -Match 'commands/own\.md'
+    $own | Should -Exist
+    Join-Path $sb.Home 'commands/rdd.md' | Should -Exist
+    (Invoke-Float $sb @('doctor', '-Offline')).Text | Should -Not -Match 'commands/own\.md'
+    (Invoke-Float $sb @('export')).ExitCode | Should -Be 0
+    Join-Path $sb.Repo 'claude/commands/own.md' | Should -Not -Exist
+    Join-Path $sb.Repo 'claude/commands/rdd.md' | Should -Exist
+  }
+
+  It "keeps a repository command float-ai does not ship on export, without calling it gone" {
+    $sb = New-FloatSandbox (Join-Path $TestDrive 'repo-command')
+    $deploy = Join-Path $sb.Repo 'claude/commands/deploy.md'
+    New-Item -ItemType Directory -Force -Path (Split-Path -Parent $deploy) | Out-Null
+    Set-Content -LiteralPath $deploy -Value 'The repository deploy command.'
+    (Invoke-Float $sb @('install', '-SkipPlugins')).ExitCode | Should -Be 0
+    $export = Invoke-Float $sb @('export')
+    $export.ExitCode | Should -Be 0 -Because $export.Text
+    $export.Text | Should -Not -Match 'commands/deploy\.md'
+    Get-Content -Raw $deploy | Should -Match 'The repository deploy command\.'
+    Join-Path $sb.Repo 'claude/commands/rdd.md' | Should -Exist
+  }
+}
+
+Describe 'after the renames from batrix and poly' {
+  It 'takes over the CLAUDE.md section a batrix install marked and keeps your own text' {
+    $sb = New-FloatSandbox (Join-Path $TestDrive 'renamed-section')
+    $claudeMd = Join-Path $sb.Home 'CLAUDE.md'
+    $note = '<!-- batrix manages this section and replaces it on install. Write your own rules outside it. -->'
+    [IO.File]::WriteAllText($claudeMd, "# My rules`n`nAlways be kind.`n`n<!-- float:start -->`n$note`n# batrix-ai`nold rules`n<!-- float:end -->`n")
+    $run = Invoke-Float $sb @('install', '-SkipPlugins')
+    $run.ExitCode | Should -Be 0 -Because $run.Text
+    $text = [IO.File]::ReadAllText($claudeMd)
+    $text | Should -Match 'Always be kind'
+    $text | Should -Not -Match 'batrix|old rules'
+    ([regex]::Matches($text, '<!-- float:start -->')).Count | Should -Be 1
+    (Invoke-Float $sb @('doctor', '-Offline')).ExitCode | Should -Be 0
+  }
+
+  It 'takes over the CLAUDE.md section a poly install marked poly: and writes it as float:' {
+    $sb = New-FloatSandbox (Join-Path $TestDrive 'renamed-poly-section')
+    $claudeMd = Join-Path $sb.Home 'CLAUDE.md'
+    $note = '<!-- poly manages this section and replaces it on install. Write your own rules outside it. -->'
+    [IO.File]::WriteAllText($claudeMd, "# My rules`n`nAlways be kind.`n`n<!-- poly:start -->`n$note`n# Polymate`nold rules`n<!-- poly:end -->`n")
+    $run = Invoke-Float $sb @('install', '-SkipPlugins')
+    $run.ExitCode | Should -Be 0 -Because $run.Text
+    $text = [IO.File]::ReadAllText($claudeMd)
+    $text | Should -Match 'Always be kind'
+    $text | Should -Not -Match 'poly:|poly manages|Polymate|old rules'
+    ([regex]::Matches($text, '<!-- float:start -->')).Count | Should -Be 1
+    ([regex]::Matches($text, '<!-- float:end -->')).Count | Should -Be 1
+    (Invoke-Float $sb @('doctor', '-Offline')).ExitCode | Should -Be 0
+  }
+
+  It 'reads the choices a poly install saved in poly.local.json and saves them in float.local.json, never in poly.local.json' {
+    $sb = New-FloatSandbox (Join-Path $TestDrive 'renamed-choices')
+    $state = Join-Path $TestDrive 'renamed-choices/app-data/kit'
+    New-Item -ItemType Directory -Force -Path $state | Out-Null
+    $former = Join-Path $state 'poly.local.json'
+    Write-TestJson $former ([ordered]@{ language = 'en'; persona = 'neutral' })
+    $before = [IO.File]::ReadAllText($former)
+    $vars = @{ FLOAT_STATE_DIR = $state }
+    $choices = ((Invoke-Float $sb @('api', 'state') -Environment $vars).Text | ConvertFrom-Json -AsHashtable)['choices']
+    $choices['persona'] | Should -Be 'neutral'
+    Join-Path $state 'float.local.json' | Should -Not -Exist
+    $file = Join-Path $TestDrive 'renamed-choices/choices.json'
+    Write-TestJson $file $choices
+    $run = Invoke-Float $sb @('api', 'save', $file) -Environment $vars
+    $run.ExitCode | Should -Be 0 -Because $run.Text
+    (Read-TestJson (Join-Path $state 'float.local.json'))['persona'] | Should -Be 'neutral'
+    [IO.File]::ReadAllText($former) | Should -Be $before
+  }
+
+  It 'reads the newer of float.local.json and poly.local.json: float-ai was the name before poly too' {
+    $sb = New-FloatSandbox (Join-Path $TestDrive 'renamed-choices-both')
+    Write-TestJson (Join-Path $sb.Repo 'poly.local.json') ([ordered]@{ language = 'en'; persona = 'neutral' })
+    Write-TestJson (Join-Path $sb.Repo 'float.local.json') ([ordered]@{ language = 'en'; persona = 'gentleman' })
+    $old = [datetime]::new(2001, 1, 1, 0, 0, 0, [DateTimeKind]::Utc)
+    [IO.File]::SetLastWriteTimeUtc((Join-Path $sb.Repo 'poly.local.json'), $old)
+    $choices = ((Invoke-Float $sb @('api', 'state')).Text | ConvertFrom-Json -AsHashtable)['choices']
+    $choices['persona'] | Should -Be 'gentleman'
+    # Left from before the kit was called poly.
+    [IO.File]::SetLastWriteTimeUtc((Join-Path $sb.Repo 'float.local.json'), $old.AddYears(-1))
+    $choices = ((Invoke-Float $sb @('api', 'state')).Text | ConvertFrom-Json -AsHashtable)['choices']
+    $choices['persona'] | Should -Be 'neutral'
+  }
+
+  It 'counts a skill whose source marker has the name poly gave it as installed by float-ai' {
+    $sb = New-FloatSandbox (Join-Path $TestDrive 'renamed-marker')
+    (Invoke-Float $sb @('install', '-SkipPlugins')).ExitCode | Should -Be 0
+    $skill = Join-Path $sb.Home 'skills/demo'
+    Move-Item -LiteralPath (Join-Path $skill '.float-source.json') -Destination (Join-Path $skill '.poly-source.json')
+    $doctor = Invoke-Float $sb @('doctor', '-Offline')
+    $doctor.ExitCode | Should -Be 0 -Because $doctor.Text
+  }
+
+  It 'removes the <Name> command an earlier install wrote once its <Name>.ps1 is gone, and leaves one that is not its own' -ForEach @(@{ Name = 'batrix' }, @{ Name = 'poly' }) {
+    $sb = New-FloatSandbox (Join-Path $TestDrive "renamed-command-$Name")
+    $former = Join-Path $sb.Bin $(if ($IsWindows) { "$Name.cmd" } else { $Name })
+    [IO.File]::WriteAllText($former, "@echo off`r`npwsh -NoProfile -File `"C:\old\kit\$Name.ps1`" %*`r`n")
+    $run = Invoke-Float $sb @('install', '-SkipPlugins')
+    $run.ExitCode | Should -Be 0 -Because $run.Text
+    $former | Should -Not -Exist
+    # One that names this kit's own former script goes even while that file is still there.
+    $own = Join-Path $sb.Repo "$Name.ps1"
+    [IO.File]::WriteAllText($own, '')
+    [IO.File]::WriteAllText($former, "#!/bin/sh`nexec pwsh -NoProfile -File '$($own.Replace("'", "'\''"))' `"`$@`"`n")
+    (Invoke-Float $sb @('install', '-SkipPlugins')).ExitCode | Should -Be 0
+    $former | Should -Not -Exist
+    Remove-Item -LiteralPath $own
+    [IO.File]::WriteAllText($former, "#!/bin/sh`necho someone else's $Name`n")
+    (Invoke-Float $sb @('install', '-SkipPlugins')).ExitCode | Should -Be 0
+    $former | Should -Exist
+  }
+
+  It 'keeps a <Name> command that runs a <Name>.ps1 still there elsewhere' -ForEach @(@{ Name = 'batrix' }, @{ Name = 'poly' }) {
+    $sb = New-FloatSandbox (Join-Path $TestDrive "renamed-command-elsewhere-$Name")
+    $former = Join-Path $sb.Bin $(if ($IsWindows) { "$Name.cmd" } else { $Name })
+    # A percent sign cmd.exe doubles and a quote sh escapes, both read back.
+    $elsewhere = Join-Path $TestDrive "renamed-command-elsewhere-$Name/other 50% kit's/$Name.ps1"
+    New-Item -ItemType Directory -Force -Path (Split-Path -Parent $elsewhere) | Out-Null
+    [IO.File]::WriteAllText($elsewhere, "Write-Output 'another $Name'`n")
+    [IO.File]::WriteAllText($former, "@echo off`r`npwsh -NoProfile -File `"$($elsewhere.Replace('%', '%%'))`" %*`r`n")
+    $run = Invoke-Float $sb @('install', '-SkipPlugins')
+    $run.ExitCode | Should -Be 0 -Because $run.Text
+    $former | Should -Exist
+    $quoted = $elsewhere.Replace("'", "'\''")
+    [IO.File]::WriteAllText($former, "#!/bin/sh`nexec pwsh -NoProfile -File '$quoted' `"`$@`"`n")
+    (Invoke-Float $sb @('install', '-SkipPlugins')).ExitCode | Should -Be 0
+    $former | Should -Exist
+    Remove-Item -LiteralPath $elsewhere
+    (Invoke-Float $sb @('install', '-SkipPlugins')).ExitCode | Should -Be 0
+    $former | Should -Not -Exist
+  }
+
+  It 'gives export the content of a CLAUDE.md a poly install wrote whole, with its poly: marks as float:' {
+    $sb = New-FloatSandbox (Join-Path $TestDrive 'renamed-old-kind')
+    (Invoke-Float $sb @('install', '-SkipPlugins')).ExitCode | Should -Be 0
+    [IO.File]::WriteAllText((Join-Path $sb.Home 'CLAUDE.md'), "# Polymate`n`nold rules`n`n<!-- poly:verbosity -->`nsay little`n<!-- /poly:verbosity -->`n")
+    $export = Invoke-Float $sb @('export')
+    $export.ExitCode | Should -Be 0 -Because $export.Text
+    $repoMd = Get-Content -Raw (Join-Path $sb.Repo 'claude/CLAUDE.md')
+    $repoMd | Should -Not -Match 'poly:'
+    $repoMd | Should -Match '(?s)<!-- float:verbosity -->.*<!-- /float:verbosity -->'
+  }
+
+  It "keeps Gentle AI's text above the <Heading> heading an earlier install wrote out of the repository on export" -ForEach @(@{ Heading = '# Polymate' }, @{ Heading = '# batrix-ai' }) {
+    $sb = New-FloatSandbox (Join-Path $TestDrive "renamed-heading-$($Heading.Substring(2))")
+    (Invoke-Float $sb @('install', '-SkipPlugins')).ExitCode | Should -Be 0
+    $note = '<!-- poly manages this section and replaces it on install. Write your own rules outside it. -->'
+    [IO.File]::WriteAllText((Join-Path $sb.Home 'CLAUDE.md'), "<!-- poly:start -->`n$note`n# Gentle AI`n`nGentle AI's unmarked preface.`n`n$Heading`n`nA rule kept from before.`n<!-- poly:end -->`n")
+    $export = Invoke-Float $sb @('export')
+    $export.ExitCode | Should -Be 0 -Because $export.Text
+    $repoMd = Get-Content -Raw (Join-Path $sb.Repo 'claude/CLAUDE.md')
+    $repoMd | Should -CMatch ('^' + [regex]::Escape($Heading))
+    $repoMd | Should -Match 'A rule kept from before\.'
+    $repoMd | Should -Not -Match 'unmarked preface|poly manages|poly:'
+  }
+}
+
+Describe 'The bootstrap installer' {
+  BeforeAll {
+    $origin = Join-Path $TestDrive 'bootstrap/origin'
+    New-Item -ItemType Directory -Force -Path $origin | Out-Null
+    Invoke-TestGit $origin @('init', '-q') | Out-Null
+    [IO.File]::WriteAllText((Join-Path $origin 'float.ps1'), "exit 0`n")
+    Invoke-TestGit $origin @('add', 'float.ps1') | Out-Null
+    Invoke-TestGit $origin @('commit', '-q', '-m', 'float') | Out-Null
+    # Runs install.ps1 as a file with only the FLOAT_AI_* variables of $Vars set. An installer
+    # that does not read FLOAT_AI_HOME would clone into the real home folder: it is not run.
+    function Invoke-Bootstrap([hashtable] $Vars) {
+      if ((Get-Content -Raw (Join-Path $RepoRoot 'install.ps1')) -notmatch '\$env:FLOAT_AI_HOME\b') { throw 'install.ps1 does not read FLOAT_AI_HOME, so it was not run' }
+      $names = @('FLOAT_AI_HOME', 'FLOAT_AI_REPO', 'FLOAT_AI_YES', 'FLOAT_AI_SKIP_RUN')
+      $saved = @{}
+      foreach ($name in $names) { $saved[$name] = [Environment]::GetEnvironmentVariable($name); [Environment]::SetEnvironmentVariable($name, $Vars[$name]) }
+      try {
+        $out = & pwsh -NoProfile -NonInteractive -File (Join-Path $RepoRoot 'install.ps1') 2>&1 | ForEach-Object { "$_" }
+        $code = $LASTEXITCODE
+      }
+      finally { foreach ($name in $names) { [Environment]::SetEnvironmentVariable($name, $saved[$name]) } }
+      return [pscustomobject]@{ ExitCode = $code; Text = (@($out) -join "`n") }
+    }
+  }
+
+  It 'clones the repository FLOAT_AI_REPO names into FLOAT_AI_HOME, and stops there with FLOAT_AI_SKIP_RUN=1' {
+    $dir = Join-Path $TestDrive 'bootstrap/clone'
+    $run = Invoke-Bootstrap @{ FLOAT_AI_HOME = $dir; FLOAT_AI_REPO = $origin; FLOAT_AI_SKIP_RUN = '1' }
+    $run.ExitCode | Should -Be 0 -Because $run.Text
+    Join-Path $dir 'float.ps1' | Should -Exist
+    $run.Text | Should -Match 'float\.ps1 \(FLOAT_AI_SKIP_RUN=1\)'
+  }
+
+  It 'names FLOAT_AI_HOME when that folder already holds something else' {
+    $dir = Join-Path $TestDrive 'bootstrap/taken'
+    New-Item -ItemType Directory -Force -Path $dir | Out-Null
+    Set-Content -LiteralPath (Join-Path $dir 'mine.txt') -Value 'mine'
+    $run = Invoke-Bootstrap @{ FLOAT_AI_HOME = $dir; FLOAT_AI_REPO = $origin; FLOAT_AI_SKIP_RUN = '1' }
+    $run.ExitCode | Should -Be 1 -Because $run.Text
+    $run.Text | Should -Match 'choose another folder with FLOAT_AI_HOME'
+    Get-Content -Raw (Join-Path $dir 'mine.txt') | Should -Match 'mine'
+  }
+
+  It 'names only the FLOAT_AI_* variables in the installers and the READMEs' {
+    foreach ($file in 'install.ps1', 'install.sh', 'install.cmd', 'README.md', 'README.es.md') {
+      Get-Content -Raw (Join-Path $RepoRoot $file) | Should -Not -Match '\bFLOAT_(HOME|REPO|YES|SKIP_RUN)\b' -Because $file
+    }
+    $sh = Get-Content -Raw (Join-Path $RepoRoot 'install.sh')
+    $sh | Should -Match '\$\{FLOAT_AI_HOME:-'
+    $sh | Should -Match '\$\{FLOAT_AI_REPO:-'
+    $sh | Should -Match '\$\{FLOAT_AI_SKIP_RUN:-'
+  }
+}
+
+Describe 'upgrade brings a newer Gentle Shell' {
+  BeforeAll {
+    # Follows a remote with nothing new, so the pull always goes through.
+    function New-UpgradeSandbox([string] $Name) {
+      $up = New-FloatSandbox (Join-Path $TestDrive $Name)
+      # The package as npm installs it, and npm itself: it says 5.4.0 is the newest and
+      # installs it, unless FLOAT_TEST_NPM_FAIL is set.
+      New-GentlePackage (Join-Path $up.NpmRoot 'gentle-pi')
+      Set-Content -LiteralPath (Join-Path $up.Shim 'npm.ps1') -Value @'
+Add-Content -LiteralPath $env:FLOAT_TEST_NPM_LOG -Value ($args -join ' ')
+if ($args[0] -eq 'view') { Write-Output '5.4.0'; exit 0 }
+if ($env:FLOAT_TEST_NPM_FAIL) { exit 1 }
+$file = Join-Path $env:FLOAT_NPM_ROOT 'gentle-pi/package.json'
+[IO.File]::WriteAllText($file, '{ "name": "gentle-pi", "version": "5.4.0" }')
+[IO.File]::WriteAllText((Join-Path $env:FLOAT_NPM_ROOT 'gentle-pi/skills/chained-pr/SKILL.md'), "---`nname: gentle-ai-chained-pr`ndescription: x`n---`n`nThe 5.4.0 text.`n")
+exit 0
+'@
+      $tools = Read-TestJson (Join-Path $RepoRoot 'manifest/tools.json')
+      $tools['tools'] = @($tools['tools'] | Where-Object { $_['name'] -eq 'gentle-pi' })
+      Write-TestJson (Join-Path $up.Repo 'manifest/tools.json') $tools
+      $remote = Join-Path $TestDrive "$Name/remote.git"
+      Invoke-TestGit $up.Repo @('init', '-q') | Out-Null
+      Invoke-TestGit $up.Repo @('add', '-A') | Out-Null
+      Invoke-TestGit $up.Repo @('commit', '-q', '-m', 'sandbox') | Out-Null
+      Invoke-TestGit $TestDrive @('clone', '-q', '--bare', $up.Repo, $remote) | Out-Null
+      Invoke-TestGit $up.Repo @('remote', 'add', 'origin', $remote) | Out-Null
+      Invoke-TestGit $up.Repo @('fetch', '-q', 'origin') | Out-Null
+      $branch = "$(Invoke-TestGit $up.Repo @('rev-parse', '--abbrev-ref', 'HEAD'))".Trim()
+      Invoke-TestGit $up.Repo @('branch', '-q', '-u', "origin/$branch") | Out-Null
+      return $up
+    }
+    function Get-NpmLog($Sandbox) { $file = Join-Path $Sandbox.Root 'npm.log'; return $(if (Test-Path -LiteralPath $file) { Get-Content -Raw -LiteralPath $file } else { '' }) }
+    function Get-GentleVersion($Sandbox) { return (Read-TestJson (Join-Path $Sandbox.NpmRoot 'gentle-pi/package.json'))['version'] }
+    function Get-Vars($Sandbox) { return @{ FLOAT_GENTLE_PACKAGE = $null; FLOAT_TEST_NPM_LOG = (Join-Path $Sandbox.Root 'npm.log'); FLOAT_TEST_NPM_FAIL = $null } }
+    $sb = New-UpgradeSandbox 'gentle-upgrade'
+    $skill = Join-Path $sb.Home 'skills/chained-pr/SKILL.md'
+  }
+
+  It 'only shows the update with -DryRun' {
+    $run = Invoke-Float $sb @('upgrade', '-DryRun', '-SkipPlugins') -Environment (Get-Vars $sb)
+    $run.ExitCode | Should -Be 0 -Because $run.Text
+    $run.Text | Should -Match 'npm install -g gentle-pi@latest'
+    Get-GentleVersion $sb | Should -Be '5.1.0'
+  }
+
+  It 'leaves it alone with -Offline or a package FLOAT_GENTLE_PACKAGE names' {
+    $offline = Invoke-Float $sb @('upgrade', '-Offline', '-SkipPlugins') -Environment (Get-Vars $sb)
+    $offline.ExitCode | Should -Be 0 -Because $offline.Text
+    $named = Invoke-Float $sb @('upgrade', '-SkipPlugins') -Environment ((Get-Vars $sb) | ForEach-Object { $_['FLOAT_GENTLE_PACKAGE'] = $sb.GentlePackage; $_ })
+    $named.ExitCode | Should -Be 0 -Because $named.Text
+    Get-GentleVersion $sb | Should -Be '5.1.0'
+  }
+
+  It 'stars Update float-ai in the menu when only Gentle Shell is newer' {
+    $cache = Join-Path $sb.Repo 'float.cache.json'
+    Write-TestJson $cache ([ordered]@{ checked = (Get-Date).ToUniversalTime().ToString('o'); scope = ''; floatAi = [ordered]@{ behind = 0 }; tools = @('gentle-pi'); skills = @() })
+    $run = Invoke-Float $sb -Environment ((Get-Vars $sb) + @{ FLOAT_KEYS = 'Escape'; FLOAT_LINES = '31'; FLOAT_COLUMNS = '110' })
+    $run.Text | Should -Match "Update float-ai\s+$([char] 0x2605) new Gentle Shell"
+  }
+
+  It 'ends as failed when npm cannot update it, and still installs what is here' {
+    $run = Invoke-Float $sb @('upgrade', '-SkipPlugins') -Environment ((Get-Vars $sb) | ForEach-Object { $_['FLOAT_TEST_NPM_FAIL'] = '1'; $_ })
+    $run.ExitCode | Should -Be 1 -Because $run.Text
+    $run.Text | Should -Match 'Gentle Shell was not updated'
+    Get-Content -Raw -LiteralPath $skill | Should -Match "Gentle Shell's chained-pr"
+  }
+
+  It 'updates it before the install, which brings the new one to Claude Code' {
+    $run = Invoke-Float $sb @('upgrade', '-SkipPlugins') -Environment (Get-Vars $sb)
+    $run.ExitCode | Should -Be 0 -Because $run.Text
+    $run.Text | Should -Match "gentle-pi 5\.1\.0 $([char] 0x2192) 5\.4\.0"
+    $run.Text | Should -Not -Match 'Bring it to Claude Code with'
+    Get-Content -Raw -LiteralPath $skill | Should -Match 'The 5\.4\.0 text'
+  }
+
+  It 'does not install the version npm already gave' {
+    Clear-Content -LiteralPath (Join-Path $sb.Root 'npm.log')
+    $run = Invoke-Float $sb @('upgrade', '-SkipPlugins') -Environment (Get-Vars $sb)
+    $run.ExitCode | Should -Be 0 -Because $run.Text
+    Get-NpmLog $sb | Should -Not -Match 'install'
+  }
+
+  It 'tools gentle-pi updates it and says how to bring it to Claude Code' {
+    Write-TestJson (Join-Path $sb.NpmRoot 'gentle-pi/package.json') ([ordered]@{ name = 'gentle-pi'; version = '5.1.0' })
+    $run = Invoke-Float $sb @('tools', 'gentle-pi') -Environment (Get-Vars $sb)
+    $run.ExitCode | Should -Be 0 -Because $run.Text
+    $run.Text | Should -Match 'Bring it to Claude Code with: float-ai install'
+    Get-GentleVersion $sb | Should -Be '5.4.0'
+  }
+
+  It 'without the package installs nothing, and doctor does not count it as a missing tool' {
+    $none = New-UpgradeSandbox 'gentle-upgrade-none'
+    Rename-Item -LiteralPath (Join-Path $none.NpmRoot 'gentle-pi') -NewName 'other'
+    $run = Invoke-Float $none @('upgrade', '-SkipPlugins') -Environment (Get-Vars $none)
+    $run.ExitCode | Should -Be 0 -Because $run.Text
+    Get-NpmLog $none | Should -Not -Match 'install'
+    (Invoke-Float $none @('doctor', '-Offline') -Environment (Get-Vars $none)).Text | Should -Not -Match 'missing gentle-pi'
+  }
+}
+
+Describe "the gentle-ai command Gentle AI's rules call by name" {
+  BeforeAll {
+    $sb = New-FloatSandbox (Join-Path $TestDrive 'gentle-command')
+    $installer = Join-Path $sb.Root 'installer/gentle-ai.ps1'
+    New-GentleAiInstaller $installer
+    $vars = @{ FLOAT_GENTLE_AI = $installer }
+    $command = Join-Path $sb.Bin 'gentle-ai.ps1'
+  }
+
+  It 'is only announced on -DryRun, and doctor says when it is missing' {
+    $run = Invoke-Float $sb @('install', '-SkipPlugins', '-DryRun') -Environment $vars
+    $run.Text | Should -Match 'add the gentle-ai command'
+    $command | Should -Not -Exist
+    (Invoke-Float $sb @('doctor', '-Offline') -Environment $vars).Text | Should -Match 'gentle-ai is not on your PATH'
+  }
+
+  It 'is added next to float-ai, follows a newer installer, and doctor is then quiet' {
+    (Invoke-Float $sb @('install', '-SkipPlugins') -Environment $vars).ExitCode | Should -Be 0
+    (Get-FileHash -LiteralPath $command).Hash | Should -Be (Get-FileHash -LiteralPath $installer).Hash
+    Add-Content -LiteralPath $installer -Value '# newer'
+    $path = $sb.Shim + [IO.Path]::PathSeparator + $sb.Bin + [IO.Path]::PathSeparator + $script:TestPath
+    $run = Invoke-Float $sb @('install', '-SkipPlugins') -Environment ($vars + @{ PATH = $path })
+    $run.ExitCode | Should -Be 0 -Because $run.Text
+    (Get-FileHash -LiteralPath $command).Hash | Should -Be (Get-FileHash -LiteralPath $installer).Hash
+    (Invoke-Float $sb @('doctor', '-Offline') -Environment ($vars + @{ PATH = $path })).Text | Should -Not -Match 'gentle-ai is not on your PATH'
+  }
+
+  It 'does not write over the one there once it is no longer the file it wrote' {
+    Set-Content -LiteralPath $command -Value 'a newer build of the user'
+    Add-Content -LiteralPath $installer -Value '# newer still'
+    $run = Invoke-Float $sb @('install', '-SkipPlugins') -Environment $vars
+    $run.ExitCode | Should -Be 0 -Because $run.Text
+    $run.Text | Should -Match 'is not the one float-ai wrote'
+    Get-Content -Raw -LiteralPath $command | Should -Match 'a newer build of the user'
+  }
+
+  It "leaves the user's own gentle-ai alone, in that folder or elsewhere on the PATH" {
+    $own = New-FloatSandbox (Join-Path $TestDrive 'gentle-command-own')
+    Set-Content -LiteralPath (Join-Path $own.Bin 'gentle-ai.ps1') -Value 'mine'
+    (Invoke-Float $own @('install', '-SkipPlugins') -Environment $vars).ExitCode | Should -Be 0
+    Get-Content -Raw -LiteralPath (Join-Path $own.Bin 'gentle-ai.ps1') | Should -Match 'mine'
+    $other = New-FloatSandbox (Join-Path $TestDrive 'gentle-command-other')
+    Set-Content -LiteralPath (Join-Path $other.Shim 'gentle-ai.ps1') -Value 'exit 0'
+    (Invoke-Float $other @('install', '-SkipPlugins') -Environment $vars).ExitCode | Should -Be 0
+    Join-Path $other.Bin 'gentle-ai.ps1' | Should -Not -Exist
   }
 }

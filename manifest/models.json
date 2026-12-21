@@ -1,19 +1,19 @@
 {
-  "comment": "Model and effort for each subagent. Models: fable, opus, sonnet, haiku. Effort: low, medium, high, xhigh, max, or empty for the model's default (haiku takes none). The repository's agent files use the default preset; each machine can pick another one or its own per agent with ./float.ps1 setup.",
+  "comment": "Model and effort for each subagent. Models: fable, opus, sonnet, haiku. Effort: low, medium, high, xhigh, max, or empty for the model's default (haiku takes none). Install gives each agent the chosen preset's model as it copies it from Gentle Shell; each machine can pick another preset or its own per agent with ./float.ps1 setup.",
   "default": "balanced",
   "presets": {
     "balanced": {
       "description": "Opus where judgment matters most, Sonnet for the rest",
       "agents": {
-        "odd-explorer": {
+        "gentle-ai-explore": {
           "model": "sonnet",
           "effort": "medium"
         },
-        "odd-worker": {
+        "gentle-ai-worker": {
           "model": "opus",
           "effort": "high"
         },
-        "odd-verify": {
+        "gentle-ai-verify": {
           "model": "sonnet",
           "effort": "low"
         },
@@ -28,21 +28,41 @@
         "jd-fix-agent": {
           "model": "sonnet",
           "effort": "medium"
+        },
+        "review-risk": {
+          "model": "sonnet",
+          "effort": "medium"
+        },
+        "review-resilience": {
+          "model": "sonnet",
+          "effort": "medium"
+        },
+        "review-readability": {
+          "model": "sonnet",
+          "effort": "medium"
+        },
+        "review-reliability": {
+          "model": "sonnet",
+          "effort": "medium"
+        },
+        "review-refuter": {
+          "model": "opus",
+          "effort": "high"
         }
       }
     },
     "performance": {
       "description": "Opus everywhere it helps, higher effort",
       "agents": {
-        "odd-explorer": {
+        "gentle-ai-explore": {
           "model": "sonnet",
           "effort": "high"
         },
-        "odd-worker": {
+        "gentle-ai-worker": {
           "model": "opus",
           "effort": "high"
         },
-        "odd-verify": {
+        "gentle-ai-verify": {
           "model": "opus",
           "effort": "medium"
         },
@@ -55,6 +75,26 @@
           "effort": "high"
         },
         "jd-fix-agent": {
+          "model": "opus",
+          "effort": "high"
+        },
+        "review-risk": {
+          "model": "opus",
+          "effort": "medium"
+        },
+        "review-resilience": {
+          "model": "opus",
+          "effort": "medium"
+        },
+        "review-readability": {
+          "model": "opus",
+          "effort": "medium"
+        },
+        "review-reliability": {
+          "model": "opus",
+          "effort": "medium"
+        },
+        "review-refuter": {
           "model": "opus",
           "effort": "high"
         }
@@ -63,15 +103,15 @@
     "economy": {
       "description": "Sonnet and Haiku, lowest cost",
       "agents": {
-        "odd-explorer": {
+        "gentle-ai-explore": {
           "model": "haiku",
           "effort": ""
         },
-        "odd-worker": {
+        "gentle-ai-worker": {
           "model": "sonnet",
           "effort": "medium"
         },
-        "odd-verify": {
+        "gentle-ai-verify": {
           "model": "haiku",
           "effort": ""
         },
@@ -86,22 +126,42 @@
         "jd-fix-agent": {
           "model": "sonnet",
           "effort": "low"
+        },
+        "review-risk": {
+          "model": "haiku",
+          "effort": ""
+        },
+        "review-resilience": {
+          "model": "haiku",
+          "effort": ""
+        },
+        "review-readability": {
+          "model": "haiku",
+          "effort": ""
+        },
+        "review-reliability": {
+          "model": "haiku",
+          "effort": ""
+        },
+        "review-refuter": {
+          "model": "sonnet",
+          "effort": "medium"
         }
       }
     }
   },
   "roles": {
-    "odd-explorer": {
+    "gentle-ai-explore": {
       "label": "Explorer",
       "summary": "reads the code before a change and maps it",
       "detail": "Reads code and docs before a change and hands back a short map with file:line evidence. Runs when understanding a task needs more than a few lookups. Read-only, so a fast model is usually enough."
     },
-    "odd-worker": {
+    "gentle-ai-worker": {
       "label": "Worker",
       "summary": "writes one part of a split change",
       "detail": "Writes one piece of a change (code, tests and docs) when the work is split into parallel parts. It does the heavy lifting, so it gains the most from a strong model."
     },
-    "odd-verify": {
+    "gentle-ai-verify": {
       "label": "Verifier",
       "summary": "checks finished risky work against your request",
       "detail": "Checks a finished feature against what you asked for, with fresh eyes, and reports pass or fail per requirement. Runs only for risky changes."
@@ -109,17 +169,42 @@
     "jd-judge-a": {
       "label": "Review judge A",
       "summary": "first blind reviewer of risky changes",
-      "detail": "One of two blind reviewers that look for bugs, security and design problems in a risky change. A different model than judge B gives more varied findings."
+      "detail": "Gentle Shell's Judgment Day judge, the same on both engines: one of two blind reviewers that look for bugs, security and design problems in a risky change. A different model than judge B gives more varied findings."
     },
     "jd-judge-b": {
       "label": "Review judge B",
       "summary": "second blind reviewer",
-      "detail": "The second blind reviewer. Only problems both judges find get fixed, so a cheaper or different model here still adds a useful second opinion."
+      "detail": "The second blind reviewer. Only severe problems both judges find get fixed, and only after you approve, so a cheaper or different model here still adds a useful second opinion."
     },
     "jd-fix-agent": {
       "label": "Fixer",
-      "summary": "applies only the fixes both judges agreed on",
-      "detail": "Applies only the fixes both judges agreed on, and nothing else. Small, focused edits."
+      "summary": "applies only the severe fixes both judges confirmed",
+      "detail": "Applies only the severe fixes both judges confirmed, after you approve them, and nothing else. Small, focused edits."
+    },
+    "review-risk": {
+      "label": "Risk reviewer",
+      "summary": "looks for security and data risks in a change",
+      "detail": "Gentle AI's review lens for security, permissions, data exposure and risky dependencies. One of four lenses that read a risky change in parallel; a mid-size model is usually enough."
+    },
+    "review-resilience": {
+      "label": "Resilience reviewer",
+      "summary": "looks for failure handling problems in a change",
+      "detail": "Gentle AI's review lens for fallbacks, retries, timeouts, rollback and behavior under load. One of four lenses that read a risky change in parallel."
+    },
+    "review-readability": {
+      "label": "Readability reviewer",
+      "summary": "looks for naming, complexity and clarity problems",
+      "detail": "Gentle AI's review lens for naming, complexity, intention and review size. One of four lenses that read a risky change in parallel."
+    },
+    "review-reliability": {
+      "label": "Reliability reviewer",
+      "summary": "looks for missing tests and edge cases",
+      "detail": "Gentle AI's review lens for behavior-first tests, edge cases, determinism and regressions. One of four lenses that read a risky change in parallel."
+    },
+    "review-refuter": {
+      "label": "Review refuter",
+      "summary": "decides which review findings are real",
+      "detail": "Tries to disprove each finding the four lenses report, so only the real ones reach you. It has the last word on the review, so it gains the most from a strong model."
     }
   }
 }

@@ -47,14 +47,51 @@
            each holds (CLAUDE.md, output styles, agents, skills). The first one is always kept.
   update   For float-ai maintainers: moves catalog skills (manifest/skills.json) to their
            repository's latest commit and installs them. Review the new refs with git diff.
-  upgrade  Pulls the latest float-ai (git pull --ff-only) and installs it with your choices.
+  upgrade  Pulls the latest float-ai (git pull --ff-only), updates Gentle Shell (gentle-pi) when npm
+           has a newer one, and installs both with your choices. It leaves Gentle Shell alone with
+           -Offline, -Project or FLOAT_GENTLE_PACKAGE.
   check-updates
            Saves which of float-ai, its tools and the selected skills have something newer
            (float.cache.json, not committed). The menu runs it in the background when the
            saved answer is older than 6 hours, and stars what has an update. -Offline asks
            only the skills' repositories. FLOAT_NO_UPDATE_CHECK=1 keeps the menu from
            running it.
+  api      For programs that drive float-ai, such as a desktop app. api state prints the
+           current choices, every option and the saved update check as JSON. api save
+           <file> (or JSON on stdin) validates and saves choices to float.local.json, and
+           prints {"saved":true} or {"error":...} (exit 1). With FLOAT_EVENTS=json, install,
+           doctor and the other actions print one JSON event per line ({"type","text"})
+           instead of colored text. FLOAT_STATE_DIR=<folder> keeps float.local.json and
+           float.cache.json there instead of in float-ai's own folder (until it has its own
+           float.local.json, the one in float-ai's folder is read, never written).
+           FLOAT_BUNDLED=1 marks a copy that ships with an app: it updates with the app,
+           so upgrade and the update check leave its folder alone.
   link     Adds a float-ai command to your PATH, so the menu opens from any folder.
+
+  Gentle Shell, the gentle-pi npm package, brings its own version of some skills and of
+  the workflow and Judgment Day agents. Install finds it where npm keeps packages installed
+  with -g (npm root -g, or FLOAT_NPM_ROOT=<that folder> instead of asking npm), or takes the
+  folder FLOAT_GENTLE_PACKAGE=<gentle-pi package folder> names, and copies Gentle Shell's
+  version of the skills and agents in manifest/gentle.json into the Claude Code folder
+  (an agent's tools take Claude Code's names, its model and effort are this machine's),
+  with the docs they link. A file of yours inside one of those skill folders
+  stays; -Prune deletes it, after a backup. With FLOAT_GENTLE_DIR=<Gentle Shell's agent
+  folder>, install also puts the catalog skills in its skills folder and adds the MCP
+  servers to its mcp.json (not engram, which Gentle Shell brings), leaving a server it
+  already lists as it is (whole machine only, not -Project); skills <name> updates that
+  copy too. It records what it puts there, and -Prune removes what the repository no
+  longer lists, after a backup; a skill or server you set up there yourself stays.
+  Without the package, install and doctor name what is missing; when Gentle AI's
+  installer is not found either, they say how to get both: npm install -g gentle-pi.
+  Gentle AI's installer, gentle-ai (the file FLOAT_GENTLE_AI names, else the newest one the
+  package carries under .gentle-ai/v<version>/, else a gentle-ai on PATH), runs for its
+  Claude Code edition in a staging folder with a HOME of its own and no telemetry: its
+  part of CLAUDE.md goes above float-ai's rules, its skills and agents (manifest/gentle.json
+  installer) and its hooks but the telemetry ones are installed too (whole machine only,
+  not -Project). Those hooks call that gentle-ai by
+  its full path, and settings.json's env gets DO_NOT_TRACK=1 and GENTLE_AI_NO_SELF_UPDATE=1.
+  The installer is stopped after 120 seconds; FLOAT_GENTLE_AI_TIMEOUT=<seconds> sets another
+  limit.
 
   -Project <folder> works on one project instead of the whole machine: files go to
   <folder>/.claude, MCP servers to <folder>/.mcp.json, plugins are enabled for the
@@ -74,7 +111,7 @@
 [CmdletBinding()]
 param(
   [Parameter(Position = 0)]
-  [ValidateSet('', 'setup', 'models', 'install', 'export', 'doctor', 'list', 'update', 'upgrade', 'link', 'tools', 'skills', 'extras', 'backups', 'optimize', 'check-updates')]
+  [ValidateSet('', 'setup', 'models', 'install', 'export', 'doctor', 'list', 'update', 'upgrade', 'link', 'tools', 'skills', 'extras', 'backups', 'optimize', 'check-updates', 'api')]
   [string] $Command = '',
   # Show what install would change, and change nothing.
   [switch] $DryRun,
@@ -97,6 +134,12 @@ $ErrorActionPreference = 'Stop'
 Set-StrictMode -Version Latest
 
 $Root = $PSScriptRoot
+# Where this machine's choices (float.local.json) and the update check (float.cache.json)
+# live: FLOAT_STATE_DIR when a program runs a copy of float-ai it must not write to, else $Root.
+$StateDir = if ($env:FLOAT_STATE_DIR) { $env:FLOAT_STATE_DIR } else { $Root }
+if (-not (Test-Path -LiteralPath $StateDir)) { New-Item -ItemType Directory -Path $StateDir -Force | Out-Null }
+# A copy that ships with an app updates with it: never pull or fetch its folder.
+$Bundled = $env:FLOAT_BUNDLED -eq '1'
 $HomeDir = [Environment]::GetFolderPath('UserProfile')
 $ClaudeDir = if ($env:CLAUDE_CONFIG_DIR) { $env:CLAUDE_CONFIG_DIR } else { Join-Path $HomeDir '.claude' }
 $ClaudeJson = if ($env:CLAUDE_CONFIG_DIR) { Join-Path $env:CLAUDE_CONFIG_DIR '.claude.json' } else { Join-Path $HomeDir '.claude.json' }
@@ -198,20 +241,35 @@ function Hide-Secrets([string] $Text) {
   return $Text
 }
 
+# FLOAT_EVENTS=json: every line of output is one JSON object, {"type": ..., "text": ...}, for
+# programs that run float-ai. Types: section, step, ok, warn, drift, note, say,
+# output (a program's own line) and done. A line that is not JSON comes from a program float-ai
+# runs without capturing it.
+$script:Events = $env:FLOAT_EVENTS -eq 'json'
+function Write-Event([string] $Type, [string] $Text) {
+  [Console]::Out.WriteLine((ConvertTo-Json -InputObject ([ordered]@{ type = $Type; text = $Text }) -Compress))
+}
+
 # While install draws its live screen ($script:Live), these feed it instead of printing.
-function Say([string] $Text) { $Text = Hide-Secrets $Text; if ($script:Live) { Add-LiveLog (Paint muted $Text) $Text; return }; if ($Text) { Write-Host "  $Text" } else { Write-Host '' } }
-function Section([string] $Text) { if ($script:Live) { Enter-LiveSection $Text; return }; Write-Host ''; Write-Host ('  ' + (Paint accent ([string] [char] 0x25C6)) + ' ' + (Paint text $Text -Bold)) }
+function Say([string] $Text) { $Text = Hide-Secrets (T $Text); if ($script:Events) { if ($Text) { Write-Event 'say' $Text }; return }; if ($script:Live) { Add-LiveLog (Paint muted $Text) $Text; return }; if ($Text) { Write-Host "  $Text" } else { Write-Host '' } }
+function Section([string] $Text) { $Text = T $Text; if ($script:Events) { Write-Event 'section' $Text; return }; if ($script:Live) { Enter-LiveSection $Text; return }; Write-Host ''; Write-Host ('  ' + (Paint accent ([string] [char] 0x25C6)) + ' ' + (Paint text $Text -Bold)) }
 function Step([string] $Text) {
-  $text = Hide-Secrets "$(if ($DryRun) { 'would ' } else { '' })$Text"
+  $text = Hide-Secrets $(if ($DryRun) { T 'would {0}' @(T $Text) } else { T $Text })
+  if ($script:Events) { Write-Event 'step' $text; return }
   if ($script:Live) { Add-LiveLog ((Paint accent2 ([string] [char] 0x2192)) + ' ' + (Paint text $text)) "-> $text" -Step; return }
   Write-Host ('    ' + (Paint accent2 ([string] [char] 0x2192)) + ' ' + (Paint text $text))
 }
-function Warn([string] $Text) { $Text = Hide-Secrets $Text; if ($script:Live) { Add-LiveLog (Paint warn "$([char] 0x26A0) $Text") "! $Text" -Warning $Text; return }; Write-Host ('    ' + (Paint warn "$([char] 0x26A0) $Text")) }
-function Drift-Note([string] $Text) { $script:Drift++; Write-Host ('    ' + (Paint warn '~') + ' ' + (Paint text $Text)) }
-function Ok([string] $Text) { $Text = Hide-Secrets $Text; if ($script:Live) { Add-LiveLog ((Paint ok ([string] [char] 0x2713)) + ' ' + (Paint muted $Text)) "ok $Text"; return }; Write-Host ('    ' + (Paint ok ([string] [char] 0x2713)) + ' ' + (Paint muted $Text)) }
-function Done([string] $Text) { if ($script:Live) { Stop-Live $Text; return }; Write-Host ''; Write-Host ('  ' + (Paint ok "$([char] 0x2714) $Text" -Bold)) }
+function Warn([string] $Text) { $Text = Hide-Secrets (T $Text); if ($script:Events) { Write-Event 'warn' $Text; return }; if ($script:Live) { Add-LiveLog (Paint warn "$([char] 0x26A0) $Text") "! $Text" -Warning $Text; return }; Write-Host ('    ' + (Paint warn "$([char] 0x26A0) $Text")) }
+function Drift-Note([string] $Text) { $Text = T $Text; $script:Drift++; if ($script:Events) { Write-Event 'drift' $Text; return }; Write-Host ('    ' + (Paint warn '~') + ' ' + (Paint text $Text)) }
+function Ok([string] $Text) { $Text = Hide-Secrets (T $Text); if ($script:Events) { Write-Event 'ok' $Text; return }; if ($script:Live) { Add-LiveLog ((Paint ok ([string] [char] 0x2713)) + ' ' + (Paint muted $Text)) "ok $Text"; return }; Write-Host ('    ' + (Paint ok ([string] [char] 0x2713)) + ' ' + (Paint muted $Text)) }
+function Done([string] $Text) { $Text = T $Text; if ($script:Events) { Write-Event 'done' $Text; return }; if ($script:Live) { Stop-Live $Text; return }; Write-Host ''; Write-Host ('  ' + (Paint ok "$([char] 0x2714) $Text" -Bold)) }
+# Something newer is out (doctor): a star, the line, and the command that updates it.
+function Update-Note([string] $Text, [string] $Command) {
+  if ($script:Events) { Write-Event 'update' "$Text ($Command)"; return }
+  Write-Host ('    ' + (Paint warn ([string] [char] 0x2605)) + ' ' + (Paint text $Text) + ' ' + (Paint muted "($Command)"))
+}
 # Something the person has to do or know after the run: a plain line, or a line of the live summary box.
-function Note([string] $Text) { $Text = Hide-Secrets $Text; if ($script:Live) { $script:Live.Notes.Add($Text); Add-LiveLog (Paint muted $Text) "   $Text"; return }; Say $Text }
+function Note([string] $Text) { $Text = Hide-Secrets (T $Text); if ($script:Events) { Write-Event 'note' $Text; return }; if ($script:Live) { $script:Live.Notes.Add($Text); Add-LiveLog (Paint muted $Text) "   $Text"; return }; Say $Text }
 
 # ------------------------------------------------------------------ live install
 # In a terminal, install draws one screen that it keeps redrawing: a bar, each section with
@@ -224,7 +282,7 @@ $script:Live = $null
 $Spinner = [char[]] @(0x280B, 0x2819, 0x2839, 0x2838, 0x283C, 0x2834, 0x2826, 0x2827, 0x2807, 0x280F)
 
 function Test-LiveWanted {
-  if ($env:FLOAT_PLAIN -eq '1') { return $false }
+  if ($script:Events -or $env:FLOAT_PLAIN -eq '1') { return $false }
   if ($env:FLOAT_LIVE -eq '1') { return $true }
   return -not $script:Scripted -and -not [Console]::IsOutputRedirected
 }
@@ -232,7 +290,7 @@ function Test-LiveWanted {
 # Starts the live screen with the sections install expects; others join as they start.
 function Start-Live([string] $Title, [string[]] $Sections) {
   $items = [System.Collections.Generic.List[object]]::new()
-  foreach ($name in $Sections) { $items.Add([pscustomobject]@{ Label = $name; Status = 'pending'; Steps = 0; Warned = $false }) }
+  foreach ($name in $Sections) { $items.Add([pscustomobject]@{ Label = (T $name); Status = 'pending'; Steps = 0; Warned = $false }) }
   $script:Live = [pscustomobject]@{
     Title = $Title; Items = $items; Current = $null; Spin = 0
     Lines = [System.Collections.Generic.List[string]]::new()
@@ -326,14 +384,14 @@ function Invoke-LiveNative([string] $File, [string[]] $Arguments, [string] $Stdi
     param($File, $Arguments, $Stdin, $Folder)
     if ($Folder) { Set-Location -LiteralPath $Folder }
     if ($null -ne $Stdin) { $Stdin | & $File @Arguments 2>&1 } else { & $File @Arguments 2>&1 }
-    "float-ai-exit:$LASTEXITCODE"
+    "float-exit:$LASTEXITCODE"
   }
   $where = if ($Folder) { $Folder } else { (Get-Location).Path }
   $lines = if (Get-Command Start-ThreadJob -ErrorAction SilentlyContinue) {
     $job = Start-ThreadJob -ScriptBlock $run -ArgumentList $File, $Arguments, $Stdin, $where
     while ($job.State -in @('NotStarted', 'Running')) {
       [void] ($job | Wait-Job -Timeout 0)
-      if ($script:Live.Terminal) { Show-Live }
+      if ($script:Live -and $script:Live.Terminal) { Show-Live }
       Start-Sleep -Milliseconds 120
     }
     @($job | Receive-Job -ErrorAction SilentlyContinue)
@@ -342,8 +400,9 @@ function Invoke-LiveNative([string] $File, [string[]] $Arguments, [string] $Stdi
   $code = 1
   foreach ($line in $lines) {
     $text = Hide-Secrets "$line"
-    if ($text -match '^float-ai-exit:(-?\d+)$') { $code = [int] $Matches[1]; continue }
-    if ($text.Trim()) { Add-LiveLog (Paint faint $text) "   $text" }
+    if ($text -match '^float-exit:(-?\d+)$') { $code = [int] $Matches[1]; continue }
+    if (-not $text.Trim()) { continue }
+    if ($script:Events) { Write-Event 'output' $text } else { Add-LiveLog (Paint faint $text) "   $text" }
   }
   return $code
 }
@@ -437,6 +496,8 @@ function Write-Json([string] $Path, $Value) {
   $tmp = "$Path.tmp"
   # LF on every platform, so the files read the same in git wherever they were written.
   [IO.File]::WriteAllText($tmp, ((ConvertTo-JsonText $Value) -replace "`r`n", "`n") + "`n", [Text.UTF8Encoding]::new($false))
+  # A file it replaces keeps its permissions on Linux and macOS: one that holds a secret may be private.
+  if (-not $IsWindows -and (Test-Path -LiteralPath $Path -PathType Leaf)) { [IO.File]::SetUnixFileMode($tmp, [IO.File]::GetUnixFileMode($Path)) }
   Move-Item -LiteralPath $tmp -Destination $Path -Force
 }
 
@@ -525,15 +586,114 @@ $Config = Read-Json (Join-Path $Root 'float.json')
 
 $Catalog = @((Read-Json (Join-Path $Root 'manifest/skills.json'))['skills'])
 $SourceMarker = '.float-source.json'
+# The marker's name while the kit was called poly: skills installed then still count as float-ai's.
+$FormerSourceMarker = '.poly-source.json'
+
+# The source marker in a skill's folder $Dir, under its current or its former name; empty without one.
+function Read-SourceMarker([string] $Dir) {
+  foreach ($name in @($SourceMarker, $FormerSourceMarker)) {
+    $path = Join-Path $Dir $name
+    if (Test-Path -LiteralPath $path -PathType Leaf) { return Read-Json $path }
+  }
+  return Read-Json (Join-Path $Dir $SourceMarker)
+}
+
+# Gentle Shell: what install takes from it (manifest/gentle.json), the gentle-pi package it
+# takes it from (Get-GentlePackage) and Gentle Shell's agent folder (FLOAT_GENTLE_DIR,
+# optional), which gets the catalog skills and the MCP servers too.
+$GentleManifest = Read-Json (Join-Path $Root 'manifest/gentle.json')
+$GentleSkills = @(if ($GentleManifest.Contains('skills')) { $GentleManifest['skills'] })
+$GentleAgents = @(if ($GentleManifest.Contains('agents')) { $GentleManifest['agents'] })
+$GentleDocs = @(if ($GentleManifest.Contains('docs')) { $GentleManifest['docs'] })
+$GentleTools = if ($GentleManifest.Contains('tools')) { $GentleManifest['tools'] } else { [ordered]@{} }
+$GentleAgentText = if ($GentleManifest.Contains('agentText')) { $GentleManifest['agentText'] } else { [ordered]@{} }
+$GentleClaudeTools = if ($GentleManifest.Contains('claudeTools')) { $GentleManifest['claudeTools'] } else { [ordered]@{} }
+$GentleEnv = if ($GentleManifest.Contains('env')) { $GentleManifest['env'] } else { [ordered]@{} }
+$GentleReplaces = if ($GentleManifest.Contains('replaces')) { $GentleManifest['replaces'] } else { [ordered]@{} }
+$GentleMcpSkip = @(if ($GentleManifest.Contains('mcpSkip')) { $GentleManifest['mcpSkip'] })
+# Gentle AI's installer (gentle-ai) writes its own Claude Code edition; installer names the
+# components install asks it for and the skills and agents that come from it rather than from
+# the package. Those join the lists above, so they are managed as Gentle Shell's.
+$GentleInstaller = if ($GentleManifest.Contains('installer')) { $GentleManifest['installer'] } else { [ordered]@{} }
+$GentleInstallerSkills = @(if ($GentleInstaller.Contains('skills')) { $GentleInstaller['skills'] })
+$GentleInstallerAgents = @(if ($GentleInstaller.Contains('agents')) { $GentleInstaller['agents'] })
+$GentleSkills = @(@($GentleSkills) + @($GentleInstallerSkills | Where-Object { $GentleSkills -notcontains $_ }))
+$GentleAgents = @(@($GentleAgents) + @($GentleInstallerAgents | Where-Object { $GentleAgents -notcontains $_ }))
+
+# npm's folder for packages installed with -g: FLOAT_NPM_ROOT, else what npm root -g says;
+# $null without npm or an answer.
+function Get-NpmRoot {
+  if ($env:FLOAT_NPM_ROOT) { return $env:FLOAT_NPM_ROOT }
+  $npm = Get-Command 'npm' -CommandType Application -ErrorAction SilentlyContinue | Select-Object -First 1
+  if (-not $npm) { return $null }
+  try { $root = "$(& $npm.Source root -g 2>$null)".Trim() } catch { return $null }
+  if ($LASTEXITCODE -ne 0 -or -not $root) { return $null }
+  return $root
+}
+
+# The gentle-pi package npm installed for the whole machine: <npm root -g>/gentle-pi, when its
+# package.json names gentle-pi; $null otherwise.
+function Find-GlobalGentlePackage {
+  $root = Get-NpmRoot
+  if (-not $root) { return $null }
+  $package = Join-Path $root 'gentle-pi'
+  $manifest = Join-Path $package 'package.json'
+  if (-not (Test-Path -LiteralPath $manifest -PathType Leaf)) { return $null }
+  $name = try { [string] (Read-Json $manifest)['name'] } catch { '' }
+  if ($name -cne 'gentle-pi') { return $null }
+  return [IO.Path]::GetFullPath($package)
+}
+
+# The gentle-pi package install takes Gentle Shell's part from: FLOAT_GENTLE_PACKAGE when set
+# (even a folder that is not there, which install and doctor then name), else the one npm
+# installed (Find-GlobalGentlePackage), looked up once per run; $null without one.
+$script:GentlePackageLookup = $null
+function Get-GentlePackage {
+  if ($env:FLOAT_GENTLE_PACKAGE) { return $env:FLOAT_GENTLE_PACKAGE }
+  if ($null -eq $script:GentlePackageLookup) { $script:GentlePackageLookup = [pscustomobject]@{ Path = Find-GlobalGentlePackage } }
+  return $script:GentlePackageLookup.Path
+}
+$GentleDir = if ($env:FLOAT_GENTLE_DIR) { $env:FLOAT_GENTLE_DIR } else { $null }
 
 # ------------------------------------------------------------------ language
 # The menus speak English or Spanish. The language is this machine's, kept in the
 # repository's float.local.json whatever the scope; FLOAT_LANG overrides it.
 
-$GlobalLocalPath = Join-Path $Root 'float.local.json'
+$GlobalLocalPath = Join-Path $StateDir 'float.local.json'
+# With FLOAT_STATE_DIR set, the choices kept in $Root before are where it starts from.
+$SeedLocalPath = Join-Path $Root 'float.local.json'
+
+# This machine's choices at $Path. The global ones come from $Root's float.local.json while
+# the state folder has none yet; that file is only read, the next save goes to the state folder.
+# While the kit was called poly the choices were kept in poly.local.json next to it: read, never
+# written. The kit was float-ai before poly too, so a float.local.json older than it holds the
+# choices from before that: the newer of the two counts.
+function Read-Local([string] $Path) {
+  $files = @($Path)
+  if ($Path -eq $GlobalLocalPath -and $GlobalLocalPath -ne $SeedLocalPath) { $files += $SeedLocalPath }
+  foreach ($file in $files) {
+    $former = Join-Path (Split-Path -Parent $file) 'poly.local.json'
+    $here = Test-Path -LiteralPath $file -PathType Leaf
+    if ((Test-Path -LiteralPath $former -PathType Leaf) -and (-not $here -or [IO.File]::GetLastWriteTimeUtc($former) -gt [IO.File]::GetLastWriteTimeUtc($file))) { return Rename-ReplacedModels (Read-Json $former) }
+    if ($here) { return Rename-ReplacedModels (Read-Json $file) }
+  }
+  return Rename-ReplacedModels (Read-Json $Path)
+}
+
+# $Local with a model chosen for one of float-ai's old agents (manifest/gentle.json replaces)
+# kept as the choice for Gentle Shell's agent that replaces it, unless that one has its own.
+function Rename-ReplacedModels($Local) {
+  if (-not $Local.Contains('models') -or $Local['models'] -isnot [System.Collections.IDictionary]) { return $Local }
+  $own = $Local['models']
+  $models = [ordered]@{}
+  foreach ($name in @($own.Keys)) { if (-not $GentleReplaces.Contains($name)) { $models[$name] = $own[$name] } }
+  foreach ($name in @($own.Keys)) { if ($GentleReplaces.Contains($name) -and -not $models.Contains($GentleReplaces[$name])) { $models[$GentleReplaces[$name]] = $own[$name] } }
+  $Local['models'] = $models
+  return $Local
+}
 
 function Get-SavedLanguage {
-  $saved = Read-Json $GlobalLocalPath
+  $saved = Read-Local $GlobalLocalPath
   if ($saved.Contains('language')) { return [string] $saved['language'] }
   return $null
 }
@@ -552,10 +712,10 @@ function Set-Language([string] $Language) {
 }
 
 function Save-Language([string] $Language) {
-  $saved = Read-Json $GlobalLocalPath
+  $saved = Read-Local $GlobalLocalPath
   $saved['language'] = $Language
   Write-Json $GlobalLocalPath $saved
-  if ($GlobalLocalPath -eq $LocalPath) { $script:Local = Read-Json $LocalPath }
+  if ($GlobalLocalPath -eq $LocalPath) { $script:Local = Read-Local $LocalPath }
   Set-Language $Language
 }
 
@@ -573,8 +733,8 @@ Set-Language $(if ($env:FLOAT_LANG) { $env:FLOAT_LANG } elseif (Get-SavedLanguag
 # Without it everything in the repository is selected. Unselected items are left
 # unmanaged: install does not touch them and doctor does not report them.
 
-$LocalPath = Join-Path $Root 'float.local.json'
-$script:Local = Read-Json $LocalPath
+$LocalPath = $GlobalLocalPath
+$script:Local = Read-Local $LocalPath
 
 # Global scope installs into ~/.claude for every project. Project scope installs into
 # <project>/.claude and <project>/.mcp.json, with its own choices next to them.
@@ -597,9 +757,9 @@ function Set-Scope([string] $Dir) {
   } else {
     $script:ProjectDir = $null
     $script:ClaudeDir = $GlobalClaudeDir
-    $script:LocalPath = Join-Path $Root 'float.local.json'
+    $script:LocalPath = $GlobalLocalPath
   }
-  $script:Local = Read-Json $script:LocalPath
+  $script:Local = Read-Local $script:LocalPath
 }
 
 function Get-ScopeLabel {
@@ -657,11 +817,18 @@ $SectionEnd = '<!-- float:end -->'
 $SectionNote = '<!-- float-ai manages this section and replaces it on install. Write your own rules outside it. -->'
 $BrokenSection = "CLAUDE.md: float-ai's section marks are broken (it needs one $SectionStart line, then one $SectionEnd line): fix them by hand, then run install again"
 
+# $Text with the marks an install wrote while the kit was called poly, which said poly:, as
+# float-ai's: they are float-ai's, and install rewrites them.
+function Convert-FormerMarks([string] $Text) {
+  return $Text.Replace('<!-- poly:', '<!-- float:').Replace('<!-- /poly:', '<!-- /float:')
+}
+
 # How a CLAUDE.md's text holds float-ai's section. Kind is 'section' (one start mark before one
 # end mark: Inner is between them, Before and After are the user's text around them), 'old'
 # (no marks but the response-length block, as an older float-ai wrote the whole file: all of it
 # is float-ai's), 'own' (the user's own file) or 'broken' (marks that do not pair up).
 function Split-ClaudeMd([string] $Text) {
+  $Text = Convert-FormerMarks $Text
   $starts = [regex]::Matches($Text, [regex]::Escape($SectionStart)).Count
   $ends = [regex]::Matches($Text, [regex]::Escape($SectionEnd)).Count
   if ($starts -eq 0 -and $ends -eq 0) {
@@ -679,9 +846,12 @@ function Split-ClaudeMd([string] $Text) {
   }
 }
 
-# float-ai's section as this machine should have it, marks included.
+# float-ai's section as this machine should have it, marks included: Gentle AI's rules, as its
+# installer writes them (Get-GentleAiClaudeMd), then float-ai's own (claude/CLAUDE.md).
 function Get-FloatSection {
   $body = (Set-VerbosityBlock (Read-Text (Join-Path $RepoClaude 'CLAUDE.md')) (Get-Verbosity)).TrimEnd()
+  $gentle = Get-GentleAiClaudeMd
+  if ($gentle) { $body = "$gentle`n`n$body" }
   return "$SectionStart`n$SectionNote`n$body`n$SectionEnd"
 }
 
@@ -786,7 +956,7 @@ function Invoke-Optimize {
   }
   $new = $proposal['text'].Trim()
   # float-ai's marks in your part would break its section, or make the file look float-ai's own.
-  if ($new -match [regex]::Escape('<!-- float:') -or $new -match [regex]::Escape('<!-- /float:')) {
+  if ($new -match '<!-- /?(float|poly):') {
     Warn (T "Claude's reply was not the answer float-ai asked for: nothing was changed"); return 1
   }
   $conflicts = @($proposal['conflicts'] | Where-Object { $_ -is [string] -and $_.Trim() })
@@ -808,7 +978,7 @@ function Invoke-Optimize {
   if ([Console]::IsInputRedirected -and -not $script:Scripted) { Say (T 'Run float-ai optimize in a terminal to apply it.'); return 0 }
   # A plain question below the proposal: a menu would draw over it.
   if (-not (Read-YesNo (T 'Replace your part of CLAUDE.md with this version?'))) { Say (T 'Nothing was changed.'); return 0 }
-  Say "Backups go to $BackupDir"
+  Say (T 'Backups go to {0}' @(Format-Home $BackupDir))
   Backup $target
   # Your part goes below float-ai's section, where install puts it.
   $out = if ($parts.Kind -eq 'section') { $SectionStart + $parts.Inner + $SectionEnd + "`n`n$new`n" } else { "$new`n" }
@@ -822,19 +992,38 @@ function Test-ClaudeMdBroken {
   return (Test-Path -LiteralPath $target) -and (Split-ClaudeMd (Read-Text $target)).Kind -eq 'broken'
 }
 
+# $Content (float-ai's section) without Gentle AI's part, which install puts above float-ai's own
+# rules: everything before the "# float-ai" heading ("# Polymate" or "# batrix-ai" as earlier
+# names wrote it, in any case), or, without that heading, its marked sections (<!-- gentle-ai:name --> to
+# <!-- /gentle-ai:name -->).
+function Remove-GentleAiRules([string] $Content) {
+  $heading = [regex]::Match($Content, '(?mi)^# (float-ai|polymate|batrix-ai)[ \t]*\r?$')
+  if ($heading.Success) { return $Content.Substring($heading.Index) }
+  return ([regex]::Replace($Content, '(?s)<!-- gentle-ai:([\w-]+) -->.*?<!-- /gentle-ai:\1 -->\s*', '')).TrimStart()
+}
+
 # The content of float-ai's section in $Text, as claude/CLAUDE.md holds it; $null without one.
 function Get-SectionContent([string] $Text) {
   $parts = Split-ClaudeMd $Text
-  if ($parts.Kind -eq 'old') { return $Text }
+  if ($parts.Kind -eq 'old') { return Convert-FormerMarks $Text }
   if ($parts.Kind -ne 'section') { return $null }
   $inner = $parts.Inner -replace '^\r?\n', ''
-  $inner = $inner -replace ('^' + [regex]::Escape($SectionNote) + '\r?\n'), ''
+  # The note an install under an earlier name wrote names poly or batrix instead.
+  foreach ($note in @($SectionNote, $SectionNote.Replace('float-ai manages', 'poly manages'), $SectionNote.Replace('float-ai manages', 'batrix manages'))) {
+    $inner = $inner -replace ('^' + [regex]::Escape($note) + '\r?\n'), ''
+  }
   return $inner.TrimEnd() + "`n"
 }
 
+# The skills that come with float-ai rather than from a catalog repository: its own under
+# claude/skills, and the ones it takes from Gentle Shell (manifest/gentle.json). The
+# repository ships no claude/skills folder of its own: a missing one means none.
 function Get-RepoSkillNames {
-  return @(Get-ChildItem -LiteralPath (Join-Path $RepoClaude 'skills') -Directory |
-      Where-Object { $_.Name -ne '_shared' } | ForEach-Object Name)
+  $dir = Join-Path $RepoClaude 'skills'
+  $own = @(if (Test-Path -LiteralPath $dir -PathType Container) {
+      Get-ChildItem -LiteralPath $dir -Directory | Where-Object { $_.Name -ne '_shared' } | ForEach-Object Name
+    })
+  return @($own + @($GentleSkills | Where-Object { $own -notcontains $_ }))
 }
 
 function Test-SkillWanted($Skill) { return (Test-Chosen 'skills' $Skill.name ([bool] $Skill.install)) }
@@ -859,6 +1048,7 @@ function Test-Selected([string] $Relative) {
   switch ($parts[0]) {
     'CLAUDE.md' { return (Test-Chosen 'components' 'workflow') }
     'agents' { return (Test-Chosen 'components' 'workflow') }
+    'commands' { return (-not $script:ProjectDir -and (Test-Chosen 'components' 'workflow')) }
     # Claude Code reads themes from the user's folder only.
     'themes' { return (-not $script:ProjectDir -and (Test-Chosen 'components' 'themes')) }
     'output-styles' {
@@ -909,6 +1099,8 @@ function Get-WantedSettings {
     }
     $settings['hooks'] = $hooks
   }
+  $gentleHooks = Get-GentleAiHooks
+  if ($gentleHooks.Count -gt 0) { $settings['hooks'] = Join-Hooks $(if ($settings.Contains('hooks')) { Remove-GentleAiDuplicates $settings['hooks'] $gentleHooks } else { [ordered]@{} }) $gentleHooks }
   $plugins = [ordered]@{}
   if ($settings.Contains('enabledPlugins')) {
     foreach ($id in @($settings['enabledPlugins'].Keys)) {
@@ -951,7 +1143,9 @@ function Test-DirectoryMarket($Market) {
 
 function Get-SettingsTargets {
   $wanted = Get-WantedSettings
-  if (-not $script:ProjectDir) { return , @([ordered]@{ File = 'settings.json'; Wanted = $wanted }) }
+  # Paths on this machine: in a project, they go to settings.local.json.
+  $gentleEnv = Get-ProfileEnv
+  if (-not $script:ProjectDir) { return , @([ordered]@{ File = 'settings.json'; Wanted = $wanted; Env = $gentleEnv }) }
   $shared = [ordered]@{}
   $local = [ordered]@{}
   if ($wanted.Contains('outputStyle')) { $local['outputStyle'] = $wanted['outputStyle'] }
@@ -983,7 +1177,45 @@ function Get-SettingsTargets {
   $shared['extraKnownMarketplaces'] = $sharedMarkets
   if ($localPlugins.Count -gt 0) { $local['enabledPlugins'] = $localPlugins }
   if ($localMarkets.Count -gt 0) { $local['extraKnownMarketplaces'] = $localMarkets }
-  return , @([ordered]@{ File = 'settings.json'; Wanted = $shared }, [ordered]@{ File = 'settings.local.json'; Wanted = $local; OwnsMode = $true })
+  return , @([ordered]@{ File = 'settings.json'; Wanted = $shared }, [ordered]@{ File = 'settings.local.json'; Wanted = $local; OwnsMode = $true; Env = $gentleEnv })
+}
+
+# The variables Gentle Shell's agents need (manifest/gentle.json env), each set to its file
+# in the package, or $null to take it out (the workflow not chosen, or the package without
+# that file). $null when no package is found: what an earlier install set stays.
+function Get-GentleEnv {
+  if (-not (Test-GentlePackage)) { return $null }
+  $out = [ordered]@{}
+  $wanted = Test-Chosen 'components' 'workflow'
+  foreach ($name in @($GentleEnv.Keys)) {
+    $path = Join-Path (Get-GentlePackage) $GentleEnv[$name]
+    $out[$name] = if ($wanted -and (Test-Path -LiteralPath $path -PathType Leaf)) { [IO.Path]::GetFullPath($path) } else { $null }
+  }
+  return $out
+}
+
+# What Claude Code runs of Gentle AI (its hooks, its review, /rdd) sends no telemetry and does
+# not update itself, as the installer's own run (Get-GentleAiOutput).
+$GentleAiEnv = [ordered]@{ DO_NOT_TRACK = '1'; GENTLE_AI_NO_SELF_UPDATE = '1' }
+
+# The variables install manages in the profile's env: Gentle Shell's (Get-GentleEnv), and
+# $GentleAiEnv once Gentle AI's installer ran. $null when there are none to manage.
+function Get-ProfileEnv {
+  $out = Get-GentleEnv
+  if (-not (Get-GentleAiOutput)) { return $out }
+  if ($null -eq $out) { $out = [ordered]@{} }
+  foreach ($name in @($GentleAiEnv.Keys)) { $out[$name] = $GentleAiEnv[$name] }
+  return $out
+}
+
+# $Settings with the variables of $Env set or taken out of its env; the rest of env is yours.
+function Set-GentleEnv($Settings, $Env) {
+  if ($null -eq $Env) { return $Settings }
+  $out = Copy-Dict $Settings
+  $vars = if ($out.Contains('env') -and $out['env'] -is [System.Collections.IDictionary]) { Copy-Dict $out['env'] } else { [ordered]@{} }
+  foreach ($name in @($Env.Keys)) { if ($null -eq $Env[$name]) { $vars.Remove($name) } else { $vars[$name] = $Env[$name] } }
+  if ($vars.Count -gt 0) { $out['env'] = $vars } else { $out.Remove('env') }
+  return $out
 }
 
 # For the local target, permissions belong to Claude Code too (allow/deny entries): float-ai
@@ -1010,11 +1242,28 @@ function Test-Excluded([string] $Relative) {
   foreach ($skill in $Catalog) {
     if ($Relative.StartsWith("skills/$($skill.name)/")) { return $true }
   }
+  # Gentle Shell's skills and agents come from its package (Install-FromGentle), and the
+  # skills' shared files from Gentle AI's installer.
+  if ($Relative.StartsWith('skills/_shared/')) { return $true }
+  foreach ($name in $GentleSkills) {
+    if ($Relative.StartsWith("skills/$name/")) { return $true }
+  }
+  foreach ($name in @($GentleAgents) + @($GentleReplaces.Keys)) {
+    if ($Relative -eq "agents/$name.md") { return $true }
+  }
   foreach ($prefix in $Config.exclude) {
     if ($Relative -eq $prefix -or $Relative.StartsWith("$prefix/")) { return $true }
   }
   foreach ($segment in $Relative.Split('/')) {
     if ($Config.excludeSegments -contains $segment) { return $true }
+  }
+  return $false
+}
+
+# Whether $Relative (with '/') is a claudeFiles entry or lies under one.
+function Test-InClaudeFiles([string] $Relative) {
+  foreach ($entry in $Config.claudeFiles) {
+    if ($Relative -eq $entry -or $Relative.StartsWith("$entry/")) { return $true }
   }
   return $false
 }
@@ -1058,20 +1307,27 @@ function Get-Hash([string] $Path) { return (Get-FileHash -LiteralPath $Path -Alg
 # removes the others; this run's folder and folders other tools keep under backups/ are never touched.
 $KeepBackups = 10
 
+# float-ai's backup folders in $Parent, newest first. Those named poly-<stamp> were written
+# while the kit was called poly and count as float-ai's, so the first run's folder stays the oldest.
+function Get-BackupFolders([string] $Parent) {
+  $stamp = { $_.Name.Substring($_.Name.IndexOf('-') + 1) }
+  return @(Get-ChildItem -LiteralPath $Parent -Directory -Force | Where-Object { $_.Name -cmatch '^(float|poly)-\d{8}-\d{6}$' } | Sort-Object -Property @{ Expression = $stamp }, Name -Descending)
+}
+
 # Lists float-ai's backup folders, newest first, each with the full path of every .md file it
 # holds: the CLAUDE.md, output styles, agents and skills a run replaced.
 function Show-Backups {
   $parent = Split-Path -Parent $BackupDir
   Section (T 'Backups of .md files')
   $all = @(if (Test-Path -LiteralPath $parent) {
-      Get-ChildItem -LiteralPath $parent -Directory -Force | Where-Object { $_.Name -cmatch '^float-\d{8}-\d{6}$' } | Sort-Object Name -Descending
+      Get-BackupFolders $parent
     })
   if ($all.Count -eq 0) { Ok (T 'none yet in {0}' @($parent)); return }
   $first = $all[-1].Name
   foreach ($dir in $all) {
     $stamp = [datetime]::MinValue
     # A folder named like a backup but with an impossible date shows its name instead.
-    $when = if ([datetime]::TryParseExact($dir.Name.Substring(6), 'yyyyMMdd-HHmmss', [Globalization.CultureInfo]::InvariantCulture, [Globalization.DateTimeStyles]::None, [ref] $stamp)) { $stamp.ToString('yyyy-MM-dd HH:mm:ss') } else { $dir.Name }
+    $when = if ([datetime]::TryParseExact($dir.Name.Substring($dir.Name.IndexOf('-') + 1), 'yyyyMMdd-HHmmss', [Globalization.CultureInfo]::InvariantCulture, [Globalization.DateTimeStyles]::None, [ref] $stamp)) { $stamp.ToString('yyyy-MM-dd HH:mm:ss') } else { $dir.Name }
     $note = if ($dir.Name -ceq $first) { '  ' + (T "(float-ai's first run, always kept)") } else { '' }
     $files = @(Get-ChildItem -LiteralPath $dir.FullName -Recurse -File -Force | Where-Object { $_.Extension -eq '.md' } | Sort-Object FullName)
     if ($files.Count -eq 0) { Say ("  {0}{1}  {2}" -f $when, $note, (T 'no .md files')); continue }
@@ -1084,7 +1340,7 @@ function Limit-Backups {
   if ($DryRun -or $BackupDirBefore -or -not (Test-Path -LiteralPath $BackupDir)) { return }
   $parent = Split-Path -Parent $BackupDir
   $current = Split-Path -Leaf $BackupDir
-  $all = @(Get-ChildItem -LiteralPath $parent -Directory -Force | Where-Object { $_.Name -cmatch '^float-\d{8}-\d{6}$' } | Sort-Object Name -Descending)
+  $all = @(Get-BackupFolders $parent)
   if ($all.Count -le $KeepBackups + 1) { return }
   $first = $all[-1].Name
   $old = @($all | Select-Object -Skip $KeepBackups | Where-Object { $_.Name -cne $current -and $_.Name -cne $first })
@@ -1092,9 +1348,9 @@ function Limit-Backups {
   $removed = 0
   foreach ($dir in $old) {
     try { Remove-Item -LiteralPath $dir.FullName -Recurse -Force; $removed++ }
-    catch { Warn "could not remove the old backup $($dir.Name): $($_.Exception.Message)" }
+    catch { Warn (T 'could not remove the old backup {0}: {1}' @($dir.Name, $_.Exception.Message)) }
   }
-  if ($removed -gt 0) { Say "Kept the $KeepBackups newest float-ai backups and the first one in $parent; removed $removed old backups." }
+  if ($removed -gt 0) { Say (T 'Kept the {0} newest float-ai backups and the first one in {1}; removed {2} old backups.' @($KeepBackups, (Format-Home $parent), $removed)) }
 }
 
 # Where $Path's backup goes: its path under the home folder, inside this run's backups folder.
@@ -1141,14 +1397,14 @@ function Invoke-Claude([string[]] $Arguments, [string] $Stdin) {
   # Project-scope commands act on the folder they run in.
   if ($script:ProjectDir) { Push-Location -LiteralPath $script:ProjectDir }
   try {
-    if ($script:Live) { $code = Invoke-LiveNative 'claude' $Arguments $(if ($PSBoundParameters.ContainsKey('Stdin')) { $Stdin } else { $null }) $(if ($script:ProjectDir) { $script:ProjectDir } else { '' }) }
+    if ($script:Live -or $script:Events) { $code = Invoke-LiveNative 'claude' $Arguments $(if ($PSBoundParameters.ContainsKey('Stdin')) { $Stdin } else { $null }) $(if ($script:ProjectDir) { $script:ProjectDir } else { '' }) }
     else {
       if ($PSBoundParameters.ContainsKey('Stdin')) { $Stdin | & claude @Arguments | Out-Host } else { & claude @Arguments | Out-Host }
       $code = $LASTEXITCODE
     }
   }
   finally { if ($script:ProjectDir) { Pop-Location } }
-  if ($code -ne 0) { Warn "claude $($Arguments -join ' ') failed (exit $code)" }
+  if ($code -ne 0) { Warn (T '{0} failed (exit {1})' @("claude $($Arguments -join ' ')", $code)) }
 }
 
 # ------------------------------------------------------------------ settings
@@ -1198,6 +1454,8 @@ function Export-Settings($Machine, $Repo) {
     $out['permissions'] = $permissions
   }
   if ($script:Local.Contains('mcp') -and $Repo.Contains('hooks')) { $out['hooks'] = $Repo['hooks'] }
+  # Gentle AI's hooks come from its installer on every install, with this machine's path to it.
+  if ($out.Contains('hooks')) { $out['hooks'] = Remove-GentleAiHooks $out['hooks'] }
   return Compress-Tokens $out
 }
 
@@ -1229,7 +1487,7 @@ function Resolve-Mcp([string] $Name, $Repo, $Machine) {
       if ($values[$key] -ne $Secret) { continue }
       $known = $null
       if ($null -ne $Machine -and $Machine.Contains($field) -and $Machine[$field].Contains($key)) { $known = $Machine[$field][$key] }
-      if ($null -eq $known) { Warn "MCP server '$Name' needs $field.${key}: add it by hand with 'claude mcp add-json'"; return $null }
+      if ($null -eq $known) { Warn (T "MCP server '{0}' needs {1}: add it by hand with 'claude mcp add-json'" @($Name, "$field.$key")); return $null }
       Add-Secret ([string] $known)
       $values[$key] = $known
     }
@@ -1283,7 +1541,7 @@ function Get-WantedModels {
     return $models
   }
   if (-not $manifest['presets'].Contains($preset)) {
-    Warn "unknown model preset '$preset' in float.local.json; using '$($manifest['default'])'"
+    Warn (T "unknown model preset '{0}' in float.local.json; using '{1}'" @($preset, $manifest['default']))
     $preset = $manifest['default']
   }
   return $manifest['presets'][$preset]['agents']
@@ -1317,10 +1575,10 @@ function Format-AgentFrontmatter([string] $Text, [string] $Model, [string] $Effo
 function Get-Effort($Choice) { if ($Choice.Contains('effort')) { return [string] $Choice.effort } return '' }
 
 function Test-ModelChoice([string] $Name, $Choice) {
-  if ($ValidModels -notcontains $Choice.model) { Warn "models: '$Name' has unknown model '$($Choice.model)'"; return $false }
+  if ($ValidModels -notcontains $Choice.model) { Warn (T "models: '{0}' has unknown model '{1}'" @($Name, $Choice.model)); return $false }
   $effort = Get-Effort $Choice
-  if ($ValidEfforts -notcontains $effort) { Warn "models: '$Name' has unknown effort '$effort'"; return $false }
-  if ($Choice.model -eq 'haiku' -and $effort) { Warn "models: '$Name' uses haiku, which takes no effort"; return $false }
+  if ($ValidEfforts -notcontains $effort) { Warn (T "models: '{0}' has unknown effort '{1}'" @($Name, $effort)); return $false }
+  if ($Choice.model -eq 'haiku' -and $effort) { Warn (T "models: '{0}' uses haiku, which takes no effort" @($Name)); return $false }
   return $true
 }
 
@@ -1358,12 +1616,14 @@ function Sync-Models {
   foreach ($name in @($models.Keys)) {
     $choice = $models[$name]
     if (-not (Test-ModelChoice $name $choice)) { continue }
+    # Gentle Shell's agents get their model when install copies them (Install-FromGentle).
+    if ($GentleAgents -contains $name) { continue }
     $path = Join-Path $RepoClaude "agents/$name.md"
-    if (-not (Test-Path -LiteralPath $path)) { Warn "models.json names '$name', but claude/agents/$name.md does not exist"; continue }
+    if (-not (Test-Path -LiteralPath $path)) { Warn (T "models.json names '{0}', but claude/agents/{0}.md does not exist" @($name)); continue }
     $text = Read-Text $path
     $updated = Format-AgentFrontmatter $text $choice.model (Get-Effort $choice)
     if ($updated -ceq $text) { continue }
-    Step "set claude/agents/$name.md to $($choice.model) $(Get-Effort $choice)"
+    Step (T 'set claude/agents/{0}.md to {1}' @($name, "$($choice.model) $(Get-Effort $choice)".Trim()))
     if (-not $DryRun) { Write-Text $path $updated }
   }
   $wanted = Get-WantedModels
@@ -1403,12 +1663,12 @@ function Install-Files([string] $Only = '') {
   foreach ($relative in $repoFiles) {
     if (Test-FileMatches $relative) { continue }
     $target = Join-Path $ClaudeDir $relative
-    Step "copy $relative"
+    Step (T 'copy {0}' @($relative))
     if ($relative -eq 'CLAUDE.md' -and (Test-Path -LiteralPath $target) -and (Split-ClaudeMd (Read-Text $target)).Kind -eq 'old') {
       # The copy Backup keeps: an identical earlier one in this run's backups, or the one it is about to make.
       $copies = Get-BackupCopies (Get-BackupPath $target)
       $copy = if ($null -ne $copies.Last -and (Get-Hash $copies.Last) -eq (Get-Hash $target)) { $copies.Last } else { $copies.Next }
-      Warn "CLAUDE.md was written whole by an older float-ai: install replaces it with float-ai's section. If you added rules to it, the backup at $copy keeps them; copy them below the section to keep them."
+      Warn (T "CLAUDE.md was written whole by an older float-ai: install replaces it with float-ai's section. If you added rules to it, the backup at {0} keeps them; copy them below the section to keep them." @(Format-Home $copy))
     }
     if ($DryRun) { continue }
     Backup $target
@@ -1424,8 +1684,8 @@ function Install-Files([string] $Only = '') {
   $onMachine = Get-MachineFiles
   foreach ($relative in @($onMachine | Where-Object { $_.StartsWith($Only) })) {
     if ($repoFiles -contains $relative) { continue }
-    if (-not $Prune) { Warn "only on this machine: $relative (use -Prune to delete it)"; continue }
-    Step "delete $relative"
+    if (-not $Prune) { Warn (T 'only on this machine: {0} (use -Prune to delete it)' @($relative)); continue }
+    Step (T 'delete {0}' @($relative))
     if ($DryRun) { continue }
     Backup (Join-Path $ClaudeDir $relative)
     Remove-Item -LiteralPath (Join-Path $ClaudeDir $relative) -Force
@@ -1434,23 +1694,32 @@ function Install-Files([string] $Only = '') {
 
 # Only the subagents, after their models changed.
 function Install-Agents {
-  if (-not $DryRun) { Say "Backups go to $BackupDir" }
+  if (-not $DryRun) { Say (T 'Backups go to {0}' @(Format-Home $BackupDir)) }
   Install-Files 'agents/'
+  Install-FromGentle -AgentsOnly
   Done 'Done. Restart Claude Code so it reads the new models.'
 }
 
 function Install-Settings {
   Section 'Settings'
+  # Before the hooks that call it.
+  Install-GentleAiCopy
+  Install-GentleAiCommand
   foreach ($target in (Get-SettingsTargets)) {
     $path = Join-Path $ClaudeDir $target.File
     $machine = Read-Json $path
     $merged = if ($target.Contains('OwnsMode')) { Merge-LocalSettings $machine $target.Wanted } else { Merge-Settings $machine $target.Wanted }
+    if ($target.Contains('Env')) {
+      $merged = Set-GentleEnv $merged $target.Env
+      if ($null -ne $target.Env -and (Test-Chosen 'components' 'workflow')) { foreach ($name in @($target.Env.Keys)) { if ($null -eq $target.Env[$name]) { Warn (T 'Gentle Shell has no {0} that Claude Code can use' @($GentleEnv[$name])) } } }
+    }
     if (Same $machine $merged) { Ok $target.File; continue }
-    Step "update $($target.File)"
+    Step (T 'update {0}' @($target.File))
     if ($DryRun) { continue }
     Backup $path
     Write-Json $path $merged
   }
+  Save-GentleAiHookPrograms
 }
 
 # The project's local files hold personal choices: make sure git ignores them, through the
@@ -1471,7 +1740,7 @@ function Protect-LocalFiles {
     # --no-index also answers for files git already tracks.
     & git -C $script:ProjectDir check-ignore -q --no-index $relative 2>$null
     if ($LASTEXITCODE -eq 0 -or $lines -contains $pattern) { continue }
-    Step "ignore $prefix$relative in .git/info/exclude"
+    Step (T 'ignore {0} in .git/info/exclude' @("$prefix$relative"))
     if ($DryRun) { continue }
     New-Item -ItemType Directory -Path (Split-Path -Parent $exclude) -Force | Out-Null
     $newline = if ($existing -and -not $existing.EndsWith("`n")) { "`n" } else { '' }
@@ -1496,7 +1765,7 @@ function Install-Mcp {
     if ($null -ne $current -and (Same (Complete-McpType $current) (Complete-McpType $wanted))) { Ok $name; continue }
     if ($null -ne $project) {
       # A project's servers are a plain file Claude Code asks about on first use.
-      Step "add $name to .mcp.json"
+      Step (T 'add {0} to .mcp.json' @($name))
       if (-not $project.Contains('mcpServers')) { $project['mcpServers'] = [ordered]@{} }
       $project['mcpServers'][$name] = $wanted
       $added.Add($name)
@@ -1524,10 +1793,10 @@ function Install-Clones {
     # Only the clones a selected plugin's marketplace lives in.
     if (-not ($paths | Where-Object { $_.StartsWith($dir, [StringComparison]::OrdinalIgnoreCase) })) { continue }
     if (-not (Test-Path -LiteralPath $dir)) {
-      Step "clone $($clone.repo)"
+      Step (T 'clone {0}' @($clone.repo))
       if (-not $DryRun) {
-        $code = if ($script:Live) { Invoke-LiveNative 'git' @('clone', '--depth', '1', $clone.repo, $dir) } else { git clone --depth 1 $clone.repo $dir | Out-Host; $LASTEXITCODE }
-        if ($code -ne 0) { Warn "could not clone $($clone.repo)"; continue }
+        $code = if ($script:Live -or $script:Events) { Invoke-LiveNative 'git' @('clone', '--depth', '1', $clone.repo, $dir) } else { git clone --depth 1 $clone.repo $dir | Out-Host; $LASTEXITCODE }
+        if ($code -ne 0) { Warn (T 'could not clone {0}' @($clone.repo)); continue }
       }
     }
     if (-not $clone.Contains('marketplacePatch')) { Ok $clone.dir; continue }
@@ -1536,7 +1805,7 @@ function Install-Clones {
     $patched = Copy-Dict $current
     foreach ($key in @($clone.marketplacePatch.Keys)) { $patched[$key] = $clone.marketplacePatch[$key] }
     if (Same $current $patched) { Ok $clone.dir; continue }
-    Step "patch $($clone.dir)/.claude-plugin/marketplace.json"
+    Step (T 'patch {0}' @("$($clone.dir)/.claude-plugin/marketplace.json"))
     if (-not $DryRun) { Write-Json $file $patched }
   }
 }
@@ -1563,7 +1832,7 @@ function Install-Plugins {
       'url' { $source.url }
       default { $null }
     }
-    if ($null -eq $where) { Warn "marketplace '$name' has a source this script does not know: add it by hand"; continue }
+    if ($null -eq $where) { Warn (T "marketplace '{0}' has a source this script does not know: add it by hand" @($name)); continue }
     Invoke-Claude (@('plugin', 'marketplace', 'add', $where) + $scope)
   }
   foreach ($id in @($settings.enabledPlugins.Keys)) {
@@ -1605,20 +1874,24 @@ function Export-All {
       # Only float-ai's section goes back; the user's own text around it stays on this machine.
       $content = Get-SectionContent (Read-Text $source)
       if ($null -eq $content) { Warn "CLAUDE.md here has no float-ai section to take: the repository keeps its copy"; continue }
-      Step "take $relative"
+      # Gentle AI's rules come from its installer on every install: only float-ai's own go back.
+      $content = Remove-GentleAiRules $content
+      Step (T 'take {0}' @($relative))
       # The machine's response length is a personal choice: the repository keeps the default.
       Write-Text $target (Set-VerbosityBlock $content $Config.verbosity.default)
       continue
     }
-    Step "take $relative"
+    Step (T 'take {0}' @($relative))
     New-Item -ItemType Directory -Path (Split-Path -Parent $target) -Force | Out-Null
     Copy-Item -LiteralPath $source -Destination $target -Force
   }
   foreach ($relative in $repoFiles) {
     if ($machineFiles -contains $relative) { continue }
+    # A file outside every claudeFiles entry is not float-ai's to manage: it stays.
+    if (-not (Test-InClaudeFiles $relative)) { continue }
     # A file this machine did not select is not on it by choice: keep it in the repository.
     if (-not (Test-Excluded $relative) -and -not (Test-Selected $relative)) { continue }
-    Step "drop $relative (gone from this machine)"
+    Step (T 'drop {0} (gone from this machine)' @($relative))
     Remove-Item -LiteralPath (Join-Path $RepoClaude $relative) -Force
   }
   Get-ChildItem -LiteralPath $RepoClaude -Recurse -Directory | Sort-Object { $_.FullName.Length } -Descending |
@@ -1645,10 +1918,11 @@ function Export-All {
 
 # ------------------------------------------------------------------ catalog skills
 
-function Get-SkillState($Skill) {
-  $dir = Join-Path $ClaudeDir "skills/$($Skill.name)"
+# $Base: the skills folder it goes to, the Claude Code folder's unless given.
+function Get-SkillState($Skill, [string] $Base = (Join-Path $ClaudeDir 'skills')) {
+  $dir = Join-Path $Base $Skill.name
   if (-not (Test-Path -LiteralPath $dir)) { return 'missing' }
-  $marker = Read-Json (Join-Path $dir $SourceMarker)
+  $marker = Read-SourceMarker $dir
   if ($marker.Count -eq 0) { return 'untracked' }
   if ($marker['repo'] -ne $Skill.repo -or $marker['path'] -ne $Skill.path -or $marker['ref'] -ne $Skill.ref) { return 'outdated' }
   return 'ok'
@@ -1659,12 +1933,12 @@ $script:Checkouts = @{}
 function Get-Checkout([string] $Repo, [string] $Ref) {
   $key = "$Repo@$Ref"
   if ($script:Checkouts.ContainsKey($key)) { return $script:Checkouts[$key] }
-  $dir = Join-Path ([IO.Path]::GetTempPath()) "float-ai-$([guid]::NewGuid().ToString('N').Substring(0, 8))"
+  $dir = Join-Path ([IO.Path]::GetTempPath()) "float-$([guid]::NewGuid().ToString('N').Substring(0, 8))"
   # Under the live screen, git's lines go to its log instead of over the screen.
-  $git = { param([string[]] $Arguments) if ($script:Live) { Invoke-LiveNative 'git' $Arguments } else { git @Arguments | Out-Host; $LASTEXITCODE } }
-  if ((& $git -Arguments @('init', '-q', $dir)) -ne 0) { Warn "could not create $dir"; return $null }
-  if ((& $git -Arguments @('-C', $dir, 'fetch', '-q', '--depth', '1', $Repo, $Ref)) -ne 0) { Warn "could not fetch $Repo at $Ref"; return $null }
-  if ((& $git -Arguments @('-C', $dir, '-c', 'advice.detachedHead=false', 'checkout', '-q', 'FETCH_HEAD')) -ne 0) { Warn "could not check out $Repo at $Ref"; return $null }
+  $git = { param([string[]] $Arguments) if ($script:Live -or $script:Events) { Invoke-LiveNative 'git' $Arguments } else { git @Arguments | Out-Host; $LASTEXITCODE } }
+  if ((& $git -Arguments @('init', '-q', $dir)) -ne 0) { Warn (T 'could not create {0}' @($dir)); return $null }
+  if ((& $git -Arguments @('-C', $dir, 'fetch', '-q', '--depth', '1', $Repo, $Ref)) -ne 0) { Warn (T 'could not fetch {0} at {1}' @($Repo, $Ref)); return $null }
+  if ((& $git -Arguments @('-C', $dir, '-c', 'advice.detachedHead=false', 'checkout', '-q', 'FETCH_HEAD')) -ne 0) { Warn (T 'could not check out {0} at {1}' @($Repo, $Ref)); return $null }
   $script:Checkouts[$key] = $dir
   return $dir
 }
@@ -1685,14 +1959,19 @@ function Get-LatestRef([string] $Repo) {
   return $ref
 }
 
-function Install-Skill($Skill) {
-  $target = Join-Path $ClaudeDir "skills/$($Skill.name)"
-  Step "install skill $($Skill.name) from $($Skill.repo) at $($Skill.ref.Substring(0, 7))"
+# Into the skills folder $Base, the Claude Code folder's unless given; only that one is
+# recorded as installed (the install record describes the Claude Code folder).
+function Install-Skill($Skill, [string] $Base = '') {
+  $own = -not $Base
+  if ($own) { $Base = Join-Path $ClaudeDir 'skills' }
+  $target = Join-Path $Base $Skill.name
+  if ($own) { Step (T 'install skill {0} from {1} at {2}' @($Skill.name, $Skill.repo, $Skill.ref.Substring(0, 7))) }
+  else { Step (T 'install skill {0} from {1} at {2} into {3}' @($Skill.name, $Skill.repo, $Skill.ref.Substring(0, 7), (Format-Home $Base))) }
   if ($DryRun) { return }
   $checkout = Get-Checkout $Skill.repo $Skill.ref
   if ($null -eq $checkout) { return }
   $source = if ($Skill.path) { Join-Path $checkout $Skill.path } else { $checkout }
-  if (-not (Test-Path -LiteralPath (Join-Path $source 'SKILL.md'))) { Warn "no SKILL.md at $($Skill.path) in $($Skill.repo)"; return }
+  if (-not (Test-Path -LiteralPath (Join-Path $source 'SKILL.md'))) { Warn (T 'no SKILL.md at {0} in {1}' @($Skill.path, $Skill.repo)); return }
   if (Test-Path -LiteralPath $target) {
     # A copy already in the backups (an earlier replacement, or a run in the same second) keeps its place.
     $backup = (Get-BackupCopies (Get-BackupPath $target) -Folder).Next
@@ -1703,7 +1982,7 @@ function Install-Skill($Skill) {
   Get-ChildItem -LiteralPath $source -Force | Where-Object { $_.Name -ne '.git' } |
     Copy-Item -Destination $target -Recurse -Force
   Write-Marker $target $Skill
-  Add-InstalledRecord 'skills' $Skill.name
+  if ($own) { Add-InstalledRecord 'skills' $Skill.name }
 }
 
 function Install-Skills {
@@ -1713,12 +1992,1006 @@ function Install-Skills {
     if (-not (Test-SkillWanted $skill)) { continue }
     if ((Get-SkillState $skill) -eq 'ok') {
       $dir = Join-Path $ClaudeDir "skills/$($skill.name)"
-      $marker = Read-Json (Join-Path $dir $SourceMarker)
+      $marker = Read-SourceMarker $dir
       if ($marker['workspace'] -ne $Root.Replace('\', '/') -and -not $DryRun) { Write-Marker $dir $skill }
       Ok $skill.name
       continue
     }
     Install-Skill $skill
+  }
+}
+
+# ------------------------------------------------------------------ Gentle Shell
+# Gentle Shell's own version of some skills and of the workflow and Judgment Day agents
+# (manifest/gentle.json) comes from its gentle-pi package (Get-GentlePackage) into the Claude
+# Code folder, so Claude Code runs the same ones; the catalog skills and the MCP servers go to
+# Gentle Shell's agent folder (FLOAT_GENTLE_DIR) too, when it is given.
+
+function Test-GentlePackage { return [bool] (Get-GentlePackage) -and (Test-Path -LiteralPath (Join-Path (Get-GentlePackage) 'package.json')) }
+
+# Gentle AI ships its own Claude Code edition: the rules of CLAUDE.md, skills, agents and
+# hooks, its receipt-driven review among them. Install runs its installer, gentle-ai, into a
+# staging folder with a HOME of its own, never into the Claude Code folder, and takes from
+# there Gentle AI's part of CLAUDE.md, the installer's skills and agents, and its hooks but
+# the telemetry ones; float-ai's own rules and files go on top. The run sends no telemetry
+# (DO_NOT_TRACK) and does not update itself. Only for the whole machine, not a project.
+
+# The gentle-ai installer: FLOAT_GENTLE_AI, else the newest one in the gentle-pi package
+# (.gentle-ai/v<version>/), else a gentle-ai on PATH; $null when there is none.
+function Find-GentleAi {
+  if ($env:FLOAT_GENTLE_AI) { return $(if (Test-Path -LiteralPath $env:FLOAT_GENTLE_AI -PathType Leaf) { $env:FLOAT_GENTLE_AI }) }
+  if (Test-GentlePackage) {
+    $base = Join-Path (Get-GentlePackage) '.gentle-ai'
+    $name = if ($IsWindows) { 'gentle-ai.exe' } else { 'gentle-ai' }
+    $found = @(if (Test-Path -LiteralPath $base -PathType Container) {
+        Get-ChildItem -LiteralPath $base -Directory | ForEach-Object {
+          $number = [regex]::Match($_.Name, '^v(\d+(?:\.\d+){1,3})$').Groups[1].Value
+          $path = Join-Path $_.FullName $name
+          if ($number -and (Test-Path -LiteralPath $path -PathType Leaf)) { [pscustomobject]@{ Version = [version] $number; Path = $path } }
+        } | Sort-Object Version -Descending
+      })
+    if ($found.Count -gt 0) { return $found[0].Path }
+  }
+  $onPath = Get-Command 'gentle-ai' -CommandType Application, ExternalScript -ErrorAction SilentlyContinue | Select-Object -First 1
+  if ($onPath) { return $onPath.Source }
+  return $null
+}
+
+# One line on how to get Gentle Shell, said when neither its package nor Gentle AI's installer
+# is found (Test-GentleNone).
+$GentleHint = "Gentle Shell (npm package gentle-pi) was not found, so Gentle AI's review, Judgment Day and agents are not installed: get it with npm install -g gentle-pi"
+function Test-GentleNone { return -not (Get-GentlePackage) -and -not (Find-GentleAi) }
+
+# The persona Gentle AI's installer gets for this machine's.
+function Get-GentleAiPersona { return $(if ((Get-Persona) -eq 'gentleman') { 'gentleman' } else { 'neutral' }) }
+
+# How long the installer may run before it is stopped: FLOAT_GENTLE_AI_TIMEOUT seconds, else 120.
+$GentleAiTimeout = if ("$env:FLOAT_GENTLE_AI_TIMEOUT" -match '^\d{1,6}$' -and [int] $env:FLOAT_GENTLE_AI_TIMEOUT -gt 0) { [int] $env:FLOAT_GENTLE_AI_TIMEOUT } else { 120 }
+
+# The Claude Code folder Gentle AI's installer wrote in its staging folder; $null when it is not
+# wanted here, not found, failed, did not finish in time, or its staging folder or output
+# could not be used (Warning says why). A run stands for what decided it (the scope, the
+# workflow choice, the installer and the persona): when one of those changes, as after the
+# menu's setup, the old staging folder goes and the installer runs again.
+$script:GentleAiRun = $null
+function Get-GentleAiOutput {
+  $wanted = -not $script:ProjectDir -and (Test-Chosen 'components' 'workflow')
+  $bin = if ($wanted) { Find-GentleAi } else { $null }
+  $persona = Get-GentleAiPersona
+  $key = "$wanted|$($script:ProjectDir)|$bin|$persona"
+  if ($null -ne $script:GentleAiRun -and $script:GentleAiRun.Key -ceq $key) { return $script:GentleAiRun.Dir }
+  Remove-GentleAiStage
+  $script:GentleAiRun = [pscustomobject]@{ Key = $key; Dir = $null; Stage = $null; Hooks = [ordered]@{}; Warning = $null; Bin = $null }
+  if (-not $wanted) { return $null }
+  if (-not $bin) {
+    $script:GentleAiRun.Warning = if (-not (Get-GentlePackage)) { T $GentleHint }
+      else { T "Gentle AI's installer (gentle-ai) was not found in Gentle Shell's package or on PATH: CLAUDE.md gets only float-ai's rules, and Gentle AI's review, skills and agents are not installed" }
+    return $null
+  }
+  $bin = $ExecutionContext.SessionState.Path.GetUnresolvedProviderPathFromPSPath($bin)
+  try {
+    # A new folder for each run, under a name no one can guess before it is made.
+    $stage = Join-Path ([IO.Path]::GetTempPath()) "float-gentle-ai-$(New-Guid)"
+    $script:GentleAiRun.Stage = $stage
+    New-Item -ItemType Directory -Path $stage | Out-Null
+    $vars = [ordered]@{
+      HOME = $stage
+      USERPROFILE = $stage
+      CLAUDE_CONFIG_DIR = Join-Path $stage '.claude'
+      GENTLE_AI_HOME = Join-Path $stage 'state'
+      GENTLE_AI_PI_CONFIG_DIR = Join-Path $stage 'pi'
+      GENTLE_PI_CONFIG_HOME = Join-Path $stage 'pi'
+      DO_NOT_TRACK = '1'
+      GENTLE_AI_NO_SELF_UPDATE = '1'
+    }
+    $components = if ($GentleInstaller.Contains('components')) { [string] $GentleInstaller['components'] } else { 'persona,skills' }
+    $arguments = @('install', '--agent', 'claude-code', '--components', $components, '--persona', $persona)
+    $result = Invoke-GentleAi $bin $arguments $vars
+    if ($result.TimedOut) {
+      $script:GentleAiRun.Warning = T "Gentle AI's installer {0} did not finish in {1} s and was stopped: CLAUDE.md gets only float-ai's rules, and Gentle AI's review, skills and agents are not installed" @((Format-Home $bin), $GentleAiTimeout)
+      return $null
+    }
+    $dir = Join-Path $stage '.claude'
+    if ($result.Code -ne 0 -or -not (Test-Path -LiteralPath (Join-Path $dir 'CLAUDE.md') -PathType Leaf)) {
+      $last = @($result.Output | Where-Object { $_.Trim() -ne '' } | Select-Object -Last 1)
+      $script:GentleAiRun.Warning = T "Gentle AI's installer {0} failed (exit {1}: {2}): CLAUDE.md gets only float-ai's rules, and Gentle AI's review, skills and agents are not installed" @((Format-Home $bin), $result.Code, "$last".Trim())
+      return $null
+    }
+    $script:GentleAiRun.Hooks = Read-GentleAiHooks $dir (Get-GentleAiHookTarget $bin)
+    $script:GentleAiRun.Bin = $bin
+    $script:GentleAiRun.Dir = $dir
+    return $dir
+  }
+  catch {
+    $script:GentleAiRun.Hooks = [ordered]@{}
+    $script:GentleAiRun.Warning = T "Gentle AI's installer {0} could not be used ({1}): CLAUDE.md gets only float-ai's rules, and Gentle AI's review, skills and agents are not installed" @((Format-Home $bin), $_.Exception.Message)
+    return $null
+  }
+}
+
+# Runs Gentle AI's installer $Bin with $Arguments and the variables $Vars on top of this
+# process's, its input empty, for at most $GentleAiTimeout seconds (then it is stopped, with
+# the programs it started). Code, Output (its lines) and TimedOut. A .ps1 runs under this
+# PowerShell. A program that cannot start gives Code -1 and the reason as Output.
+function Invoke-GentleAi([string] $Bin, [string[]] $Arguments, $Vars) {
+  $info = [Diagnostics.ProcessStartInfo]::new()
+  if ($Bin -match '\.ps1$') {
+    $info.FileName = [Environment]::ProcessPath
+    foreach ($argument in @('-NoProfile', '-NonInteractive', '-File', $Bin)) { $info.ArgumentList.Add($argument) }
+  } else { $info.FileName = $Bin }
+  foreach ($argument in $Arguments) { $info.ArgumentList.Add($argument) }
+  foreach ($key in @($Vars.Keys)) { $info.Environment[$key] = [string] $Vars[$key] }
+  $info.UseShellExecute = $false
+  $info.CreateNoWindow = $true
+  $info.RedirectStandardInput = $true
+  $info.RedirectStandardOutput = $true
+  $info.RedirectStandardError = $true
+  $info.StandardOutputEncoding = [Text.UTF8Encoding]::new($false)
+  $info.StandardErrorEncoding = [Text.UTF8Encoding]::new($false)
+  try { $process = [Diagnostics.Process]::Start($info) }
+  catch { return [pscustomobject]@{ Code = -1; Output = @($_.Exception.Message); TimedOut = $false } }
+  try {
+    $process.StandardInput.Close()
+    $stdout = $process.StandardOutput.ReadToEndAsync()
+    $stderr = $process.StandardError.ReadToEndAsync()
+    if (-not $process.WaitForExit($GentleAiTimeout * 1000)) {
+      try { $process.Kill($true) } catch { }
+      return [pscustomobject]@{ Code = -1; Output = @(); TimedOut = $true }
+    }
+    $process.WaitForExit()
+    $text = $stdout.GetAwaiter().GetResult() + "`n" + $stderr.GetAwaiter().GetResult()
+    return [pscustomobject]@{ Code = $process.ExitCode; Output = @($text -split '\r?\n'); TimedOut = $false }
+  }
+  finally { $process.Dispose() }
+}
+
+# Removes the staging folder of the last run, if any.
+function Remove-GentleAiStage {
+  if ($null -ne $script:GentleAiRun -and $script:GentleAiRun.Stage) { Remove-Item -LiteralPath $script:GentleAiRun.Stage -Recurse -Force -ErrorAction SilentlyContinue }
+}
+
+# Says why Gentle AI's part was left out, once a run tried its installer.
+function Show-GentleAiWarning {
+  [void] (Get-GentleAiOutput)
+  if ($script:GentleAiRun.Warning) { Warn $script:GentleAiRun.Warning }
+}
+
+# Without the package: the one line on how to get Gentle Shell when Gentle AI's installer is
+# not found either (it says what Gentle AI's warning would), else that warning.
+function Show-GentleMissing {
+  if (Test-GentleNone) { Warn (T $GentleHint); return }
+  Show-GentleAiWarning
+}
+
+# Whether the installer's run has something to say (Show-GentleAiWarning).
+function Test-GentleAiWarning {
+  [void] (Get-GentleAiOutput)
+  return [bool] $script:GentleAiRun.Warning
+}
+
+# Gentle AI's rules, as its installer wrote CLAUDE.md (line endings LF), or $null.
+function Get-GentleAiClaudeMd {
+  $dir = Get-GentleAiOutput
+  if (-not $dir) { return $null }
+  return ((Read-Text (Join-Path $dir 'CLAUDE.md')) -replace "\r\n", "`n").Trim()
+}
+
+# The hooks Gentle AI's installer wrote (event -> groups), without its telemetry ones; read
+# when it ran (Read-GentleAiHooks).
+function Get-GentleAiHooks {
+  if (-not (Get-GentleAiOutput)) { return [ordered]@{} }
+  return $script:GentleAiRun.Hooks
+}
+
+# Where install keeps a copy of the gentle-ai that ran $Bin, for Gentle AI's hooks to call:
+# <Claude Code folder>/float-ai/bin/gentle-ai, with $Bin's extension, lowercased, when it is only
+# letters and digits (.exe, .cmd, .ps1 and so on; Windows runs a program by it), else none (a
+# release name such as gentle-ai_1.2.3_linux_amd64). Gentle Shell replaces its
+# package's .gentle-ai/v<version>/ folder when it updates, and hooks that named the program
+# there would fail until the next install.
+function Get-GentleAiCopyPath([string] $Bin) {
+  $extension = [IO.Path]::GetExtension($Bin)
+  $name = 'gentle-ai' + $(if ($extension -match '^\.[A-Za-z0-9]+$') { $extension.ToLowerInvariant() } else { '' })
+  return [IO.Path]::GetFullPath((Join-Path $ClaudeDir 'float-ai' 'bin' $name))
+}
+
+# Whether $Bin is a gentle-ai the user installed, found on the PATH (Find-GentleAi's last
+# resort). It is called where it is, never copied: it may be a package manager's launcher,
+# which finds the real program through the files beside it.
+function Test-GentleAiOnPath([string] $Bin) {
+  if ($env:FLOAT_GENTLE_AI) { return $false }
+  $onPath = Get-Command 'gentle-ai' -CommandType Application, ExternalScript -ErrorAction SilentlyContinue | Select-Object -First 1
+  if (-not $onPath) { return $false }
+  $comparison = if ($IsWindows) { [StringComparison]::OrdinalIgnoreCase } else { [StringComparison]::Ordinal }
+  return [string]::Equals([IO.Path]::GetFullPath($onPath.Source), [IO.Path]::GetFullPath($Bin), $comparison)
+}
+
+# The program Gentle AI's hooks call for the installer $Bin: install's copy (Get-GentleAiCopyPath),
+# or $Bin itself while there is no copy and the last install recorded that its hooks call $Bin
+# (it could not write the copy; Get-GentleAiRecordedPrograms). A copy that went missing after
+# install wrote it stays the target: doctor names it, and the next install writes it again.
+function Get-GentleAiHookTarget([string] $Bin) {
+  if (Test-GentleAiOnPath $Bin) { return $Bin }
+  $copy = Get-GentleAiCopyPath $Bin
+  if (Test-Path -LiteralPath $copy -PathType Leaf) { return $copy }
+  $comparison = if ($IsWindows) { [StringComparison]::OrdinalIgnoreCase } else { [StringComparison]::Ordinal }
+  try { $full = [IO.Path]::GetFullPath($Bin) } catch { return $copy }
+  foreach ($program in @(Get-GentleAiRecordedPrograms)) {
+    try { if ([string]::Equals([IO.Path]::GetFullPath($program), $full, $comparison)) { return $Bin } } catch { }
+  }
+  return $copy
+}
+
+# Copies the program $Bin to $Copy whole: to a temporary file beside it, then renamed over it,
+# so nobody runs half a copy. Executable on Linux and macOS. Throws when it cannot be written.
+function Copy-Program([string] $Bin, [string] $Copy) {
+  $temp = $null
+  try {
+    New-Item -ItemType Directory -Path (Split-Path -Parent $copy) -Force | Out-Null
+    $temp = Join-Path (Split-Path -Parent $copy) ('.gentle-ai-' + [guid]::NewGuid().ToString('N') + '.tmp')
+    Copy-Item -LiteralPath $bin -Destination $temp
+    if ($IsWindows) {
+      # Read-only (copied from the installer, or set by hand) would block this and every later update.
+      [IO.File]::SetAttributes($temp, [IO.File]::GetAttributes($temp) -band -bnot [IO.FileAttributes]::ReadOnly)
+      if (Test-Path -LiteralPath $copy -PathType Leaf) { [IO.File]::SetAttributes($copy, [IO.File]::GetAttributes($copy) -band -bnot [IO.FileAttributes]::ReadOnly) }
+    }
+    if (-not $IsWindows) { [IO.File]::SetUnixFileMode($temp, [IO.File]::GetUnixFileMode($bin) -bor [IO.UnixFileMode] 'UserRead, UserWrite, UserExecute') }
+    [IO.File]::Move($temp, $copy, $true)
+  }
+  finally {
+    if ($temp -and (Test-Path -LiteralPath $temp)) { Remove-Item -LiteralPath $temp -Force -ErrorAction SilentlyContinue }
+  }
+}
+
+function Test-SameProgram([string] $A, [string] $B) {
+  return (Test-Path -LiteralPath $A -PathType Leaf) -and (Get-Item -LiteralPath $A).Length -eq (Get-Item -LiteralPath $B).Length -and (Get-Hash $A) -eq (Get-Hash $B)
+}
+
+# The gentle-ai command, next to float-ai's (Get-LinkTarget): Gentle AI's rules and /rdd call it
+# by name, so without it on the PATH its review never starts. A gentle-ai of the user's own,
+# elsewhere on the PATH or in that folder, is left alone: install writes over only the very
+# file it wrote, whose SHA-256 it recorded (installed.gentleAiCommand), and names any other.
+function Install-GentleAiCommand {
+  if ($script:ProjectDir -or -not (Get-GentleAiOutput)) { return }
+  $bin = $script:GentleAiRun.Bin
+  if (Test-GentleAiOnPath $bin) { return }
+  $file = Join-Path (Get-LinkTarget).Bin (Split-Path -Leaf (Get-GentleAiCopyPath $bin))
+  if (Test-SameProgram $file $bin) { return }
+  if (Test-Path -LiteralPath $file -PathType Leaf) {
+    if (@(Get-InstalledRecord 'gentleAiCommand') -notcontains (Get-Hash $file)) {
+      Note (T '{0} is not the one float-ai wrote, so it stays as it is: delete it and install again to have float-ai keep it up to date' @(Format-Home $file))
+      return
+    }
+  }
+  elseif (Get-Command 'gentle-ai' -CommandType Application, ExternalScript -ErrorAction SilentlyContinue) { return }
+  Step (T 'add the gentle-ai command: {0}' @(Format-Home $file))
+  if ($DryRun) { return }
+  try {
+    Copy-Program $bin $file
+    Write-InstalledRecord 'gentleAiCommand' @(Get-Hash $file)
+  }
+  catch { Warn (T 'could not write the gentle-ai command {0}: {1}' @((Format-Home $file), $_.Exception.Message)) }
+}
+
+# Install's copy of the gentle-ai that ran (Get-GentleAiCopyPath), written only when its size
+# or SHA-256 differ from the installer's, executable on Linux and macOS, and written whole: to a
+# temporary file beside it, then renamed over it, so a hook never runs half a copy. A copy that
+# cannot be written (Windows keeps a running program locked) is named: the hooks keep an older
+# copy, or, with none there, call the installer itself until a later install writes one. The
+# hooks name the copy whenever it is there or written, and on -DryRun, as a real install would.
+function Install-GentleAiCopy {
+  if (-not (Get-GentleAiOutput)) { return }
+  $bin = $script:GentleAiRun.Bin
+  if (Test-GentleAiOnPath $bin) { $script:GentleAiRun.Hooks = Read-GentleAiHooks $script:GentleAiRun.Dir $bin; return }
+  $copy = Get-GentleAiCopyPath $bin
+  if (Test-SameProgram $copy $bin) {
+    $script:GentleAiRun.Hooks = Read-GentleAiHooks $script:GentleAiRun.Dir $copy
+    return
+  }
+  Step (T 'copy {0} to {1}' @((Format-Home $bin), (Format-Home $copy)))
+  if ($DryRun) { $script:GentleAiRun.Hooks = Read-GentleAiHooks $script:GentleAiRun.Dir $copy; return }
+  try {
+    Copy-Program $bin $copy
+    $script:GentleAiRun.Hooks = Read-GentleAiHooks $script:GentleAiRun.Dir $copy
+  }
+  catch {
+    if (Test-Path -LiteralPath $copy -PathType Leaf) {
+      $script:GentleAiRun.Hooks = Read-GentleAiHooks $script:GentleAiRun.Dir $copy
+      Warn (T 'could not copy {0} to {1} ({2}): Gentle AI''s hooks keep the copy that is there' @((Format-Home $bin), (Format-Home $copy), $_.Exception.Message))
+      return
+    }
+    # No copy to call: the hooks name the installer that ran.
+    $script:GentleAiRun.Hooks = Read-GentleAiHooks $script:GentleAiRun.Dir $bin
+    Warn (T 'could not copy {0} to {1} ({2}): Gentle AI''s hooks run {0} until a copy can be written' @((Format-Home $bin), (Format-Home $copy), $_.Exception.Message))
+  }
+}
+
+# The hooks in the settings.json Gentle AI's installer wrote in $Dir, without its telemetry
+# ones, each that runs gentle-ai calling $Bin (install's copy of the installer that ran,
+# Get-GentleAiCopyPath, or the installer itself when that copy cannot be written) by its quoted
+# full path: a Claude Code session may not have gentle-ai on its PATH. Throws when the file is not what Claude Code
+# reads (Get-GentleAiOutput says so).
+function Read-GentleAiHooks([string] $Dir, [string] $Bin) {
+  $out = [ordered]@{}
+  $path = Join-Path $Dir 'settings.json'
+  if (-not (Test-Path -LiteralPath $path -PathType Leaf)) { return $out }
+  try { $settings = Read-Json $path } catch { throw "settings.json is not valid JSON: $($_.Exception.Message)" }
+  if ($settings -isnot [System.Collections.IDictionary] -or -not $settings.Contains('hooks')) { return $out }
+  if ($settings['hooks'] -isnot [System.Collections.IDictionary]) { throw 'settings.json: hooks is not an object' }
+  $quoted = '"' + $Bin + '"'
+  foreach ($event in @($settings['hooks'].Keys)) {
+    $groups = [System.Collections.Generic.List[object]]::new()
+    foreach ($group in @($settings['hooks'][$event])) {
+      if ($group -isnot [System.Collections.IDictionary]) { throw "settings.json: a $event hook group is not an object" }
+      # A group without hooks runs nothing: it is left out.
+      $kept = @(foreach ($hook in @(@($group['hooks']) | Where-Object { $null -ne $_ })) {
+          if ($hook -isnot [System.Collections.IDictionary]) { throw "settings.json: a $event hook is not an object" }
+          $command = [string] $hook['command']
+          if ($command -match '\bgentle-ai(\.exe)?"?\s+telemetry\b') { continue }
+          $copy = Copy-Dict $hook
+          if ($hook.Contains('command')) { $copy['command'] = [regex]::Replace($command, '^\s*(?:"[^"]*gentle-ai(?:\.exe)?"|[^\s"]*gentle-ai(?:\.exe)?)(?=\s|$)', { param($m) $quoted }) }
+          $copy
+        })
+      if ($kept.Count -eq 0) { continue }
+      $copy = Copy-Dict $group
+      $copy['hooks'] = $kept
+      $groups.Add($copy)
+    }
+    if ($groups.Count -gt 0) { $out[$event] = $groups.ToArray() }
+  }
+  return $out
+}
+
+# A hook command that runs Gentle AI's program: by a quoted path ending in gentle-ai, with or
+# without an extension, in any case (install's copy, Get-GentleAiCopyPath, among them), or as a
+# bare gentle-ai.
+$GentleAiCommand = '^\s*(?:"(?<path>(?:[^"]*[\\/])?(?i:gentle-ai)(?:\.[A-Za-z0-9]+)?)"|gentle-ai(?:\.exe)?)(?=\s|$)'
+
+# The full path of the program a hook command runs when it is one of Gentle AI's that name this
+# machine's path to it: a quoted full path ending in gentle-ai ($GentleAiCommand), or, whatever
+# its name (the hooks call the installer while install's copy cannot be written), the quoted
+# path of a program the last install recorded (Get-GentleAiRecordedPrograms) or of the installer
+# Find-GentleAi names now. $null for any other command, a bare gentle-ai among them (the user's own).
+function Get-GentleAiHookProgram([string] $Command) {
+  $match = [regex]::Match($Command, $GentleAiCommand)
+  if ($match.Success -and $match.Groups['path'].Success -and [IO.Path]::IsPathRooted($match.Groups['path'].Value)) { return $match.Groups['path'].Value }
+  $quoted = [regex]::Match($Command, '^\s*"(?<path>[^"]+)"(?=\s|$)')
+  if (-not $quoted.Success -or -not [IO.Path]::IsPathRooted($quoted.Groups['path'].Value)) { return $null }
+  try { $path = [IO.Path]::GetFullPath($quoted.Groups['path'].Value) } catch { return $null }
+  $comparison = if ($IsWindows) { [StringComparison]::OrdinalIgnoreCase } else { [StringComparison]::Ordinal }
+  foreach ($program in @(Get-GentleAiRecordedPrograms)) {
+    try { $recorded = [IO.Path]::GetFullPath($program) } catch { continue }
+    if ([IO.Path]::IsPathRooted($program) -and [string]::Equals($path, $recorded, $comparison)) { return $quoted.Groups['path'].Value }
+  }
+  $bin = Find-GentleAi
+  if (-not $bin) { return $null }
+  try { $bin = [IO.Path]::GetFullPath($ExecutionContext.SessionState.Path.GetUnresolvedProviderPathFromPSPath($bin)) }
+  catch { return $null }
+  if ([string]::Equals($path, $bin, $comparison)) { return $quoted.Groups['path'].Value }
+  return $null
+}
+
+# The full paths of the programs Gentle AI's hooks call, as the last whole-machine install
+# recorded them in this machine's float.local.json (installed.gentleAiPrograms; Save-GentleAiHookPrograms):
+# export and doctor know those hooks by them, also when Find-GentleAi names another installer or none.
+function Get-GentleAiRecordedPrograms {
+  $local = if ($LocalPath -eq $GlobalLocalPath) { $script:Local } else { Read-Local $GlobalLocalPath }
+  if (-not $local.Contains('installed') -or $local['installed'] -isnot [System.Collections.IDictionary] -or -not $local['installed'].Contains('gentleAiPrograms')) { return @() }
+  return @($local['installed']['gentleAiPrograms'] | Where-Object { $_ -is [string] })
+}
+
+# Install's record of the programs Gentle AI's hooks it wrote call (install's copy, or the
+# installer itself while no copy can be written), replaced each whole-machine install: one whose
+# Gentle AI run gave no hooks clears it.
+function Save-GentleAiHookPrograms {
+  if ($DryRun -or $script:ProjectDir) { return }
+  $programs = @(Get-GentleAiHookPrograms (Get-GentleAiHooks))
+  if ($programs.Count -eq 0 -and -not (Test-InstalledRecord 'gentleAiPrograms')) { return }
+  Write-InstalledRecord 'gentleAiPrograms' $programs
+}
+
+# The hook commands of a settings value's hooks (event -> groups -> hooks), whatever their shape.
+function Get-HookCommands($Hooks) {
+  if ($Hooks -isnot [System.Collections.IDictionary]) { return @() }
+  return @(foreach ($event in @($Hooks.Keys)) {
+      foreach ($group in @($Hooks[$event])) {
+        if ($group -isnot [System.Collections.IDictionary]) { continue }
+        foreach ($hook in @($group['hooks'])) { if ($hook -is [System.Collections.IDictionary] -and $hook.Contains('command')) { [string] $hook['command'] } }
+      }
+    })
+}
+
+# The full paths of the programs Gentle AI's hooks in $Hooks run, each once.
+function Get-GentleAiHookPrograms($Hooks) {
+  $out = [System.Collections.Generic.List[string]]::new()
+  foreach ($command in (Get-HookCommands $Hooks)) {
+    $path = Get-GentleAiHookProgram $command
+    if ($path -and -not $out.Contains($path)) { $out.Add($path) }
+  }
+  return , $out.ToArray()
+}
+
+# Whether a hook command runs Gentle AI's program by a full path on this machine
+# (Get-GentleAiHookProgram), as install writes Gentle AI's hooks.
+function Test-GentleAiPathCommand([string] $Command) {
+  return [bool] (Get-GentleAiHookProgram $Command)
+}
+
+# $Hooks without the hooks that run Gentle AI's program by this machine's full path to it
+# (Test-GentleAiPathCommand), and without the groups and events left with none: what the
+# repository may keep of this machine's hooks. A hook that calls gentle-ai by name is the
+# user's own, and stays.
+function Remove-GentleAiHooks($Hooks) {
+  if ($Hooks -isnot [System.Collections.IDictionary]) { return $Hooks }
+  $out = [ordered]@{}
+  foreach ($event in @($Hooks.Keys)) {
+    $groups = [System.Collections.Generic.List[object]]::new()
+    foreach ($group in @($Hooks[$event])) {
+      if ($group -isnot [System.Collections.IDictionary] -or -not $group.Contains('hooks')) { $groups.Add($group); continue }
+      $all = @(@($group['hooks']) | Where-Object { $null -ne $_ })
+      $kept = @($all | Where-Object { -not ($_ -is [System.Collections.IDictionary] -and (Test-GentleAiPathCommand ([string] $_['command']))) })
+      if ($kept.Count -eq $all.Count) { $groups.Add($group); continue }
+      if ($kept.Count -eq 0) { continue }
+      $copy = Copy-Dict $group
+      $copy['hooks'] = $kept
+      $groups.Add($copy)
+    }
+    if ($groups.Count -gt 0) { $out[$event] = $groups.ToArray() }
+  }
+  return $out
+}
+
+# What a hook command runs after its program (quoted or not), trimmed.
+function Get-HookArguments([string] $Command) {
+  return [regex]::Match($Command, '^\s*(?:"[^"]*"|\S+)(?<rest>.*)$').Groups['rest'].Value.Trim()
+}
+
+# $Hooks without the hooks that call gentle-ai by name to run what one of Gentle AI's own hooks
+# in $Gentle (by its path) already runs for the same event, and without the groups and events
+# left with none: both would run, twice each time.
+function Remove-GentleAiDuplicates($Hooks, $Gentle) {
+  $out = [ordered]@{}
+  foreach ($event in @($Hooks.Keys)) {
+    $runs = @(if ($Gentle.Contains($event)) { Get-HookCommands ([ordered]@{ $event = $Gentle[$event] }) | ForEach-Object { Get-HookArguments $_ } })
+    if ($runs.Count -eq 0) { $out[$event] = $Hooks[$event]; continue }
+    $groups = [System.Collections.Generic.List[object]]::new()
+    foreach ($group in @($Hooks[$event])) {
+      if ($group -isnot [System.Collections.IDictionary] -or -not $group.Contains('hooks')) { $groups.Add($group); continue }
+      $all = @(@($group['hooks']) | Where-Object { $null -ne $_ })
+      $kept = @($all | Where-Object { -not ($_ -is [System.Collections.IDictionary] -and [string] $_['command'] -match '^\s*gentle-ai(?:\.exe)?(?=\s|$)' -and $runs -contains (Get-HookArguments ([string] $_['command']))) })
+      if ($kept.Count -eq $all.Count) { $groups.Add($group); continue }
+      if ($kept.Count -eq 0) { continue }
+      $copy = Copy-Dict $group
+      $copy['hooks'] = $kept
+      $groups.Add($copy)
+    }
+    if ($groups.Count -gt 0) { $out[$event] = $groups.ToArray() }
+  }
+  return $out
+}
+
+# $Hooks with the groups of $More added, each event's after its own; a group whose commands
+# $Hooks already runs for that event is left out.
+function Join-Hooks($Hooks, $More) {
+  $out = [ordered]@{}
+  foreach ($event in @($Hooks.Keys)) { $out[$event] = @($Hooks[$event]) }
+  foreach ($event in @($More.Keys)) {
+    $groups = [System.Collections.Generic.List[object]]::new()
+    if ($out.Contains($event)) { foreach ($group in $out[$event]) { $groups.Add($group) } }
+    $have = @($groups | ForEach-Object { @($_['hooks']) } | ForEach-Object { [string] $_['command'] })
+    foreach ($group in $More[$event]) {
+      if (@($group['hooks'] | Where-Object { $have -notcontains [string] $_['command'] }).Count -eq 0) { continue }
+      $groups.Add($group)
+    }
+    $out[$event] = $groups.ToArray()
+  }
+  return $out
+}
+
+# The folder Gentle AI's installer wrote for skill $Name, or $null.
+function Get-GentleAiSkillDir([string] $Name) {
+  $dir = Get-GentleAiOutput
+  if (-not $dir) { return $null }
+  $skill = Join-Path $dir "skills/$Name"
+  if ($Name -eq '_shared') { return $(if (Test-Path -LiteralPath $skill -PathType Container) { $skill }) }
+  return $(if (Test-Path -LiteralPath (Join-Path $skill 'SKILL.md') -PathType Leaf) { $skill })
+}
+
+# The files of a folder (relative path -> bytes), junk left out.
+function Get-FolderFiles([string] $Source) {
+  $files = [ordered]@{}
+  foreach ($file in Get-ChildItem -LiteralPath $Source -Recurse -File -Force | Sort-Object FullName) {
+    $relative = [IO.Path]::GetRelativePath($Source, $file.FullName).Replace('\', '/')
+    if (Test-JunkPath $relative) { continue }
+    $files[$relative] = [IO.File]::ReadAllBytes($file.FullName)
+  }
+  return $files
+}
+
+# Gentle AI's agent $Name as its installer wrote it, with this machine's model, or $null.
+function Get-GentleAiAgent([string] $Name) {
+  $dir = Get-GentleAiOutput
+  if (-not $dir) { return $null }
+  $path = Join-Path $dir "agents/$Name.md"
+  if (-not (Test-Path -LiteralPath $path -PathType Leaf)) { return $null }
+  $text = (Read-Text $path) -replace "\r\n", "`n"
+  $models = Get-WantedModels
+  if ($models.Contains($Name) -and (Test-ModelChoice $Name $models[$Name])) { $text = Format-AgentFrontmatter $text $models[$Name].model (Get-Effort $models[$Name]) }
+  return $text
+}
+
+# $Text with its frontmatter's name set to $Name: Gentle Shell calls its skills
+# gentle-ai-<name>, and in the Claude Code folder each keeps the name of its folder.
+function Set-SkillName([string] $Text, [string] $Name) {
+  $match = [regex]::Match($Text, $FrontmatterPattern)
+  if (-not $match.Success) { return $Text }
+  $front = $match.Groups[1]
+  $renamed = [regex]::Replace($front.Value, '(?m)^name:[^\r\n]*', "name: $Name")
+  return $Text.Substring(0, $front.Index) + $renamed + $Text.Substring($front.Index + $front.Length)
+}
+
+# $Text with Gentle Shell's names of the copied skills (gentle-ai-<name>) replaced by the
+# names they get in the Claude Code folder, so a skill that sends to another still finds it.
+function Set-GentleSkillNames([string] $Text) {
+  foreach ($name in $GentleSkills) { $Text = [regex]::Replace($Text, "\bgentle-ai-$([regex]::Escape($name))\b", $name) }
+  return $Text
+}
+
+# $Text with the replacements of $Map (Gentle Shell's text -> Claude Code's, from
+# manifest/gentle.json), the longest first so a sentence goes before the names in it.
+function Set-GentleText([string] $Text, $Map) {
+  foreach ($from in @($Map.Keys | Sort-Object { $_.Length } -Descending)) { $Text = $Text.Replace($from, [string] $Map[$from]) }
+  return $Text
+}
+
+# The files Gentle Shell's skill $Name should have in a skills folder (relative path ->
+# bytes), or $null when the package has no such skill. Its Markdown files name the copied
+# skills as the Claude Code folder does.
+function Get-GentleSkillFiles([string] $Name) {
+  # Gentle AI's installer writes its skills for Claude Code already: they are taken as they are.
+  $installed = Get-GentleAiSkillDir $Name
+  if ($installed) { return Get-FolderFiles $installed }
+  if ($GentleInstallerSkills -contains $Name -and $GentleManifest['skills'] -notcontains $Name) { return $null }
+  if (-not (Test-GentlePackage)) { return $null }
+  $source = Join-Path (Get-GentlePackage) "skills/$Name"
+  if (-not (Test-Path -LiteralPath (Join-Path $source 'SKILL.md') -PathType Leaf)) { return $null }
+  $files = [ordered]@{}
+  $utf8 = [Text.UTF8Encoding]::new($false)
+  foreach ($file in Get-ChildItem -LiteralPath $source -Recurse -File -Force | Sort-Object FullName) {
+    $relative = [IO.Path]::GetRelativePath($source, $file.FullName).Replace('\', '/')
+    if (Test-JunkPath $relative) { continue }
+    # Assigned inside each branch: an if used as a value would unroll the bytes, and an empty file would become $null.
+    if ($relative -eq 'SKILL.md') { $bytes = $utf8.GetBytes((Set-GentleSkillNames (Set-SkillName (Read-Text $file.FullName) $Name))) }
+    elseif ($relative.EndsWith('.md')) { $bytes = $utf8.GetBytes((Set-GentleSkillNames (Read-Text $file.FullName))) }
+    else { $bytes = [IO.File]::ReadAllBytes($file.FullName) }
+    $files[$relative] = $bytes
+  }
+  return $files
+}
+
+# Whether the relative path $Relative is one no skill ships (manifest excludeSegments,
+# such as .DS_Store or node_modules).
+function Test-JunkPath([string] $Relative) {
+  return @($Relative.Split('/') | Where-Object { $Config.excludeSegments -contains $_ }).Count -gt 0
+}
+
+# How the folder $Dir differs from $Files (relative path -> bytes): Changed, the files
+# missing there or different; Extra, the files only there. Junk (Test-JunkPath) counts in
+# neither.
+function Get-FolderDiff([string] $Dir, $Files) {
+  $changed = [System.Collections.Generic.List[string]]::new()
+  $extra = [System.Collections.Generic.List[string]]::new()
+  foreach ($relative in @($Files.Keys)) {
+    $path = Join-Path $Dir $relative
+    if (-not (Test-Path -LiteralPath $path -PathType Leaf) -or -not [Linq.Enumerable]::SequenceEqual([byte[]] [IO.File]::ReadAllBytes($path), [byte[]] $Files[$relative])) { $changed.Add($relative) }
+  }
+  if (Test-Path -LiteralPath $Dir -PathType Container) {
+    foreach ($file in Get-ChildItem -LiteralPath $Dir -Recurse -File -Force | Sort-Object FullName) {
+      $relative = [IO.Path]::GetRelativePath($Dir, $file.FullName).Replace('\', '/')
+      if (-not (Test-JunkPath $relative) -and -not $Files.Contains($relative)) { $extra.Add($relative) }
+    }
+  }
+  return [pscustomobject]@{ Changed = $changed.ToArray(); Extra = $extra.ToArray() }
+}
+
+# Writes the files of $Item (a Gentle Shell skill) that are missing or differ, each after a
+# backup. Files only on this machine stay; -Prune deletes them, after a backup.
+function Write-GentleSkill($Item) {
+  foreach ($relative in $Item.Diff.Changed) {
+    $path = Join-Path $Item.Target $relative
+    Backup $path
+    New-Item -ItemType Directory -Path (Split-Path -Parent $path) -Force | Out-Null
+    [IO.File]::WriteAllBytes($path, [byte[]] $Item.Files[$relative])
+  }
+}
+
+# Install's part for the files of yours in a copied skill: named, or deleted with -Prune.
+function Resolve-GentleExtras($Item) {
+  foreach ($relative in $Item.Diff.Extra) {
+    $label = "$($Item.Label)/$relative"
+    if (-not $Prune) { Warn (T 'only on this machine: {0} (use -Prune to delete it)' @($label)); continue }
+    Step (T 'delete {0}' @($label))
+    if ($DryRun) { continue }
+    $path = Join-Path $Item.Target $relative
+    Backup $path
+    Remove-Item -LiteralPath $path -Force
+  }
+}
+
+# Gentle Shell's agent $Name as a Claude Code agent: Text, or $null when the package has
+# none or none of its tools has a Claude Code name, and Lacks, the tools it lists that
+# Claude Code lacks but its text still names. Its tools take Claude Code's names
+# (manifest/gentle.json), in its frontmatter and where its text names one in backticks
+# (`read` -> `Read`), after the agentText replacements; a tool with no such name is left
+# out, and an agent that lists no tools keeps every tool, as in Gentle Shell; claudeTools
+# adds the tools of the MCP servers float-ai installs. It gets the
+# model and effort this machine chose for it (manifest/models.json, setup). Line endings
+# become LF.
+function Get-GentleAgent([string] $Name) {
+  $none = [pscustomobject]@{ Text = $null; Lacks = @() }
+  # Gentle AI's installer writes its agents for Claude Code already.
+  $installed = Get-GentleAiAgent $Name
+  if ($null -ne $installed) { return [pscustomobject]@{ Text = $installed; Lacks = @() } }
+  $path = Join-Path (Get-GentlePackage) "assets/agents/$Name.md"
+  if (-not (Test-Path -LiteralPath $path -PathType Leaf)) { return $none }
+  $text = (Read-Text $path) -replace "\r\n", "`n"
+  $match = [regex]::Match($text, $FrontmatterPattern)
+  if (-not $match.Success) { return $none }
+  $lines = [System.Collections.Generic.List[string]]::new()
+  $tools = [System.Collections.Generic.List[string]]::new()
+  $dropped = [System.Collections.Generic.List[string]]::new()
+  $add = {
+    param([string] $Item)
+    $Item = $Item.Trim().Trim('"', "'")
+    if ($GentleTools.Contains($Item)) { if ($tools -notcontains $GentleTools[$Item]) { $tools.Add($GentleTools[$Item]) } }
+    elseif ($Item -match '^[A-Za-z_][\w-]*$') { $dropped.Add($Item) }
+  }
+  $inTools = $false
+  $listed = $false
+  foreach ($line in $match.Groups[1].Value -split '\n') {
+    if ($inTools -and $line -match '^\s*-\s*(.*)$') { & $add $Matches[1]; continue }
+    $inTools = $false
+    if ($line -match '^tools:\s*(.*)$') {
+      $listed = $true
+      $inline = $Matches[1].Trim()
+      if ($inline) { foreach ($item in ($inline.Trim('[', ']') -split ',')) { & $add $item } } else { $inTools = $true }
+      continue
+    }
+    if ($line -match '^(model|effort):') { continue }
+    $lines.Add($line)
+  }
+  if ($listed -and $tools.Count -eq 0) { return $none }
+  if ($listed -and $GentleClaudeTools.Contains($Name)) { foreach ($tool in $GentleClaudeTools[$Name]) { if ($tools -notcontains $tool) { $tools.Add($tool) } } }
+  if ($listed) { $lines.Add("tools: $($tools -join ', ')") }
+  $body = $text.Substring($match.Length)
+  $body = Set-GentleText $body $GentleAgentText
+  foreach ($tool in @($GentleTools.Keys)) { $body = $body.Replace("``$tool``", "``$($GentleTools[$tool])``") }
+  $lacks = @($dropped | Where-Object { $body.Contains("``$_``") })
+  $converted = "---`n" + ($lines -join "`n") + "`n---" + $body
+  $models = Get-WantedModels
+  if ($models.Contains($Name) -and (Test-ModelChoice $Name $models[$Name])) { $converted = Format-AgentFrontmatter $converted $models[$Name].model (Get-Effort $models[$Name]) }
+  return [pscustomobject]@{ Text = $converted; Lacks = $lacks }
+}
+
+# The warning for an agent whose text names $Tool, which Claude Code lacks.
+function Get-LacksWarning([string] $Label, [string] $Tool) { return T '{0} names {1}, a Gentle Shell tool Claude Code lacks: what it says of it does not apply there' @($Label, $Tool) }
+
+# float-ai's own agents that Gentle Shell's replace (manifest/gentle.json replaces) and are
+# still in the Claude Code folder, once $Items has their replacement: each one's label and
+# the replacement's name.
+function Get-ReplacedAgents($Items) {
+  $out = [System.Collections.Generic.List[object]]::new()
+  if (-not (Test-Chosen 'components' 'workflow')) { return , $out.ToArray() }
+  foreach ($old in @($GentleReplaces.Keys)) {
+    $new = $GentleReplaces[$old]
+    $target = Join-Path $ClaudeDir "agents/$old.md"
+    if (-not (Test-Path -LiteralPath $target -PathType Leaf)) { continue }
+    if (-not @($Items | Where-Object { $_.Kind -eq 'agent' -and $_.Name -eq $new -and (Test-GentleFound $_) })) { continue }
+    $out.Add([pscustomobject]@{ Label = "agents/$old.md"; Target = $target; New = $new })
+  }
+  return , $out.ToArray()
+}
+
+# What Gentle Shell brings to the Claude Code folder: each item's label, its target and
+# whether the target already matches; Text, Files or Source is what goes there. $null
+# when the package was not given or not found.
+function Get-GentleItems([switch] $AgentsOnly) {
+  if (-not (Test-GentlePackage)) { return $null }
+  $items = [System.Collections.Generic.List[object]]::new()
+  if (-not $AgentsOnly) {
+    foreach ($name in $GentleSkills) {
+      if (-not (Test-Chosen 'skills' $name)) { continue }
+      $target = Join-Path $ClaudeDir "skills/$name"
+      $files = Get-GentleSkillFiles $name
+      # One only Gentle AI's installer brings is not looked for elsewhere: when the installer did
+      # not run, Show-GentleAiWarning says why it is missing; when it ran without it, it is named.
+      if ($null -eq $files -and (Test-InstallerOnly $name 'skills') -and -not (Get-GentleAiOutput)) { continue }
+      $diff = if ($null -ne $files) { Get-FolderDiff $target $files } else { $null }
+      $items.Add([pscustomobject]@{ Kind = 'skill'; Name = $name; Label = "skills/$name"; Target = $target; Files = $files; Diff = $diff; Text = $null; Source = $null; Lacks = @(); Ok = $null -ne $diff -and $diff.Changed.Count -eq 0 })
+    }
+    $shared = Get-GentleAiSkillDir '_shared'
+    if ($shared) {
+      $target = Join-Path $ClaudeDir 'skills/_shared'
+      $files = Get-FolderFiles $shared
+      $diff = Get-FolderDiff $target $files
+      $items.Add([pscustomobject]@{ Kind = 'skill'; Name = '_shared'; Label = 'skills/_shared'; Target = $target; Files = $files; Diff = $diff; Text = $null; Source = $null; Lacks = @(); Ok = $diff.Changed.Count -eq 0 })
+    }
+    foreach ($doc in $GentleDocs) {
+      $source = Join-Path (Get-GentlePackage) $doc
+      $target = Join-Path $ClaudeDir $doc
+      $found = Test-Path -LiteralPath $source -PathType Leaf
+      $items.Add([pscustomobject]@{ Kind = 'doc'; Name = $doc; Label = $doc; Target = $target; Files = $null; Diff = $null; Text = $null; Source = $(if ($found) { $source }); Lacks = @(); Ok = $found -and (Test-Path -LiteralPath $target -PathType Leaf) -and (Get-Hash $source) -eq (Get-Hash $target) })
+    }
+  }
+  # The agents belong to the workflow, as float-ai's own do.
+  if (Test-Chosen 'components' 'workflow') {
+    foreach ($name in $GentleAgents) {
+      $target = Join-Path $ClaudeDir "agents/$name.md"
+      $agent = Get-GentleAgent $name
+      $text = $agent.Text
+      if ($null -eq $text -and (Test-InstallerOnly $name 'agents') -and -not (Get-GentleAiOutput)) { continue }
+      $items.Add([pscustomobject]@{ Kind = 'agent'; Name = $name; Label = "agents/$name.md"; Target = $target; Files = $null; Diff = $null; Text = $text; Source = $null; Lacks = $agent.Lacks; Ok = $null -ne $text -and (Test-Path -LiteralPath $target -PathType Leaf) -and (Read-Text $target) -ceq $text })
+    }
+  }
+  return , $items.ToArray()
+}
+
+# Whether $Name (of manifest/gentle.json's $Group, skills or agents) comes only from Gentle AI's installer.
+function Test-InstallerOnly([string] $Name, [string] $Group) {
+  $listed = @(if ($GentleManifest.Contains($Group)) { $GentleManifest[$Group] })
+  $installer = if ($Group -eq 'skills') { $GentleInstallerSkills } else { $GentleInstallerAgents }
+  return $installer -contains $Name -and $listed -notcontains $Name
+}
+
+# Whether $Item was found in the package.
+function Test-GentleFound($Item) { return $null -ne $Item.Files -or $null -ne $Item.Text -or $null -ne $Item.Source }
+
+# What install takes from Gentle Shell and the Claude Code folder lacks: their labels.
+function Get-GentleMissing([switch] $AgentsOnly) {
+  $labels = [System.Collections.Generic.List[string]]::new()
+  if (-not $AgentsOnly) {
+    foreach ($name in $GentleSkills) {
+      if (Test-InstallerOnly $name 'skills') { continue }
+      if ((Test-Chosen 'skills' $name) -and -not (Test-Path -LiteralPath (Join-Path $ClaudeDir "skills/$name/SKILL.md"))) { $labels.Add("skills/$name") }
+    }
+  }
+  if (Test-Chosen 'components' 'workflow') {
+    foreach ($name in $GentleAgents) {
+      if (Test-InstallerOnly $name 'agents') { continue }
+      if (-not (Test-Path -LiteralPath (Join-Path $ClaudeDir "agents/$name.md"))) { $labels.Add("agents/$name.md") }
+    }
+  }
+  return , $labels.ToArray()
+}
+
+# Without the gentle-pi package (no Gentle Shell here) there is nothing to copy: what an
+# earlier install copied stays, and what is missing is pointed out. Without Gentle AI's
+# installer either, one line says how to get both (Show-GentleMissing).
+function Install-FromGentle([switch] $AgentsOnly) {
+  if (-not (Get-GentlePackage)) {
+    $missing = Get-GentleMissing -AgentsOnly:$AgentsOnly
+    if ($missing.Count -eq 0 -and -not (Test-GentleAiWarning) -and -not (Test-GentleNone)) { return }
+    Section 'From Gentle Shell'
+    Show-GentleMissing
+    if ($missing.Count -gt 0) { Warn (T 'Gentle Shell was not found, so these were not installed: {0}' @($missing -join ', ')) }
+    return
+  }
+  Section 'From Gentle Shell'
+  $items = Get-GentleItems -AgentsOnly:$AgentsOnly
+  Show-GentleAiWarning
+  if ($null -eq $items) { Warn (T 'Gentle Shell was not found at {0}: its skills ({1}) and agents were not installed' @((Get-GentlePackage), ($GentleSkills -join ', '))); return }
+  foreach ($item in $items) {
+    if (-not (Test-GentleFound $item)) { Warn (T 'Gentle Shell has no {0} that Claude Code can use' @($item.Label)); continue }
+    if ($item.Ok) { Ok $item.Label }
+    else {
+      Step (T 'copy {0} from Gentle Shell' @($item.Label))
+      if (-not $DryRun) {
+        switch ($item.Kind) {
+          'skill' { Write-GentleSkill $item; if ($item.Name -ne '_shared') { Add-InstalledRecord 'skills' $item.Name } }
+          'doc' { Backup $item.Target; New-Item -ItemType Directory -Path (Split-Path -Parent $item.Target) -Force | Out-Null; Copy-Item -LiteralPath $item.Source -Destination $item.Target -Force }
+          'agent' { Backup $item.Target; Write-Text $item.Target $item.Text }
+        }
+      }
+    }
+    foreach ($tool in $item.Lacks) { Warn (Get-LacksWarning $item.Label $tool) }
+    if ($item.Kind -eq 'skill') { Resolve-GentleExtras $item }
+  }
+  foreach ($old in (Get-ReplacedAgents $items)) {
+    Step (T 'delete {0} ({1} replaces it)' @($old.Label, $old.New))
+    if ($DryRun) { continue }
+    Backup $old.Target
+    Remove-Item -LiteralPath $old.Target -Force
+  }
+}
+
+# A catalog skill just put in the Claude Code folder, into Gentle Shell's too, so both
+# engines run the same commit. Only for the whole machine, not a project.
+function Install-SkillForGentle($Skill) {
+  if ($script:ProjectDir -or -not $GentleDir) { return }
+  $base = Join-Path $GentleDir 'skills'
+  if ((Get-SkillState $Skill $base) -ne 'ok') { Install-GentleSkill $Skill $base }
+}
+
+# A catalog skill into Gentle Shell's skills folder $Base, recorded once it is there.
+function Install-GentleSkill($Skill, [string] $Base) {
+  Install-Skill $Skill $Base
+  if (Test-Path -LiteralPath (Join-Path $Base "$($Skill.name)/SKILL.md")) { Add-InstalledRecord 'gentleSkills' $Skill.name }
+}
+
+# The catalog skills and the MCP servers install puts in Gentle Shell's folder.
+function Get-GentleWantedSkills { return @($Catalog | ForEach-Object { Resolve-Skill $_ } | Where-Object { Test-SkillWanted $_ } | ForEach-Object name) }
+function Get-GentleWantedMcp { return @((Get-WantedMcp).Keys | Where-Object { $GentleMcpSkip -notcontains $_ }) }
+
+# Gentle Shell's MCP servers (none when it has no mcp.json), or $null when its mcp.json is not valid.
+function Get-GentleServers {
+  $json = Read-GentleMcp (Join-Path $GentleDir 'mcp.json')
+  if ($null -eq $json) { return $null }
+  if ($json.Contains('mcpServers')) { return $json['mcpServers'] }
+  return [ordered]@{}
+}
+
+# Whether $Server, in Gentle Shell's mcp.json, runs what the repository's $Wanted runs: the
+# same command and arguments, or the same address. One set up by hand otherwise is not float-ai's.
+function Test-GentleServerOurs($Server, $Wanted) {
+  if ($Server -isnot [System.Collections.IDictionary] -or $Wanted -isnot [System.Collections.IDictionary]) { return $false }
+  $Wanted = Expand-Tokens $Wanted
+  foreach ($key in 'command', 'args', 'url') {
+    $mine = if ($Server.Contains($key)) { $Server[$key] } else { $null }
+    $theirs = if ($Wanted.Contains($key)) { $Wanted[$key] } else { $null }
+    if ($null -eq $mine -and $null -eq $theirs) { continue }
+    if ($null -eq $mine -or $null -eq $theirs -or -not (Same $mine $theirs)) { return $false }
+  }
+  return $true
+}
+
+# What install put in Gentle Shell's folder and the repository no longer asks for, by the
+# install record (gentleSkills, gentleMcp), as far as it is still there.
+function Get-GentleDropped {
+  if ($script:ProjectDir -or -not $GentleDir) { return , @() }
+  $base = Join-Path $GentleDir 'skills'
+  $wantedSkills = @(Get-GentleWantedSkills)
+  $skills = @(Get-InstalledRecord 'gentleSkills' | Where-Object { $wantedSkills -cnotcontains $_ -and (Test-Path -LiteralPath (Join-Path $base $_)) } |
+      ForEach-Object { [pscustomobject]@{ Kind = 'skill'; Name = $_ } })
+  $servers = Get-GentleServers
+  $wantedMcp = @(Get-GentleWantedMcp)
+  $mcp = @(Get-InstalledRecord 'gentleMcp' | Where-Object { $wantedMcp -cnotcontains $_ -and $null -ne $servers -and $servers.Contains($_) } |
+      ForEach-Object { [pscustomobject]@{ Kind = 'mcp'; Name = $_ } })
+  return , @(@($skills) + @($mcp))
+}
+
+# Install's part for Gentle Shell's folder: say what the repository dropped there, or remove it
+# with -Prune, after a backup: a skill folder moved to the backups, a server taken out of mcp.json.
+function Resolve-GentleDropped {
+  $dropped = Get-GentleDropped
+  if ($dropped.Count -eq 0) { return }
+  if (-not $Prune) {
+    foreach ($extra in $dropped) { Warn (T 'no longer in the repository: {0} {1} in Gentle Shell (use -Prune to remove it)' @($extra.Kind, $extra.Name)) }
+    return
+  }
+  foreach ($extra in $dropped) {
+    if ($extra.Kind -eq 'skill') {
+      Step (T 'move skill {0} to the backups' @($extra.Name))
+      if ($DryRun) { continue }
+      $source = Join-Path $GentleDir "skills/$($extra.Name)"
+      $target = (Get-BackupCopies (Get-BackupPath $source) -Folder).Next
+      try {
+        New-Item -ItemType Directory -Path (Split-Path -Parent $target) -Force | Out-Null
+        Move-Item -LiteralPath $source -Destination $target -Force
+      }
+      catch { Warn (T 'could not move skill {0} to the backups: {1}' @($extra.Name, $_.Exception.Message)); $script:PruneFailed++; continue }
+      Remove-InstalledRecord 'gentleSkills' $extra.Name
+    }
+    else {
+      $file = Join-Path $GentleDir 'mcp.json'
+      Step (T 'remove MCP server {0} from {1}' @($extra.Name, (Format-Home $file)))
+      if ($DryRun) { continue }
+      Backup $file
+      $json = Read-GentleMcp $file
+      $json['mcpServers'].Remove($extra.Name)
+      Write-Json $file $json
+      Remove-InstalledRecord 'gentleMcp' $extra.Name
+    }
+    Ok (T 'removed {0} {1} from Gentle Shell' @($extra.Kind, $extra.Name))
+  }
+}
+
+# A server as Gentle Shell's mcp.json takes it: Claude Code's own keys left out.
+function ConvertTo-GentleMcp($Server) {
+  $out = Copy-Dict $Server
+  foreach ($key in 'alwaysLoad') { if ($out.Contains($key)) { $out.Remove($key) } }
+  return $out
+}
+
+# Gentle Shell's mcp.json as a dictionary (empty when there is none), or $null when it is
+# not a JSON object whose mcpServers, if any, is one: install and doctor leave it alone.
+function Read-GentleMcp([string] $File) {
+  try { $json = Read-Json $File } catch { return $null }
+  if ($json -isnot [System.Collections.IDictionary]) { return $null }
+  if ($json.Contains('mcpServers') -and $json['mcpServers'] -isnot [System.Collections.IDictionary]) { return $null }
+  return $json
+}
+
+# The catalog skills and the MCP servers, for Gentle Shell: into its agent folder. A server
+# Gentle Shell already lists is left as it is. Only for the whole machine, not a project.
+function Install-ForGentle {
+  if ($script:ProjectDir -or -not $GentleDir) { return }
+  Section 'Gentle Shell'
+  $base = Join-Path $GentleDir 'skills'
+  foreach ($entry in $Catalog) {
+    $skill = Resolve-Skill $entry
+    if (-not (Test-SkillWanted $skill)) { continue }
+    if ((Get-SkillState $skill $base) -eq 'ok') { Ok "skills/$($skill.name)"; continue }
+    Install-GentleSkill $skill $base
+  }
+  $file = Join-Path $GentleDir 'mcp.json'
+  $json = Read-GentleMcp $file
+  if ($null -eq $json) { Warn (T '{0} is not valid: its MCP servers were left as they are' @(Format-Home $file)); return }
+  $servers = if ($json.Contains('mcpServers')) { Copy-Dict $json['mcpServers'] } else { [ordered]@{} }
+  $wanted = Get-WantedMcp
+  $machine = Get-MachineMcp
+  $added = @()
+  foreach ($name in @($wanted.Keys)) {
+    if ($GentleMcpSkip -contains $name) { continue }
+    if ($servers.Contains($name)) { Ok (T 'MCP server {0}' @($name)); continue }
+    # A secret Claude Code's copy holds fills Gentle Shell's too.
+    $server = Resolve-Mcp $name $wanted[$name] $(if ($machine.Contains($name)) { $machine[$name] } else { $null })
+    if ($null -eq $server) { continue }
+    Step (T 'add MCP server {0} to {1}' @($name, (Format-Home $file)))
+    $servers[$name] = ConvertTo-GentleMcp $server
+    $added += $name
+  }
+  if ($added.Count -eq 0 -or $DryRun) { return }
+  Backup $file
+  $json['mcpServers'] = $servers
+  Write-Json $file $json
+  foreach ($name in $added) { Add-InstalledRecord 'gentleMcp' $name }
+}
+
+# Doctor's part: what differs from what install would bring from and to Gentle Shell.
+function Test-Gentle {
+  $items = Get-GentleItems
+  if (-not (Get-GentlePackage)) {
+    $missing = Get-GentleMissing
+    if ($missing.Count -gt 0 -or (Test-GentleAiWarning) -or (Test-GentleNone)) {
+      Section 'From Gentle Shell'
+      Show-GentleMissing
+      if ($missing.Count -gt 0) { Warn (T 'Gentle Shell was not found, so these were not installed: {0}' @($missing -join ', ')) }
+    }
+  } elseif ($null -eq $items) {
+    Section 'From Gentle Shell'
+    Show-GentleAiWarning
+    Warn (T 'Gentle Shell was not found at {0}: its skills ({1}) and agents were not installed' @((Get-GentlePackage), ($GentleSkills -join ', ')))
+  }
+  if ($null -ne $items) {
+    Section 'From Gentle Shell'
+    Show-GentleAiWarning
+    foreach ($item in $items) {
+      if (-not (Test-GentleFound $item)) { Warn (T 'Gentle Shell has no {0} that Claude Code can use' @($item.Label)) }
+      elseif (-not (Test-Path -LiteralPath $item.Target)) { Drift-Note (T 'missing on this machine: {0}' @($item.Label)) }
+      elseif (-not $item.Ok) { Drift-Note (T 'differs: {0}' @($item.Label)) }
+      else { Ok $item.Label }
+      if ($null -ne $item.Diff) { foreach ($relative in $item.Diff.Extra) { Drift-Note (T 'only on this machine: {0}' @("$($item.Label)/$relative")) } }
+      foreach ($tool in $item.Lacks) { Warn (Get-LacksWarning $item.Label $tool) }
+    }
+    foreach ($old in (Get-ReplacedAgents $items)) { Drift-Note (T '{0} is still here, replaced by {1} (the next install removes it)' @($old.Label, $old.New)) }
+  }
+  if ($script:ProjectDir -or -not $GentleDir) { return }
+  Section 'Gentle Shell'
+  $base = Join-Path $GentleDir 'skills'
+  foreach ($entry in $Catalog) {
+    $skill = Resolve-Skill $entry
+    if (-not (Test-SkillWanted $skill)) { continue }
+    $state = Get-SkillState $skill $base
+    if ($state -ne 'ok') { Drift-Note (T 'skill {0}: {1}' @($skill.name, (T $state))) } else { Ok "skills/$($skill.name)" }
+  }
+  foreach ($extra in (Get-GentleDropped)) { Drift-Note (T 'no longer in the repository: {0} {1} in Gentle Shell ({2} removes it)' @($extra.Kind, $extra.Name, 'float-ai install -Prune')) }
+  $file = Join-Path $GentleDir 'mcp.json'
+  $json = Read-GentleMcp $file
+  if ($null -eq $json) { Warn (T '{0} is not valid: its MCP servers were left as they are' @(Format-Home $file)); return }
+  $servers = if ($json.Contains('mcpServers')) { $json['mcpServers'] } else { [ordered]@{} }
+  foreach ($name in @((Get-WantedMcp).Keys)) {
+    if ($GentleMcpSkip -contains $name) { continue }
+    if ($servers.Contains($name)) { Ok (T 'MCP server {0}' @($name)) } else { Drift-Note (T 'missing MCP server: {0}' @($name)) }
   }
 }
 
@@ -1729,12 +3002,12 @@ function Update-Skills {
   foreach ($skill in $manifest['skills']) {
     if ($Names -and $Names -notcontains $skill.name) { continue }
     $head = Get-LatestRef $skill.repo
-    if (-not $head) { Warn "could not reach $($skill.repo)"; continue }
-    if ($head -eq $skill.ref) { Ok "$($skill.name) is at the latest commit"; continue }
-    Step "update $($skill.name): $($skill.ref.Substring(0, 7)) -> $($head.Substring(0, 7))"
+    if (-not $head) { Warn (T 'could not reach {0}' @($skill.repo)); continue }
+    if ($head -eq $skill.ref) { Ok (T '{0} is at the latest commit' @($skill.name)); continue }
+    Step (T 'update {0}: {1} {2} {3}' @($skill.name, $skill.ref.Substring(0, 7), [char] 0x2192, $head.Substring(0, 7)))
     $skill.ref = $head
     $changed = $true
-    if (Test-SkillWanted $skill) { Install-Skill $skill }
+    if (Test-SkillWanted $skill) { Install-Skill $skill; Install-SkillForGentle $skill }
   }
   if ($changed -and -not $DryRun) {
     Write-Json $path $manifest
@@ -1747,7 +3020,7 @@ function Update-Skills {
 function Get-SkillUpdateState($Entry) {
   $skill = Resolve-Skill $Entry
   $dir = Join-Path $ClaudeDir "skills/$($skill.name)"
-  $marker = Read-Json (Join-Path $dir $SourceMarker)
+  $marker = Read-SourceMarker $dir
   $installed = if ($marker.Contains('ref')) { [string] $marker['ref'] } else { $null }
   $latest = if ($Offline) { $null } else { Get-LatestRef $skill.repo }
   $status = if (-not (Test-Path -LiteralPath $dir)) { 'missing' }
@@ -1802,7 +3075,7 @@ function Show-Skills {
     $line = "  {0,-16} {1}" -f $state.Name, (Format-SkillUpdateState $state)
     if ($state.Status -in @('update', 'replaced')) { Say (Paint ok $line) } else { Say $line }
   }
-  Say "Update one with: float-ai skills <name>$(Get-ProjectArgument)"
+  Say (T 'Update one with: {0}' @("float-ai skills <name>$(Get-ProjectArgument)"))
 }
 
 # Installs each named catalog skill at its repository's newest commit, for this machine only:
@@ -1815,22 +3088,27 @@ function Update-LocalSkills([string[]] $Only) {
   try {
     foreach ($name in $Only) {
       $entry = $Catalog | Where-Object { $_.name -eq $name } | Select-Object -First 1
-      if ($null -eq $entry) { Warn "$name is not a skill in manifest/skills.json"; $failed++; continue }
+      if ($null -eq $entry) { Warn (T '{0} is not a skill in manifest/skills.json' @($name)); $failed++; continue }
       # The catalog's spelling: pins are looked up by it, and case counts there.
       $name = $entry.name
-      if (-not (Test-SkillWanted $entry)) { Warn "$name is not selected: choose it in setup first"; $failed++; continue }
+      if (-not (Test-SkillWanted $entry)) { Warn (T '{0} is not selected: choose it in setup first' @($name)); $failed++; continue }
       $state = Get-SkillUpdateState $entry
-      if (-not $state.Latest) { Warn "skill $($name): could not reach $($entry.repo)"; $failed++; continue }
-      if ($state.Status -eq 'latest') { Ok "$name is at the latest commit"; continue }
+      if (-not $state.Latest) { Warn (T 'skill {0}: could not reach {1}' @($name, $entry.repo)); $failed++; continue }
+      if ($state.Status -eq 'latest') { Ok (T '{0} is at the latest commit' @($name)); continue }
       $target = Copy-Dict $entry
       $target['ref'] = $state.Latest
       # The newest commit may be installed already (this setup pinned another one): then only the choice is kept.
       if ($state.Installed -ne $state.Latest) {
-        if (-not $DryRun -and -not $backups) { Say "Backups go to $BackupDir"; $backups = $true }
+        if (-not $DryRun -and -not $backups) { Say (T 'Backups go to {0}' @(Format-Home $BackupDir)); $backups = $true }
         Install-Skill $target
+        Install-SkillForGentle $target
         if ($DryRun) { continue }
-        if ((Get-SkillState $target) -ne 'ok') { Warn "skill $($name): not updated"; $failed++; continue }
-      } elseif ($DryRun) { Step "keep skill $name at $($state.Latest.Substring(0, 7))"; continue }
+        if ((Get-SkillState $target) -ne 'ok') { Warn (T 'skill {0}: not updated' @($name)); $failed++; continue }
+      } else {
+        if ($DryRun) { Step (T 'keep skill {0} at {1}' @($name, $state.Latest.Substring(0, 7))) }
+        Install-SkillForGentle $target
+        if ($DryRun) { continue }
+      }
       $local = Copy-Dict $script:Local
       $saved = Get-Choice 'skillRefs' $null
       $pins = [ordered]@{}
@@ -1846,11 +3124,11 @@ function Update-LocalSkills([string[]] $Only) {
       if ($pins.Count -gt 0 -or $local.Contains('skillRefs')) {
         if ($pins.Count -gt 0) { $local['skillRefs'] = $pins } else { $local.Remove('skillRefs') }
         Write-Json $LocalPath $local
-        $script:Local = Read-Json $LocalPath
+        $script:Local = Read-Local $LocalPath
         # In a project, the choices file stays out of git, as install leaves it.
         Protect-LocalFiles
       }
-      Ok "$name updated to $($state.Latest.Substring(0, 7))"
+      Ok (T '{0} updated to {1}' @($name, $state.Latest.Substring(0, 7)))
     }
   }
   finally { if (@($Only).Count -gt 0) { Clear-UpdateCache } }
@@ -1927,7 +3205,7 @@ function Show-Extras {
   if ($extras.Count -eq 0) { Ok 'nothing: everything here comes from float-ai'; return }
   $dropped = Get-Dropped
   foreach ($extra in $extras) { Say ("  {0,-7} {1}{2}" -f $extra.Kind, $extra.Name, $(if (Test-Dropped $extra $dropped) { '  (float-ai installed it; no longer in the repository)' } else { '' })) }
-  Say "Remove one with: float-ai extras <name>$(Get-ProjectArgument)"
+  Say (T 'Remove one with: {0}' @("float-ai extras <name>$(Get-ProjectArgument)"))
 }
 
 # ------------------------------------------------------------------ dropped
@@ -1951,14 +3229,14 @@ function Get-InstalledRecord([string] $Kind) {
 # Writes $Kind's record, read again from the file first, so a record another process wrote
 # (the install an upgrade starts) is kept.
 function Write-InstalledRecord([string] $Kind, [string[]] $Names) {
-  $local = Read-Json $LocalPath
+  $local = Read-Local $LocalPath
   $record = if ($local.Contains('installed') -and $local['installed'] -is [System.Collections.IDictionary]) { Copy-Dict $local['installed'] } else { [ordered]@{} }
   $value = [string[]] @($Names | Sort-Object -Unique -CaseSensitive)
   if ($record.Contains($Kind) -and (Same $record[$Kind] $value)) { $script:Local = $local; return }
   $record[$Kind] = $value
   $local['installed'] = $record
   Write-Json $LocalPath $local
-  $script:Local = Read-Json $LocalPath
+  $script:Local = Read-Local $LocalPath
 }
 
 # Install's note of one plugin, server or skill it just installed, kept at once: a run that stops
@@ -1994,7 +3272,19 @@ function Save-InstalledRecord {
     skills = @(@(Get-RepoSkillNames | Where-Object { Test-Chosen 'skills' $_ }) +
       @($Catalog | ForEach-Object { Resolve-Skill $_ } | Where-Object { Test-SkillWanted $_ } | ForEach-Object name))
   }
-  foreach ($kind in 'plugins', 'mcp', 'skills') {
+  # Gentle Shell's folder, for the whole machine. A first record takes only what shows float-ai
+  # put it there: a skill folder with its source marker, a server as the repository writes it.
+  if (-not $script:ProjectDir -and $GentleDir) {
+    $base = Join-Path $GentleDir 'skills'
+    $servers = Get-GentleServers
+    $wanted = Get-WantedMcp
+    $present['gentleSkills'] = @(if (Test-Path -LiteralPath $base) { Get-ChildItem -LiteralPath $base -Directory -Force | ForEach-Object Name })
+    $present['gentleMcp'] = @(if ($null -ne $servers) { $servers.Keys })
+    $asked['gentleSkills'] = @(Get-GentleWantedSkills | Where-Object { (Read-SourceMarker (Join-Path $base $_)).Count -gt 0 })
+    $asked['gentleMcp'] = @(Get-GentleWantedMcp | Where-Object { $null -ne $servers -and $servers.Contains($_) -and (Test-GentleServerOurs $servers[$_] $wanted[$_]) })
+  }
+  foreach ($kind in 'plugins', 'mcp', 'skills', 'gentleSkills', 'gentleMcp') {
+    if (-not $present.Contains($kind)) { continue }
     if ($kind -eq 'plugins' -and $SkipPlugins) { continue }
     $names = if (Test-InstalledRecord $kind) { @(Get-InstalledRecord $kind) } else { $asked[$kind] }
     Write-InstalledRecord $kind @($names | Where-Object { $present[$kind] -ccontains $_ })
@@ -2027,7 +3317,7 @@ function Resolve-Dropped {
   if ($dropped.Count -eq 0) { return }
   Section 'No longer in the repository'
   if (-not $Prune) {
-    foreach ($extra in $dropped) { Warn "no longer in the repository: $($extra.Kind) $($extra.Name) (use -Prune to remove it)" }
+    foreach ($extra in $dropped) { Warn (T 'no longer in the repository: {0} {1} (use -Prune to remove it)' @($extra.Kind, $extra.Name)) }
     return
   }
   $script:PruneFailed += Remove-Extras @($dropped | ForEach-Object { "$($_.Kind):$($_.Name)" }) -BackupsSaid
@@ -2045,7 +3335,7 @@ function Remove-Extras([string[]] $Only, [switch] $BackupsSaid) {
   foreach ($name in $Only) {
     $kind, $bare = if ($name -match '^(plugin|mcp|skill):(.+)$') { $Matches[1], $Matches[2] } else { '', $name }
     $found = @($extras | Where-Object { $_.Name -eq $bare -and (-not $kind -or $_.Kind -eq $kind) })
-    if ($found.Count -eq 0) { Warn "$name is not something float-ai leaves unmanaged here (see float-ai extras)"; $failed++; continue }
+    if ($found.Count -eq 0) { Warn (T '{0} is not something float-ai leaves unmanaged here (see float-ai extras)' @($name)); $failed++; continue }
     # What float-ai manages under that name, in any case and of the kind typed, if one was.
     $owned = @(foreach ($k in 'plugin', 'mcp', 'skill') {
         if ($kind -and $k -ne $kind) { continue }
@@ -2054,21 +3344,21 @@ function Remove-Extras([string[]] $Only, [switch] $BackupsSaid) {
     $list = @(@($found | ForEach-Object { "$($_.Kind) $($_.Name)" }) + @($owned | ForEach-Object { "$($_.Kind) $($_.Name) (managed by float-ai)" })) -join ', '
     # A name in two kinds, counting what float-ai manages, needs its kind, whatever the case it was typed in.
     if (@(@($found) + @($owned) | ForEach-Object Kind | Sort-Object -Unique).Count -gt 1) {
-      Warn "$name names more than one thing here ($list): add the kind, such as $(Format-Argument "$($found[0].Kind):$($found[0].Name)")"; $failed++; continue
+      Warn (T '{0} names more than one thing here ({1}): add the kind, such as {2}' @($name, $list, (Format-Argument "$($found[0].Kind):$($found[0].Name)"))); $failed++; continue
     }
     # Within one kind, names may differ only in case (keys in a JSON file, folders on Linux): the one typed exactly wins.
     if ($found.Count -gt 1) { $exact = @($found | Where-Object { $_.Name -ceq $bare }); if ($exact.Count -gt 0) { $found = $exact } }
     if ($found.Count -gt 1) {
-      Warn "$name names more than one thing here ($list): type one exactly: $(@($found | ForEach-Object { Format-Argument "$($_.Kind):$($_.Name)" }) -join ', ')"; $failed++; continue
+      Warn (T '{0} names more than one thing here ({1}): type one exactly: {2}' @($name, $list, (@($found | ForEach-Object { Format-Argument "$($_.Kind):$($_.Name)" }) -join ', '))); $failed++; continue
     }
     $extra = $found[0]
     # When float-ai manages that name in some case, only the extra's exact name removes the extra.
     if ($owned.Count -gt 0 -and $extra.Name -cne $bare) {
-      Warn "$name names more than one thing here ($list): to remove $($extra.Kind) $($extra.Name), type $(Format-Argument "$($extra.Kind):$($extra.Name)")"; $failed++; continue
+      Warn (T '{0} names more than one thing here ({1}): to remove {2} {3}, type {4}' @($name, $list, $extra.Kind, $extra.Name, (Format-Argument "$($extra.Kind):$($extra.Name)"))); $failed++; continue
     }
     # A name given twice is removed once.
     if (-not $done.Add("$($extra.Kind):$($extra.Name)")) { continue }
-    if (-not $DryRun -and -not $backups) { Say "Backups go to $BackupDir"; $backups = $true }
+    if (-not $DryRun -and -not $backups) { Say (T 'Backups go to {0}' @(Format-Home $BackupDir)); $backups = $true }
     $moveFailed = $false
     switch ($extra.Kind) {
       'plugin' {
@@ -2081,12 +3371,12 @@ function Remove-Extras([string[]] $Only, [switch] $BackupsSaid) {
         $file = Get-McpFile
         Backup $file
         if ($script:ProjectDir) {
-          Step "remove $($extra.Name) from .mcp.json"
+          Step (T 'remove {0} from .mcp.json' @($extra.Name))
           if (-not $DryRun) { $json = Read-Json $file; $json['mcpServers'].Remove($extra.Name); Write-Json $file $json }
         } else { Invoke-Claude @('mcp', 'remove', $extra.Name, '--scope', 'user') }
       }
       'skill' {
-        Step "move skill $($extra.Name) to the backups"
+        Step (T 'move skill {0} to the backups' @($extra.Name))
         if (-not $DryRun) {
           # Kept under its own path, so a project's skill shows which project it came from.
           $source = Join-Path $ClaudeDir "skills/$($extra.Name)"
@@ -2098,17 +3388,17 @@ function Remove-Extras([string[]] $Only, [switch] $BackupsSaid) {
             New-Item -ItemType Directory -Path (Split-Path -Parent $target) -Force | Out-Null
             Move-Item -LiteralPath $source -Destination $target -Force
           }
-          catch { Warn "could not move skill $($extra.Name) to the backups: $($_.Exception.Message)"; $moveFailed = $true }
+          catch { Warn (T 'could not move skill {0} to the backups: {1}' @($extra.Name, $_.Exception.Message)); $moveFailed = $true }
         }
       }
     }
     if ($DryRun) { continue }
     if ($moveFailed) { $failed++; continue }
     $now = Get-Extras
-    if (@($now | Where-Object { $_.Kind -eq $extra.Kind -and $_.Name -ceq $extra.Name }).Count -gt 0) { Warn "$($extra.Kind) $($extra.Name) is still here"; $failed++ }
+    if (@($now | Where-Object { $_.Kind -eq $extra.Kind -and $_.Name -ceq $extra.Name }).Count -gt 0) { Warn (T '{0} {1} is still here' @($extra.Kind, $extra.Name)); $failed++ }
     else {
       Remove-InstalledRecord @{ plugin = 'plugins'; mcp = 'mcp'; skill = 'skills' }[$extra.Kind] $extra.Name
-      Ok "removed $($extra.Kind) $($extra.Name)"
+      Ok (T 'removed {0} {1}' @($extra.Kind, $extra.Name))
     }
   }
   return $failed
@@ -2116,31 +3406,49 @@ function Remove-Extras([string[]] $Only, [switch] $BackupsSaid) {
 
 function Show-List {
   $settings = Get-RepoSettings
-  Section 'Plugins and mods (manifest/settings.json)'
-  foreach ($id in @($settings.enabledPlugins.Keys | Sort-Object)) {
-    $state = if (-not $settings.enabledPlugins[$id]) { 'off' } elseif (-not (Test-Chosen 'plugins' $id)) { 'not selected' } elseif (Test-PluginInstalled $id) { 'installed' } else { 'not installed' }
-    Say ("  {0,-48} {1}" -f $id, $state)
-  }
-  Section 'Skills from their repositories (manifest/skills.json)'
-  foreach ($entry in $Catalog) {
-    $skill = Resolve-Skill $entry
-    $state = Get-SkillState $skill
-    if (-not (Test-SkillWanted $skill)) { $state = 'not selected' }
-    elseif (-not $Offline) {
-      $latest = Get-LatestRef $skill.repo
-      if ($latest -and $latest -ne $skill.ref) { $state = "update ($($latest.Substring(0, 7)))" }
-    }
-    Say ("  {0,-16} {1,-12} {2,-9} {3}" -f $skill.name, $state, $skill.ref.Substring(0, 7), $skill.description)
-    Say ("  {0,-16} {1}" -f '', ($skill.repo -replace '\.git$', ''))
-  }
-  Section 'Skills kept in this repository (claude/skills)'
-  foreach ($name in Get-RepoSkillNames) { Say ("  {0,-16} {1}" -f $name, $(if (Test-Chosen 'skills' $name) { '' } else { 'not selected' })) }
-  Section "Subagent models (preset: $(Get-ModelPreset))"
+  $plugins = @($settings.enabledPlugins.Keys | Sort-Object)
+  $repoSkills = @(Get-RepoSkillNames)
   $models = Get-WantedModels
-  foreach ($name in @($models.Keys)) { Say ("  {0,-16} {1} {2}" -f $name, $models[$name].model, $models[$name].effort) }
-  Section 'MCP servers (manifest/mcp.json)'
-  foreach ($name in @((Get-RepoMcp).Keys)) { Say ("  {0,-16} {1}" -f $name, $(if (Test-Chosen 'mcp' $name) { '' } else { 'not selected' })) }
-  Say "Persona: $(Get-Persona)   Responses: $(Get-Verbosity)   Permissions: $(Get-PermissionMode)"
+  $mcp = @((Get-RepoMcp).Keys)
+  # One name column for every section, wide enough for the longest name (plugin ids aside).
+  $width = [Math]::Min(28, 2 + (@(@($Catalog | ForEach-Object name) + $repoSkills + @($models.Keys) + $mcp + @('Permissions') | ForEach-Object { "$_".Length }) | Measure-Object -Maximum).Maximum)
+  $row = { param($Name, $Text, $Pad = $width) Say (("  {0,-$Pad} {1}" -f $Name, $Text).TrimEnd()) }
+  if ($plugins.Count -gt 0) {
+    Section 'Plugins and mods (manifest/settings.json)'
+    $pad = [Math]::Min(48, 2 + ($plugins | ForEach-Object { $_.Length } | Measure-Object -Maximum).Maximum)
+    foreach ($id in $plugins) {
+      $state = if (-not $settings.enabledPlugins[$id]) { 'off' } elseif (-not (Test-Chosen 'plugins' $id)) { 'not selected' } elseif (Test-PluginInstalled $id) { 'installed' } else { 'not installed' }
+      & $row $id (T $state) $pad
+    }
+  }
+  if ($Catalog.Count -gt 0) {
+    Section 'Skills from their repositories (manifest/skills.json)'
+    foreach ($entry in $Catalog) {
+      $skill = Resolve-Skill $entry
+      $state = T (Get-SkillState $skill)
+      if (-not (Test-SkillWanted $skill)) { $state = T 'not selected' }
+      elseif (-not $Offline) {
+        $latest = Get-LatestRef $skill.repo
+        if ($latest -and $latest -ne $skill.ref) { $state = "$([char] 0x2605) $(T 'update {0}' @($latest.Substring(0, 7)))" }
+      }
+      & $row $skill.name ("{0,-14} {1}  {2}" -f $state, $skill.ref.Substring(0, 7), $(if ($script:SkillText.Contains($skill.name)) { $script:SkillText[$skill.name] } else { $skill.description }))
+      & $row '' (Paint faint (Format-Home ($skill.repo -replace '\.git$', '')))
+    }
+  }
+  if ($repoSkills.Count -gt 0) {
+    Section 'Skills kept in this repository (claude/skills)'
+    foreach ($name in $repoSkills) { & $row $name $(if (Test-Chosen 'skills' $name) { Paint muted (Get-SkillDescription $name) } else { T 'not selected' }) }
+  }
+  Section (T 'Subagent models (preset: {0})' @(Get-ModelPreset))
+  foreach ($name in @($models.Keys)) { & $row $name "$($models[$name].model) $(Get-Effort $models[$name])" }
+  if ($mcp.Count -gt 0) {
+    Section 'MCP servers (manifest/mcp.json)'
+    foreach ($name in $mcp) { & $row $name $(if (Test-Chosen 'mcp' $name) { '' } else { T 'not selected' }) }
+  }
+  Section 'Your choices'
+  & $row (T 'Persona') (Get-Persona)
+  & $row (T 'Responses') (Get-Verbosity)
+  & $row (T 'Permissions') (Get-PermissionMode)
   # float.local.json may hold only the menu language or skill updates (skillRefs): nothing chosen yet.
   if (-not @('components', 'mcp', 'plugins', 'skills' | Where-Object { $script:Local.Contains($_) })) {
     Say 'Nothing chosen in float.local.json: everything in the repository is selected. Run float-ai setup to choose.'
@@ -2166,7 +3474,28 @@ function Compare-Version([string] $A, [string] $B) {
   return 0
 }
 
+# The folder of a tool that is an npm package without a command (package): the one npm
+# installed for the whole machine, or $null.
+function Get-ToolPackage($Tool) {
+  $root = Get-NpmRoot
+  if (-not $root) { return $null }
+  $folder = Join-Path $root $Tool.package
+  if (Test-Path -LiteralPath (Join-Path $folder 'package.json') -PathType Leaf) { return $folder }
+  return $null
+}
+
+function Test-ToolHere($Tool) {
+  if ($Tool.Contains('package')) { return $null -ne (Get-ToolPackage $Tool) }
+  return Test-Tool $Tool.name
+}
+
 function Get-ToolVersion($Tool) {
+  if ($Tool.Contains('package')) {
+    $folder = Get-ToolPackage $Tool
+    if (-not $folder) { return $null }
+    $version = try { [string] (Read-Json (Join-Path $folder 'package.json'))['version'] } catch { '' }
+    return $(if ($version -match '^\d+(\.\d+)+$') { $version } else { $null })
+  }
   if (-not (Test-Tool $Tool.name) -or -not $Tool.Contains('version')) { return $null }
   $argv = @($Tool.version)
   $rest = @($argv | Select-Object -Skip 1)
@@ -2207,7 +3536,7 @@ function Get-ToolUpdate($Tool) {
 
 function Get-ToolState($Tool) {
   $installed = Get-ToolVersion $Tool
-  $found = Test-Tool $Tool.name
+  $found = Test-ToolHere $Tool
   $latest = if ($found) { Get-ToolLatest $Tool } else { $null }
   $status = if (-not $found) { 'missing' }
     elseif ($installed -and $latest -and (Compare-Version $latest $installed) -gt 0) { 'update' }
@@ -2232,21 +3561,21 @@ function Show-Tools {
     $line = "  {0,-12} {1}" -f $state.Name, (Format-ToolState $state)
     if ($state.Status -eq 'update') { Say (Paint ok $line) } else { Say $line }
   }
-  Say "Update one with: float-ai tools <name>"
+  Say (T 'Update one with: {0}' @('float-ai tools <name>'))
 }
 
 # Runs each named tool's update command. Returns how many failed.
-function Update-Tools([string[]] $Only) {
+function Update-Tools([string[]] $Only, [switch] $Upgrading) {
   $failed = 0
   # Whatever happens, an attempted update makes the saved check stale: the menu drops its star.
   try {
     foreach ($tool in Get-Tools) {
       if ($Only -notcontains $tool.name) { continue }
       $command = Get-ToolUpdate $tool
-      if (-not (Test-Tool $tool.name)) { Warn "$($tool.name) is not installed: $($tool.install)"; $failed++; continue }
+      if (-not (Test-ToolHere $tool)) { Warn (T '{0} is not installed: {1}' @($tool.name, $tool.install)); $failed++; continue }
       if ($null -eq $command) {
         $hint = if ($tool.Contains('updateHint')) { $tool.updateHint } else { 'update it by hand' }
-        Warn "$($tool.name) has no update command here: $hint"
+        Warn (T '{0} has no update command here: {1}' @($tool.name, (T $hint)))
         continue
       }
       $before = Get-ToolVersion $tool
@@ -2254,14 +3583,16 @@ function Update-Tools([string[]] $Only) {
       if ($DryRun) { continue }
       $rest = @($command | Select-Object -Skip 1)
       & $command[0] @rest | Out-Host
-      if ($LASTEXITCODE -ne 0) { Warn "$($tool.name) update failed (exit $LASTEXITCODE)"; $failed++; continue }
+      if ($LASTEXITCODE -ne 0) { Warn (T '{0} update failed (exit {1})' @($tool.name, $LASTEXITCODE)); $failed++; continue }
       $after = Get-ToolVersion $tool
       $latest = Get-ToolLatest $tool
       # An updater can exit 0 without updating the copy on the PATH: say so instead of ok.
-      if ($after -and $latest -and (Compare-Version $latest $after) -gt 0) { Warn "$($tool.name) is still at $after after the update (newest: $latest)"; $failed++; continue }
-      if ($after -and $after -ne $before) { Ok "$($tool.name) $before -> $after" } else { Ok "$($tool.name) $after" }
+      if ($after -and $latest -and (Compare-Version $latest $after) -gt 0) { Warn (T '{0} is still at {1} after the update (newest: {2})' @($tool.name, $after, $latest)); $failed++; continue }
+      if ($after -and $after -ne $before) { Ok "$($tool.name) $before $([char] 0x2192) $after" } else { Ok "$($tool.name) $after" }
+      # What Claude Code has of Gentle Shell is a copy: only an install brings the new one.
+      if ($tool.name -eq 'gentle-pi' -and -not $Upgrading) { Say (T 'Bring it to Claude Code with: {0}' @('float-ai install')) }
     }
-    foreach ($name in @($Only)) { if (-not (@(Get-Tools) | Where-Object { $_.name -eq $name })) { Warn "unknown tool: $name"; $failed++ } }
+    foreach ($name in @($Only)) { if (-not (@(Get-Tools) | Where-Object { $_.name -eq $name })) { Warn (T 'unknown tool: {0}' @($name)); $failed++ } }
   }
   finally { if (@($Only).Count -gt 0) { Clear-UpdateCache } }
   return $failed
@@ -2273,9 +3604,10 @@ function Test-All {
   $script:Drift = 0
   Section 'Tools'
   foreach ($tool in Get-Tools) {
-    if (-not (Test-Tool $tool.name)) { Drift-Note "missing $($tool.name), needed by $($tool.neededBy). Install: $($tool.install)"; continue }
+    if ($tool.Contains('package') -and -not (Test-ToolHere $tool)) { continue }
+    if (-not (Test-ToolHere $tool)) { Drift-Note (T 'missing {0}, needed by {1}. Install: {2}' @($tool.name, (T $tool.neededBy), $tool.install)); continue }
     $state = Get-ToolState $tool
-    if ($state.Status -eq 'update') { Write-Host ('    ' + (Paint ok "^ $($tool.name): update available $($state.Installed) -> $($state.Latest)") + ' ' + (Paint muted "(float-ai tools $($tool.name))")) }
+    if ($state.Status -eq 'update') { Update-Note (T '{0}: update available {1} {2} {3}' @($tool.name, $state.Installed, [char] 0x2192, $state.Latest)) "float-ai tools $($tool.name)" }
     else { Ok "$($tool.name) $($state.Installed)" }
   }
 
@@ -2285,13 +3617,13 @@ function Test-All {
   if ($repoFiles -contains 'CLAUDE.md' -and (Test-ClaudeMdBroken)) { Drift-Note $BrokenSection }
   foreach ($relative in $repoFiles) {
     $target = Join-Path $ClaudeDir $relative
-    if (-not (Test-Path -LiteralPath $target)) { Drift-Note "missing on this machine: $relative"; continue }
-    if (-not (Test-FileMatches $relative)) { Drift-Note "differs: $relative" }
+    if (-not (Test-Path -LiteralPath $target)) { Drift-Note (T 'missing on this machine: {0}' @($relative)); continue }
+    if (-not (Test-FileMatches $relative)) { Drift-Note (T 'differs: {0}' @($relative)) }
   }
   foreach ($relative in $machineFiles) {
-    if ($repoFiles -notcontains $relative) { Drift-Note "only on this machine: $relative" }
+    if ($repoFiles -notcontains $relative) { Drift-Note (T 'only on this machine: {0}' @($relative)) }
   }
-  Ok "$($repoFiles.Count) files checked"
+  Ok (T '{0} files checked' @($repoFiles.Count))
 
   Section 'Settings'
   $repo = Get-WantedSettings
@@ -2304,6 +3636,27 @@ function Test-All {
       $want = if ($wanted.Contains('permissions')) { $wanted['permissions']['defaultMode'] } else { $null }
       if ($have -ne $want) { Drift-Note "$label.permissions.defaultMode differs" } elseif ($null -ne $want) { Ok "$label.permissions.defaultMode" }
     }
+    # Gentle Shell's variables: with its package, as install sets them; without it (a run
+    # from a terminal), each one set must still name a file that is there.
+    if ($target.Contains('Env')) {
+      $have = if ($machine.Contains('env') -and $machine['env'] -is [System.Collections.IDictionary]) { $machine['env'] } else { [ordered]@{} }
+      foreach ($name in @($GentleEnv.Keys)) {
+        $value = if ($have.Contains($name)) { [string] $have[$name] } else { $null }
+        if ($null -ne $target.Env -and $target.Env.Contains($name)) {
+          $want = $target.Env[$name]
+          if ($null -eq $want -and (Test-Chosen 'components' 'workflow')) { Warn (T 'Gentle Shell has no {0} that Claude Code can use' @($GentleEnv[$name])) }
+          if ($value -ne $want) { Drift-Note "$label.env.$name differs"; continue }
+        }
+        if ($null -eq $value) { continue }
+        if (Test-Path -LiteralPath $value -PathType Leaf) { Ok "$label.env.$name" }
+        else { Drift-Note (T '{0} names a file that is not there: {1} (the next install fixes it)' @("$label.env.$name", $value)) }
+      }
+      foreach ($name in @($GentleAiEnv.Keys)) {
+        if ($null -eq $target.Env -or -not $target.Env.Contains($name)) { continue }
+        $value = if ($have.Contains($name)) { [string] $have[$name] } else { $null }
+        if ($value -ne $target.Env[$name]) { Drift-Note "$label.env.$name differs" } else { Ok "$label.env.$name" }
+      }
+    }
     foreach ($key in $Config.settings.replace) {
       if (-not $wanted.Contains($key)) { continue }
       if ($target.Contains('OwnsMode') -and $key -eq 'permissions') { continue }
@@ -2315,14 +3668,29 @@ function Test-All {
       $bad = @($wanted[$key].Keys | Where-Object { -not $have.Contains($_) -or -not (Same $have[$_] $wanted[$key][$_]) })
       if ($bad.Count -gt 0) { Drift-Note "$label.$key differs: $($bad -join ', ')" } else { Ok "$label.$key" }
     }
+    # A Gentle AI hook whose program is gone: install's copy deleted, or a folder Gentle Shell replaced.
+    if ($machine.Contains('hooks')) {
+      foreach ($program in (Get-GentleAiHookPrograms $machine['hooks'])) {
+        if (-not (Test-Path -LiteralPath $program -PathType Leaf)) { Drift-Note (T "Gentle AI's hooks run {0}, which is not there (the next install fixes it)" @(Format-Home $program)) }
+      }
+    }
+    # Gentle AI's rules call gentle-ai by name: without it on the PATH its review never starts.
+    if (-not $script:ProjectDir -and (Get-GentleAiOutput) -and -not (Get-Command 'gentle-ai' -CommandType Application, ExternalScript -ErrorAction SilentlyContinue)) {
+      Warn (T "gentle-ai is not on your PATH, so Gentle AI's review cannot run: add {0} to it, or run float-ai install" @((Get-LinkTarget).Bin))
+    }
+    # Without install's copy, Gentle AI's hooks call the installer itself (Get-GentleAiOutput).
+    if ((Get-GentleAiOutput) -and $script:GentleAiRun.Bin) {
+      $copy = Get-GentleAiCopyPath $script:GentleAiRun.Bin
+      if (-not (Test-GentleAiOnPath $script:GentleAiRun.Bin) -and (Get-GentleAiHookTarget $script:GentleAiRun.Bin) -ne $copy) { Drift-Note (T "Gentle AI's hooks run its installer {0} because its copy {1} is not there (the next install writes it)" @((Format-Home $script:GentleAiRun.Bin), (Format-Home $copy))) }
+    }
   }
 
   Section 'MCP servers'
   $machineMcp = Get-MachineMcp
   $repoMcp = Get-WantedMcp
   foreach ($name in @($repoMcp.Keys)) {
-    if (-not $machineMcp.Contains($name)) { Drift-Note "missing MCP server: $name"; continue }
-    if (-not (Same (Complete-McpType (Export-Mcp ([ordered]@{ $name = $machineMcp[$name] }))[$name]) (Complete-McpType $repoMcp[$name]))) { Drift-Note "MCP server differs: $name" } else { Ok $name }
+    if (-not $machineMcp.Contains($name)) { Drift-Note (T 'missing MCP server: {0}' @($name)); continue }
+    if (-not (Same (Complete-McpType (Export-Mcp ([ordered]@{ $name = $machineMcp[$name] }))[$name]) (Complete-McpType $repoMcp[$name]))) { Drift-Note (T 'MCP server differs: {0}' @($name)) } else { Ok $name }
   }
 
   Section 'Skills from their repositories'
@@ -2330,25 +3698,27 @@ function Test-All {
     $skill = Resolve-Skill $entry
     if (-not (Test-SkillWanted $skill)) { continue }
     $state = Get-SkillState $skill
-    if ($state -ne 'ok') { Drift-Note "skill $($skill.name): $state"; continue }
+    if ($state -ne 'ok') { Drift-Note (T 'skill {0}: {1}' @($skill.name, (T $state))); continue }
     if ($Offline) { Ok $skill.name; continue }
     $latest = Get-LatestRef $skill.repo
-    if ($null -eq $latest) { Warn "skill $($skill.name): could not reach $($skill.repo)" }
-    elseif ($latest -ne $skill.ref) { Write-Host ('    ' + (Paint ok "^ skill $($skill.name): update available $($skill.ref.Substring(0, 7)) -> $($latest.Substring(0, 7))") + ' ' + (Paint muted "(float-ai skills $($skill.name)$(Get-ProjectArgument))")) }
-    else { Ok "$($skill.name) (latest)" }
+    if ($null -eq $latest) { Warn (T 'skill {0}: could not reach {1}' @($skill.name, $skill.repo)) }
+    elseif ($latest -ne $skill.ref) { Update-Note (T 'skill {0}: update available {1} {2} {3}' @($skill.name, $skill.ref.Substring(0, 7), [char] 0x2192, $latest.Substring(0, 7))) "float-ai skills $($skill.name)$(Get-ProjectArgument)" }
+    else { Ok (T '{0} (latest)' @($skill.name)) }
   }
+
+  Test-Gentle
 
   Section 'Plugins'
   foreach ($id in @($repo.enabledPlugins.Keys)) {
     if (-not $repo.enabledPlugins[$id]) { continue }
-    if (Test-PluginInstalled $id) { Ok $id } else { Drift-Note "not installed: $id" }
+    if (Test-PluginInstalled $id) { Ok $id } else { Drift-Note (T 'not installed: {0}' @($id)) }
   }
 
   # Differences: what float-ai installed and the repository dropped.
   $dropped = Get-Dropped
   if ($dropped.Count -gt 0) {
     Section 'No longer in the repository'
-    foreach ($extra in $dropped) { Drift-Note "no longer in the repository: $($extra.Kind) $($extra.Name) (float-ai install -Prune$(Get-ProjectArgument) removes it)" }
+    foreach ($extra in $dropped) { Drift-Note (T 'no longer in the repository: {0} {1} ({2} removes it)' @($extra.Kind, $extra.Name, "float-ai install -Prune$(Get-ProjectArgument)")) }
   }
 
   # Not differences: things this machine has on its own. Shown so they can be removed on purpose.
@@ -2359,7 +3729,13 @@ function Test-All {
     foreach ($extra in $extras) { Say ((Paint muted "  $($extra.Kind) $($extra.Name)") + ' ' + (Paint faint "(float-ai extras $(Format-Argument "$($extra.Kind):$($extra.Name)")$(Get-ProjectArgument))")) }
   }
 
-  if ($script:Drift -eq 0) { Done 'In sync.' } else { Write-Host ''; Write-Host ('  ' + (Paint warn "$($script:Drift) difference(s)." -Bold) + ' ' + (Paint muted "'install' brings the machine to the repo; 'export' brings the repo to the machine.")) }
+  if ($script:Drift -eq 0) { Done 'In sync.' }
+  else {
+    $count = T '{0} difference(s).' @($script:Drift)
+    $hint = T "'install' brings the machine to the repo; 'export' brings the repo to the machine."
+    if ($script:Events) { Write-Event 'done' "$count $hint" }
+    else { Write-Host ''; Write-Host ('  ' + (Paint warn $count -Bold) + ' ' + (Paint muted $hint)) }
+  }
 }
 
 # ------------------------------------------------------------------ menus
@@ -2490,10 +3866,10 @@ function Join-Row([string] $Left, [string] $Right, [int] $Width) {
 
 # ------------------------------------------------------------------ update check
 # check-updates asks git, the tools' sources and the skills' repositories what is newer, and
-# saves the answer in float.cache.json (not committed). The menu starts it in the background
+# saves the answer in float.cache.json (not committed; in FLOAT_STATE_DIR when set). The menu starts it in the background
 # when the saved answer is missing or older than $CheckEvery, and draws again when it lands.
 
-$CachePath = Join-Path $Root 'float.cache.json'
+$CachePath = Join-Path $StateDir 'float.cache.json'
 $CheckEvery = [TimeSpan]::FromHours(6)
 $script:CacheRead = $null
 $script:CacheStamp = [datetime]::MinValue
@@ -2537,7 +3913,13 @@ function Get-UpdateStatus {
 # The star a main-menu option gets when the saved answer has something for it, else ''.
 function Get-UpdateBadge([string] $Kind) {
   $found = Get-CachedUpdates $Kind
-  if ($Kind -eq 'floatAi') { return $(if ($null -ne $found -and $found -gt 0) { Paint warn "$([char] 0x2605) $(T 'new version')" } else { '' }) }
+  if ($Kind -eq 'floatAi') {
+    if ($null -ne $found -and $found -gt 0) { return Paint warn "$([char] 0x2605) $(T 'new version')" }
+    # An upgrade brings a newer Gentle Shell too (Update-GentleShell).
+    $tools = Get-CachedUpdates 'tools'
+    if ((Test-GentleUpgradable) -and @($tools) -contains 'gentle-pi') { return Paint warn "$([char] 0x2605) $(T 'new Gentle Shell')" }
+    return ''
+  }
   $count = @($found).Count
   if ($null -eq $found -or $count -eq 0) { return '' }
   return Paint warn "$([char] 0x2605) $(if ($count -eq 1) { T '{0} update' @($count) } else { T '{0} updates' @($count) })"
@@ -2553,7 +3935,8 @@ function Clear-UpdateCache {
 # check-updates: what is newer, saved for the menu. -Offline asks only the skills' repositories.
 function Save-UpdateCheck {
   $behind = $null
-  if (-not $Offline -and (Test-Path -LiteralPath (Join-Path $Root '.git')) -and (Test-Tool 'git')) {
+  # A copy that ships with an app updates with the app: its folder is never fetched.
+  if (-not $Offline -and -not $Bundled -and (Test-Path -LiteralPath (Join-Path $Root '.git')) -and (Test-Tool 'git')) {
     & git -C $Root fetch -q 2>$null
     if ($LASTEXITCODE -eq 0) {
       $count = "$(& git -C $Root rev-list --count 'HEAD..@{u}' 2>$null)".Trim()
@@ -2950,6 +4333,10 @@ function Wait-Menu {
 function Get-SkillDescription([string] $Name) {
   if ($script:SkillText.Contains($Name)) { return [string] $script:SkillText[$Name] }
   $path = Join-Path $RepoClaude "skills/$Name/SKILL.md"
+  # A skill float-ai takes from Gentle Shell is described by Gentle Shell's copy.
+  if (-not (Test-Path -LiteralPath $path) -and $GentleSkills -contains $Name -and (Test-GentlePackage)) { $path = Join-Path (Get-GentlePackage) "skills/$Name/SKILL.md" }
+  # One only Gentle AI's installer brings, by its copy once a run wrote it (the menu runs no installer for it).
+  if (-not (Test-Path -LiteralPath $path) -and $null -ne $script:GentleAiRun -and $script:GentleAiRun.Dir) { $path = Join-Path $script:GentleAiRun.Dir "skills/$Name/SKILL.md" }
   if (-not (Test-Path -LiteralPath $path)) { return '' }
   $text = Read-Text $path
   $line = [regex]::Match($text, '(?m)^description:\s*"?(.*?)"?\s*$').Groups[1].Value
@@ -3032,7 +4419,130 @@ function Save-Choices($Choices) {
   # The menu language lives in this file too, in global scope: keep it.
   if ($script:Local.Contains('language')) { $local.Insert(0, 'language', $script:Local['language']) }
   Write-Json $LocalPath $local
-  $script:Local = Read-Json $LocalPath
+  $script:Local = Read-Local $LocalPath
+}
+
+# ------------------------------------------------------------------ api
+# float-ai api state: the choices, what can be chosen, the scope, the version and the saved
+# update check, as one JSON object. float-ai api save [<file>]: choices as JSON (from the file,
+# else from standard input) merged over the current ones, checked, then saved to float.local.json.
+# Both answer in JSON; a refused save exits 1 with {"error": ...}.
+
+# Where a skill float-ai keeps is installed, for api state. claude: ok, outdated (differs from
+# what install puts there), or missing. gentle: builtin for the skills float-ai takes from
+# Gentle Shell (they come with it), else $null (float-ai does not put them there).
+function Get-RepoSkillInstalled([string] $Name) {
+  $target = Join-Path $ClaudeDir "skills/$Name"
+  $claude = 'missing'
+  if (Test-Path -LiteralPath (Join-Path $target 'SKILL.md')) {
+    $claude = 'ok'
+    if ($GentleSkills -contains $Name -and (Test-GentlePackage)) {
+      $files = Get-GentleSkillFiles $Name
+      if ($null -ne $files -and (Get-FolderDiff $target $files).Changed.Count -gt 0) { $claude = 'outdated' }
+    }
+  }
+  return [ordered]@{ claude = $claude; gentle = $(if ($GentleSkills -contains $Name) { 'builtin' } else { $null }) }
+}
+
+# Where a catalog skill is installed, for api state: Get-SkillState in the Claude Code
+# folder and in Gentle Shell's (ok, outdated, untracked or missing); gentle is $null when
+# Gentle Shell was not found or the scope is a project, where float-ai does not put it.
+function Get-CatalogSkillInstalled($Skill) {
+  $skill = Resolve-Skill $Skill
+  $gentle = if (-not $script:ProjectDir -and $GentleDir) { Get-SkillState $skill (Join-Path $GentleDir 'skills') } else { $null }
+  return [ordered]@{ claude = Get-SkillState $skill; gentle = $gentle }
+}
+
+function Get-ApiState {
+  $descriptions = $Config.descriptions
+  $choices = Get-CurrentChoices
+  $variants = $Config.verbosity.variants
+  $presets = (Get-ModelsManifest)['presets']
+  $option = { param($Value, $Label, $Detail) [ordered]@{ value = $Value; label = $Label; detail = $Detail } }
+  $components = @(& $option 'workflow' (T 'Workflow') (T $descriptions.components.workflow))
+  if (-not $script:ProjectDir) { $components += , (& $option 'themes' (T 'Themes') (T $descriptions.components.themes)) }
+  foreach ($name in @((Get-RepoMcp).Keys)) {
+    $components += , (& $option "mcp:$name" $name $(if ($descriptions.mcp.Contains($name)) { T $descriptions.mcp[$name] } else { '' }))
+  }
+  return [ordered]@{
+    version = Get-FloatVersion
+    scope = [ordered]@{ project = [string] $script:ProjectDir; label = Get-ScopeLabel }
+    language = $script:Language
+    choices = $choices
+    options = [ordered]@{
+      personas = @(
+        (& $option 'gentleman' 'Gentleman' (T 'warm mentor voice, Rioplatense Spanish')),
+        (& $option 'neutral' 'Neutral' (T 'same mentor, neutral professional voice')),
+        (& $option 'none' (T 'No persona') (T "Claude Code's own voice")))
+      verbosity = @(foreach ($name in @($variants.Keys)) { , (& $option $name (T $variants[$name].label) (T $variants[$name].hint)) })
+      permissions = @(
+        (& $option 'ask' (T 'Ask before acting') (T "Claude asks you before it edits a file or runs a command (Claude Code's default)")),
+        (& $option 'bypass' (T 'Act without asking') (T 'faster: Claude edits files and runs commands on its own')))
+      components = $components
+      plugins = @(foreach ($id in $choices.allPlugins) { , [ordered]@{ id = $id; name = $id.Split('@')[0]; source = $id.Split('@')[-1] } })
+      skills = @(@(foreach ($name in (Get-RepoSkillNames)) { , [ordered]@{ name = $name; kind = 'repository'; description = Get-SkillDescription $name; installed = Get-RepoSkillInstalled $name } }) +
+        @(foreach ($skill in $Catalog) { , [ordered]@{ name = $skill.name; kind = 'catalog'; description = $(if ($script:SkillText.Contains($skill.name)) { $script:SkillText[$skill.name] } else { $skill.description }); repo = $skill.repo; installed = Get-CatalogSkillInstalled $skill } }))
+      modelPresets = @(@(foreach ($name in @($presets.Keys)) { , [ordered]@{ value = $name; detail = T $presets[$name]['description']; agents = $presets[$name]['agents'] } }) +
+        @(, [ordered]@{ value = 'custom'; detail = T 'choose the model and effort of each agent'; agents = $null }))
+      models = $ValidModels
+      efforts = $ValidEfforts
+    }
+    updates = [ordered]@{ floatAi = Get-CachedUpdates 'floatAi'; tools = Get-CachedUpdates 'tools'; skills = Get-CachedUpdates 'skills' }
+  }
+}
+
+# The choices in $Given merged over the current ones; throws with the reason when one is not valid.
+function Resolve-ApiChoices($Given) {
+  if ($Given -isnot [System.Collections.IDictionary]) { throw 'the choices must be a JSON object' }
+  $choices = Get-CurrentChoices
+  $allowed = @('persona', 'verbosity', 'components', 'permissions', 'plugins', 'skills', 'modelPreset', 'models')
+  foreach ($key in @($Given.Keys)) {
+    if ($key -in @('allPlugins', 'allSkills')) { continue }
+    if ($allowed -notcontains $key) { throw "unknown choice '$key'" }
+    $choices[$key] = $Given[$key]
+  }
+  $one = { param($Name, $Value, $Valid) if ([string] $Value -notin $Valid) { throw "$Name '$Value' is not one of: $($Valid -join ', ')" } }
+  $many = { param($Name, $Values, $Valid) foreach ($value in @($Values)) { if ([string] $value -notin $Valid) { throw "$Name '$value' is not one of: $($Valid -join ', ')" } } }
+  & $one 'persona' $choices.persona @('gentleman', 'neutral', 'none')
+  & $one 'verbosity' $choices.verbosity @($Config.verbosity.variants.Keys)
+  & $one 'permissions' $choices.permissions @('ask', 'bypass')
+  & $many 'component' $choices.components (@('workflow') + @(if (-not $script:ProjectDir) { 'themes' }) + @(@((Get-RepoMcp).Keys) | ForEach-Object { "mcp:$_" }))
+  & $many 'plugin' $choices.plugins $choices.allPlugins
+  & $many 'skill' $choices.skills $choices.allSkills
+  $presets = @((Get-ModelsManifest)['presets'].Keys)
+  & $one 'modelPreset' $choices.modelPreset ($presets + 'custom')
+  if ($choices.modelPreset -eq 'custom') {
+    if ($choices.models -isnot [System.Collections.IDictionary]) { throw 'custom models must be an object of agent -> {model, effort}' }
+    foreach ($name in @($choices.models.Keys)) {
+      $choice = $choices.models[$name]
+      if ($choice -isnot [System.Collections.IDictionary] -or $ValidModels -notcontains $choice['model']) { throw "agent '$name' has no valid model" }
+      $effort = if ($choice.Contains('effort')) { [string] $choice['effort'] } else { '' }
+      if ($ValidEfforts -notcontains $effort -or ($choice['model'] -eq 'haiku' -and $effort)) { throw "agent '$name' has no valid effort" }
+    }
+  } else { $choices.models = Copy-Dict (Get-ModelsManifest)['presets'][$choices.modelPreset]['agents'] }
+  $choices.components = [string[]] @($choices.components)
+  $choices.plugins = [string[]] @($choices.plugins)
+  $choices.skills = [string[]] @($choices.skills)
+  return $choices
+}
+
+function Invoke-Api {
+  $verb = if ($Names.Count -gt 0) { $Names[0] } else { '' }
+  $json = { param($Value) [Console]::Out.WriteLine((ConvertTo-Json -InputObject $Value -Depth 10)) }
+  switch ($verb) {
+    'state' { & $json (Get-ApiState); return 0 }
+    'save' {
+      try {
+        $text = if ($Names.Count -gt 1) { [IO.File]::ReadAllText($Names[1]) } else { [Console]::In.ReadToEnd() }
+        $given = ConvertFrom-Json -InputObject $text -AsHashtable
+        Save-Choices (Resolve-ApiChoices $given)
+        & $json ([ordered]@{ saved = $true; path = $LocalPath })
+        return 0
+      }
+      catch { & $json ([ordered]@{ error = "$($_.Exception.Message)" }); return 1 }
+    }
+    default { & $json ([ordered]@{ error = "unknown api verb '$verb': use state or save" }); return 2 }
+  }
 }
 
 # Custom models: a model, then an effort, per agent. Returns $false on esc.
@@ -3235,7 +4745,7 @@ function Invoke-ModelsMenu {
   $local['modelPreset'] = $choices.modelPreset
   if ($choices.modelPreset -eq 'custom') { $local['models'] = $choices.models } else { $local.Remove('models') }
   Write-Json $LocalPath $local
-  $script:Local = Read-Json $LocalPath
+  $script:Local = Read-Local $LocalPath
   Say ''
   Install-Agents
 }
@@ -3345,8 +4855,8 @@ function Get-MainOptions {
   $options = @(
     New-Option 'setup' (T 'Set up') (T 'choose where, persona, components, plugins, skills and models, then install') '' $setUp
     New-Option 'models' (T 'Subagent models') (T 'a preset, or a model and effort per agent') '' $setUp
-    New-Option 'upgrade' (T 'Update float-ai') (T 'get the latest version and reinstall with your choices') '' $keep (Get-UpdateBadge 'floatAi')
-    New-Option 'tools' (T 'Update tools') (T 'claude, codegraph, engram, git, node: see versions and update them') '' $keep (Get-UpdateBadge 'tools')
+    New-Option 'upgrade' (T 'Update float-ai') (T 'get the latest float-ai and Gentle Shell, and reinstall with your choices') '' $keep (Get-UpdateBadge 'floatAi')
+    New-Option 'tools' (T 'Update tools') (T 'claude, codegraph, engram, gentle-pi, git, node: see versions and update them') '' $keep (Get-UpdateBadge 'tools')
     New-Option 'skills' (T 'Update skills') (T 'skills from their own repositories: see commits and update them') '' $keep (Get-UpdateBadge 'skills')
     New-Option 'extras' (T 'Remove extras') (T 'plugins, MCP servers and skills float-ai does not manage') '' $keep
     New-Option 'doctor' (T 'Check') (T 'what differs from your choices') '' $keep
@@ -3400,17 +4910,23 @@ function Invoke-Install([switch] $Preview) {
     if (Test-LiveWanted) {
       $sections = @('Models', 'Files', 'Settings')
       if (-not $SkipPlugins) { $sections += @('Local marketplaces', 'Marketplaces and plugins') }
-      $sections += @('Skills from their repositories', 'MCP servers')
+      $sections += 'Skills from their repositories'
+      if ((Get-GentlePackage)) { $sections += 'From Gentle Shell' }
+      $sections += 'MCP servers'
+      if ($GentleDir -and -not $script:ProjectDir) { $sections += 'Gentle Shell' }
       Start-Live $(if ($DryRun) { T 'Previewing the install' } else { T 'Installing' }) $sections
     }
-    if (-not $DryRun) { Say "Backups go to $BackupDir" }
+    if (-not $DryRun) { Say (T 'Backups go to {0}' @(Format-Home $BackupDir)) }
     Sync-Models
     Install-Files
     Install-Settings
     Protect-LocalFiles
     if (-not $SkipPlugins) { Install-Clones; Install-Plugins }
     Install-Skills
+    Install-FromGentle
     Install-Mcp
+    Install-ForGentle
+    if ($GentleDir -and -not $script:ProjectDir) { Resolve-GentleDropped }
     Resolve-Dropped
     Save-InstalledRecord
     Install-LinkIfMissing
@@ -3418,7 +4934,7 @@ function Invoke-Install([switch] $Preview) {
   }
   finally {
     # A run that stopped early leaves the live screen as it was, with its log written.
-    if ($script:Live) { $log = $script:Live.LogPath; Exit-Live; Write-Host ''; Say "Full log: $log" }
+    if ($script:Live) { $log = $script:Live.LogPath; Exit-Live; Write-Host ''; Say (T 'Full log: {0}' @(Format-Home $log)) }
     $script:DryRun = $was
   }
 }
@@ -3427,9 +4943,24 @@ function Invoke-Install([switch] $Preview) {
 
 # Pulls the latest float-ai, then installs it with a fresh process, so the new script runs.
 # Returns the exit code: 1 when the pull fails, otherwise the install's.
+# Whether an upgrade may update Gentle Shell: only the package npm installed for the whole
+# machine, never a folder FLOAT_GENTLE_PACKAGE names, nor for one project.
+function Test-GentleUpgradable { return -not $env:FLOAT_GENTLE_PACKAGE -and -not $script:ProjectDir }
+
+# Updates Gentle Shell when it is installed and npm has a newer one. Returns whether that went
+# well; without the package, a newer version or an answer from npm there is nothing to do.
+function Update-GentleShell {
+  if ($Offline -or -not (Test-GentleUpgradable)) { return $true }
+  $tool = @(Get-Tools | Where-Object { $_.name -eq 'gentle-pi' }) | Select-Object -First 1
+  if (-not $tool -or (Get-ToolState $tool).Status -ne 'update') { return $true }
+  return (Update-Tools @('gentle-pi') -Upgrading) -eq 0
+}
+
 function Invoke-Upgrade {
   Section 'Update float-ai'
-  Step "git pull --ff-only in $Root"
+  # The copy that ships with an app is never pulled: the app's own update replaces it.
+  if ($Bundled) { Warn (T 'this float-ai ships with the app and updates with it: update the app to get a newer float-ai'); return 1 }
+  Step (T '{0} in {1}' @('git pull --ff-only', (Format-Home $Root)))
   if (-not $DryRun) {
     # A local branch with no remote branch to follow has nothing to pull: say so, instead of git's advice.
     $upstream = "$(git -C $Root rev-parse --abbrev-ref --symbolic-full-name '@{u}' 2>$null)".Trim()
@@ -3443,6 +4974,10 @@ function Invoke-Upgrade {
     # The checkout is now at its upstream, whatever the install after it does: the saved check is stale.
     Clear-UpdateCache
   }
+  # Before the install, which copies what the package holds. When it cannot be updated, the
+  # install goes on with the version that is here, and the upgrade still ends as failed.
+  $gentle = Update-GentleShell
+  if (-not $gentle) { Warn (T 'Gentle Shell was not updated: close it and try again, or run {0} in a terminal with permission to write there' @('npm install -g gentle-pi@latest')) }
   $arguments = @('-NoProfile', '-File', (Join-Path $Root 'float.ps1'), 'install')
   if ($script:ProjectDir) { $arguments += @('-Project', $script:ProjectDir) }
   if ($Prune) { $arguments += '-Prune' }
@@ -3462,7 +4997,8 @@ function Invoke-Upgrade {
   }
   # The install wrote float.local.json (its record of what it installed): a menu that stays
   # open must save its next choices over that file, not over what it read before.
-  $script:Local = Read-Json $script:LocalPath
+  $script:Local = Read-Local $script:LocalPath
+  if ($code -eq 0 -and -not $gentle) { return 1 }
   return $code
 }
 
@@ -3481,9 +5017,52 @@ function Get-LinkTarget {
   return [pscustomobject]@{ Bin = $bin; File = $file; Text = $text }
 }
 
+# The <Name>.ps1 that a former <Name> command Install-Link wrote runs: the path after -File,
+# quoted for cmd.exe or for sh. $null for any other file.
+function Get-FormerLinkScript([string] $Text, [string] $Name) {
+  $match = [regex]::Match($Text, @'
+pwsh -NoProfile -File (?:"([^"\r\n]+)"|'((?:[^'\r\n]|'\\'')+)')
+'@)
+  if (-not $match.Success) { return $null }
+  $path = if ($match.Groups[1].Success) { $match.Groups[1].Value.Replace('%%', '%') }
+    else { $match.Groups[2].Value.Replace("'\''", "'") }
+  # Either separator: a command written on Windows names a Windows path wherever it is read.
+  if (($path -split '[\\/]')[-1] -ne "$Name.ps1") { return $null }
+  return $path
+}
+
+# Under its earlier names the command was batrix, then poly, written next to where float-ai
+# goes (on Windows in its own batrix/bin or poly/bin folder). Each ran batrix.ps1 or poly.ps1:
+# remove it when that script is gone or is this kit's own former one, and keep one that runs
+# a script of that name still there elsewhere (another checkout that still uses the name).
+function Remove-FormerLink {
+  foreach ($name in @('batrix', 'poly')) {
+    $bin = if ($env:FLOAT_AI_BIN) { $env:FLOAT_AI_BIN }
+      elseif ($IsWindows) { Join-Path $env:LOCALAPPDATA "$name/bin" }
+      else { Join-Path $HomeDir '.local/bin' }
+    $file = Join-Path $bin $(if ($IsWindows) { "$name.cmd" } else { $name })
+    if (-not (Test-Path -LiteralPath $file -PathType Leaf)) { continue }
+    $script = Get-FormerLinkScript ([IO.File]::ReadAllText($file)) $name
+    if (-not $script) { continue }
+    $comparison = if ($IsWindows) { [StringComparison]::OrdinalIgnoreCase } else { [StringComparison]::Ordinal }
+    $own = try { [string]::Equals([IO.Path]::GetFullPath($script), [IO.Path]::GetFullPath((Join-Path $Root "$name.ps1")), $comparison) } catch { $false }
+    if (-not $own -and (Test-Path -LiteralPath $script -PathType Leaf)) { continue }
+    Step (T 'remove the former command {0}' @($file))
+    if ($DryRun) { continue }
+    Remove-Item -LiteralPath $file -Force
+    # Its own folder goes too once empty; an empty folder left on the PATH does no harm.
+    if ($IsWindows -and -not $env:FLOAT_AI_BIN) {
+      foreach ($dir in @($bin, (Split-Path -Parent $bin))) {
+        if ((Test-Path -LiteralPath $dir) -and -not (Get-ChildItem -LiteralPath $dir -Force)) { Remove-Item -LiteralPath $dir -Force }
+      }
+    }
+  }
+}
+
 # Every install adds the float-ai command when it is missing, so it does not depend on the installer.
 function Install-LinkIfMissing {
   if ($script:ProjectDir) { return }
+  Remove-FormerLink
   $target = Get-LinkTarget
   if ((Test-Tool 'float-ai') -or ((Test-Path -LiteralPath $target.File) -and [IO.File]::ReadAllText($target.File) -eq $target.Text)) { return }
   Section 'float-ai command'
@@ -3497,11 +5076,12 @@ function Install-Link {
   $bin = $target.Bin
   $file = $target.File
   $text = $target.Text
-  Step "write $file"
+  Step (T 'write {0}' @($file))
   if ($DryRun) { return 0 }
   New-Item -ItemType Directory -Path $bin -Force | Out-Null
   [IO.File]::WriteAllText($file, $text, [Text.UTF8Encoding]::new($false))
   if (-not $onWindows) { chmod +x $file }
+  Remove-FormerLink
   $separator = [IO.Path]::PathSeparator
   if ($onWindows -and -not $env:FLOAT_AI_BIN) {
     # Read the user PATH as stored (unexpanded, same value kind) so %VARS% in it survive.
@@ -3512,7 +5092,7 @@ function Install-Link {
       $parts = @($raw -split [regex]::Escape($separator) | Where-Object { $_ })
       $present = @($parts | Where-Object { $_.TrimEnd('\') -ieq $bin.TrimEnd('\') -or [Environment]::ExpandEnvironmentVariables($_).TrimEnd('\') -ieq $bin.TrimEnd('\') }).Count -gt 0
       if (-not $present) {
-        Step "add $bin to your PATH"
+        Step (T 'add {0} to your PATH' @($bin))
         $key.SetValue('Path', ((@($parts) + $bin) -join $separator), $kind)
         # Setting and removing a temporary variable broadcasts the change to running programs.
         [Environment]::SetEnvironmentVariable('FLOAT_AI_PATH_REFRESH', '1', 'User')
@@ -3522,8 +5102,8 @@ function Install-Link {
     finally { $key.Dispose() }
     if (@($env:Path -split [regex]::Escape($separator)) -notcontains $bin) { $env:Path = "$env:Path$separator$bin" }
   } elseif (@($env:PATH -split [regex]::Escape($separator)) -notcontains $bin) {
-    Warn "$bin is not on your PATH."
-    if ($onWindows) { Note "Add $bin to your PATH, or run $script directly." }
+    Warn (T '{0} is not on your PATH.' @($bin))
+    if ($onWindows) { Note (T 'Add {0} to your PATH, or run {1} directly.' @($bin, $script)) }
     else {
       $folder = if ($bin -eq (Join-Path $HomeDir '.local/bin')) { '$HOME/.local/bin' } else { $bin }
       Note 'Add this line to ~/.zshrc or ~/.bashrc, then open a new terminal:'
@@ -3533,14 +5113,14 @@ function Install-Link {
   }
   # Inside a live install, the line joins install's summary box: Done there would close the screen early.
   $next = 'Open a new terminal and run float-ai from any folder (float-ai setup -Project . for one project).'
-  if ($script:Live) { Note $next } else { Done "Done. $next" }
+  if ($script:Live) { Note $next } else { Done (T 'Done. {0}' @(T $next)) }
   return 0
 }
 
 # ------------------------------------------------------------------ main
 
 try { if ($Project) { Set-Scope $Project } }
-catch { Write-Host $_.Exception.Message -ForegroundColor Red; exit 1 }
+catch { if ($script:Events) { Write-Event 'error' $_.Exception.Message } else { Write-Host $_.Exception.Message -ForegroundColor Red }; exit 1 }
 
 # Output draws with box, bullet and check characters; the console is put back as it was on exit.
 # A process without a console cannot change it; output then goes out as it is.
@@ -3569,7 +5149,8 @@ try {
     'backups' { Show-Backups }
     'optimize' { exit (Invoke-Optimize) }
     'check-updates' { try { Save-UpdateCheck } catch { exit 1 } }
-    'update' { if (-not $DryRun) { Say "Backups go to $BackupDir" }; Update-Skills }
+    'api' { exit (Invoke-Api) }
+    'update' { if (-not $DryRun) { Say (T 'Backups go to {0}' @(Format-Home $BackupDir)) }; Update-Skills }
     'upgrade' { exit (Invoke-Upgrade) }
     'link' { exit (Install-Link) }
     'tools' { if ($Names) { exit ([int] ((Update-Tools $Names) -gt 0)) } else { Show-Tools } }
@@ -3584,8 +5165,9 @@ finally {
   # What an update changed makes the saved check old: forget it, so no star stays behind.
   # upgrade, tools and skills clear it themselves, from the command line and the menu alike.
   if ($Command -eq 'update') { Clear-UpdateCache }
-  try { Limit-Backups } catch { Warn "could not tidy the old backups: $($_.Exception.Message)" }
+  try { Limit-Backups } catch { Warn (T 'could not tidy the old backups: {0}' @($_.Exception.Message)) }
   if ($Interactive) { [Console]::Out.Write("$Esc[?25h") }
   if ($OutputEncodingWas) { try { [Console]::OutputEncoding = $OutputEncodingWas } catch { } }
   foreach ($dir in $script:Checkouts.Values) { Remove-Item -LiteralPath $dir -Recurse -Force -ErrorAction SilentlyContinue }
+  Remove-GentleAiStage
 }
