@@ -125,9 +125,8 @@ function New-FloatSandbox([string] $Path, [string] $Ref, $SkillFrom) {
   $tools = Read-TestJson (Join-Path $sb.Repo 'manifest/tools.json')
   $tools['tools'] = @($tools['tools'] | Where-Object { $_['name'] -in @('claude', 'git') })
   Write-TestJson (Join-Path $sb.Repo 'manifest/tools.json') $tools
-  # Two more skills of float-ai's own under claude/skills, beside judgment-day, so the tests of
-  # those have some to work with (the other skills float-ai installs come from Gentle Shell:
-  # New-GentlePackage).
+  # Two skills of float-ai's own under claude/skills, so the tests of those have some to work
+  # with (the skills float-ai ships come from Gentle Shell: New-GentlePackage).
   foreach ($name in 'own-one', 'own-two') {
     $skill = Join-Path $sb.Repo "claude/skills/$name"
     New-Item -ItemType Directory -Force -Path (Join-Path $skill 'references') | Out-Null
@@ -145,8 +144,7 @@ function New-FloatSandbox([string] $Path, [string] $Ref, $SkillFrom) {
 
 # A gentle-pi package as Gentle Shell 5.1 ships it, with what float-ai takes from it
 # (manifest/gentle.json): its skills, named gentle-ai-<name>, one of them with a reference
-# file, the doc they link, and the workflow agents with Gentle Shell's tool names. It ships its
-# own judgment-day and Judgment Day agents too, which float-ai leaves for its own.
+# file, the doc they link, and the workflow and Judgment Day agents with Gentle Shell's tool names.
 function New-GentlePackage([string] $Dir) {
   Write-TestJson (Join-Path $Dir 'package.json') ([ordered]@{ name = 'gentle-pi'; version = '5.1.0' })
   foreach ($name in 'branch-pr', 'chained-pr', 'cognitive-doc-design', 'comment-writer', 'gentle-ui-design', 'issue-creation', 'judgment-day', 'skill-creator', 'skill-improver', 'tui-design', 'work-unit-commits', 'skill-registry') {
@@ -161,12 +159,12 @@ function New-GentlePackage([string] $Dir) {
   # Polymate app: the package still ships them, and install leaves them out.
   New-Item -ItemType Directory -Force -Path (Join-Path $Dir 'skills/design') | Out-Null
   [IO.File]::WriteAllText((Join-Path $Dir 'skills/design/SKILL.md'), "---`nname: gentle-design`ndescription: `"Trigger: design a screen.`"`n---`n`nGentle Shell's design.`nThe ``/gentle:design`` commands are optional shortcuts: every action also works through this skill and the ``gentle_design`` tool. When ``gentle_design`` or ``gentle_design_comments`` is not declared, call it from ``codemode`` as ``tools.gentle_design({...})`` or ``tools.gentle_design_comments({...})`` with the same arguments.`n- ``/gentle:design sync`` writes the system.`n- Read the open comments with the ``gentle_design_comments`` tool.`n- Mention that ``/gentle:design open <slug>`` shows the canvas.`n")
-  New-Item -ItemType Directory -Force -Path (Join-Path $Dir 'skills/skill-creator/references'), (Join-Path $Dir 'docs'), (Join-Path $Dir 'assets/agents') | Out-Null
-  [IO.File]::WriteAllText((Join-Path $Dir 'skills/skill-creator/references/prompts-and-formats.md'), "Prompts.`n")
+  New-Item -ItemType Directory -Force -Path (Join-Path $Dir 'skills/judgment-day/references'), (Join-Path $Dir 'docs'), (Join-Path $Dir 'assets/agents') | Out-Null
+  [IO.File]::WriteAllText((Join-Path $Dir 'skills/judgment-day/references/prompts-and-formats.md'), "Prompts.`n")
   # Empty files, as a skill may ship: one Markdown, one not.
-  New-Item -ItemType Directory -Force -Path (Join-Path $Dir 'skills/skill-creator/assets') | Out-Null
-  [IO.File]::WriteAllBytes((Join-Path $Dir 'skills/skill-creator/references/empty.md'), [byte[]] @())
-  [IO.File]::WriteAllBytes((Join-Path $Dir 'skills/skill-creator/assets/.keep'), [byte[]] @())
+  New-Item -ItemType Directory -Force -Path (Join-Path $Dir 'skills/judgment-day/assets') | Out-Null
+  [IO.File]::WriteAllBytes((Join-Path $Dir 'skills/judgment-day/references/empty.md'), [byte[]] @())
+  [IO.File]::WriteAllBytes((Join-Path $Dir 'skills/judgment-day/assets/.keep'), [byte[]] @())
   [IO.File]::WriteAllText((Join-Path $Dir 'docs/skill-style-guide.md'), "Style guide.`n")
   foreach ($name in 'jd-judge-a', 'jd-judge-b') {
     [IO.File]::WriteAllText((Join-Path $Dir "assets/agents/$name.md"), "---`nname: $name`ndescription: Judge.`ntools:`n  - `"*`": false`n  - read`n  - grep`n  - find`n  - bash`n---`n`nYou are $name for Gentle AI.`n")

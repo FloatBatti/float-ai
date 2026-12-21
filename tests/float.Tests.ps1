@@ -1829,35 +1829,29 @@ Describe 'Gentle Shell: the same skills and agents for both engines' {
   }
 
   It "copies Gentle Shell's version of its skills into the Claude Code folder, each named as its folder, with what they link" {
-    foreach ($name in 'branch-pr', 'chained-pr', 'cognitive-doc-design', 'comment-writer', 'issue-creation', 'skill-creator', 'skill-improver', 'work-unit-commits') {
+    foreach ($name in 'branch-pr', 'chained-pr', 'cognitive-doc-design', 'comment-writer', 'issue-creation', 'judgment-day', 'skill-creator', 'skill-improver', 'work-unit-commits') {
       $text = Get-Content -Raw (Join-Path $sb.Home "skills/$name/SKILL.md")
       $text | Should -Match "(?m)^name: $name$"
       $text | Should -Match "Gentle Shell's $name\."
     }
-    Get-Content -Raw (Join-Path $sb.Home 'skills/skill-creator/references/prompts-and-formats.md') | Should -Match 'Prompts'
+    Get-Content -Raw (Join-Path $sb.Home 'skills/judgment-day/references/prompts-and-formats.md') | Should -Match 'Prompts'
     Get-Content -Raw (Join-Path $sb.Home 'docs/skill-style-guide.md') | Should -Match 'Style guide'
     Join-Path $sb.Home 'skills/skill-registry' | Should -Not -Exist
-    @((Read-TestJson $local)['installed']['skills']) | Should -Contain 'skill-creator'
+    @((Read-TestJson $local)['installed']['skills']) | Should -Contain 'judgment-day'
   }
 
-  It "installs float-ai's own Judgment Day over the copies Gentle Shell ships, with this machine's model" {
-    $skill = Get-Content -Raw (Join-Path $sb.Home 'skills/judgment-day/SKILL.md')
-    $skill | Should -Match "This is float-ai's review\."
-    $skill | Should -Not -Match "Gentle Shell's judgment-day"
-    Get-Content -Raw (Join-Path $sb.Home 'skills/judgment-day/references/prompts-and-formats.md') | Should -Match '# Judgment Day Prompts and Formats'
-    $install.Text | Should -Match 'copy skills/judgment-day/SKILL\.md'
-    $install.Text | Should -Not -Match 'skills/judgment-day from Gentle Shell|agents/jd-[^\n]* from Gentle Shell'
+  It "turns Gentle Shell's Judgment Day agents into Claude Code agents, with Claude Code's tool names and this machine's model" {
     $judge = Get-Content -Raw (Join-Path $sb.Home 'agents/jd-judge-a.md')
     $judge | Should -Match '(?m)^name: jd-judge-a$'
-    $judge | Should -Match 'You are a judgment-day adversarial reviewer \(Judge A\)\.'
-    $judge | Should -Not -Match 'for Gentle AI'
+    $judge | Should -Match '(?m)^tools: Read, Grep, Glob, Bash$'
     $judge | Should -Match '(?m)^model: opus$'
     $judge | Should -Match '(?m)^effort: high$'
+    $judge | Should -Match 'You are jd-judge-a for Gentle AI\.'
+    $judge | Should -Not -Match '\*'
     $fix = Get-Content -Raw (Join-Path $sb.Home 'agents/jd-fix-agent.md')
-    $fix | Should -Match 'You are a judgment-day surgical fix agent\.'
+    $fix | Should -Match '(?m)^tools: Read, Grep, Glob, Edit, Write, Bash$'
     $fix | Should -Match '(?m)^model: sonnet$'
     $fix | Should -Match '(?m)^effort: medium$'
-    @((Read-TestJson $local)['installed']['skills']) | Should -Contain 'judgment-day'
   }
 
   It "puts the catalog skills in Gentle Shell's skills folder too, with their source marker" {
@@ -1897,12 +1891,12 @@ Describe 'Gentle Shell: the same skills and agents for both engines' {
   }
 
   It 'makes doctor report a copied skill edited by hand, and install put it back with a backup' {
-    Add-Content -LiteralPath (Join-Path $sb.Home 'skills/skill-creator/SKILL.md') -Value 'edited by hand'
+    Add-Content -LiteralPath (Join-Path $sb.Home 'skills/judgment-day/SKILL.md') -Value 'edited by hand'
     $doctor = Invoke-Float $sb @('doctor', '-Offline') -Environment $vars
     $doctor.ExitCode | Should -Be 1
-    $doctor.Text | Should -Match 'differs: skills/skill-creator'
+    $doctor.Text | Should -Match 'differs: skills/judgment-day'
     (Invoke-Float $sb @('install', '-SkipPlugins') -Environment $vars).ExitCode | Should -Be 0
-    Get-Content -Raw (Join-Path $sb.Home 'skills/skill-creator/SKILL.md') | Should -Not -Match 'edited by hand'
+    Get-Content -Raw (Join-Path $sb.Home 'skills/judgment-day/SKILL.md') | Should -Not -Match 'edited by hand'
     @(Get-ChildItem -Recurse -Force -Filter 'SKILL.md' (Join-Path $sb.Home 'backups') | Where-Object { (Get-Content -Raw $_.FullName) -match 'edited by hand' }) | Should -Not -BeNullOrEmpty
   }
 
@@ -1910,17 +1904,15 @@ Describe 'Gentle Shell: the same skills and agents for both engines' {
     $run = Invoke-Float $sb @('install', '-SkipPlugins', '-Prune') -Environment $vars
     $run.ExitCode | Should -Be 0 -Because $run.Text
     $run.Text | Should -Not -Match 'only on this machine|no longer in the repository'
-    Join-Path $sb.Home 'skills/skill-creator/SKILL.md' | Should -Exist
-    Join-Path $sb.Home 'agents/gentle-ai-worker.md' | Should -Exist
     Join-Path $sb.Home 'skills/judgment-day/SKILL.md' | Should -Exist
     Join-Path $sb.Home 'agents/jd-judge-a.md' | Should -Exist
   }
 
   It 'lists the skills it takes from Gentle Shell among the ones to choose, described by Gentle Shell' {
     $state = (Invoke-Float $sb @('api', 'state') -Environment $vars).Text | ConvertFrom-Json -AsHashtable
-    $skill = @($state['options']['skills'] | Where-Object { $_['name'] -eq 'skill-creator' })
+    $skill = @($state['options']['skills'] | Where-Object { $_['name'] -eq 'judgment-day' })
     $skill.Count | Should -Be 1
-    $skill[0]['description'] | Should -Match "Gentle Shell's skill-creator"
+    $skill[0]['description'] | Should -Match "Gentle Shell's judgment-day"
   }
 
   It 'says where each skill is installed: in the Claude Code folder, and in Gentle Shell or with it' {
@@ -1933,12 +1925,12 @@ Describe 'Gentle Shell: the same skills and agents for both engines' {
     $now = & $installed
     $now['demo']['claude'] | Should -Be 'ok'
     $now['demo']['gentle'] | Should -Be 'ok'
-    $now['skill-creator']['claude'] | Should -Be 'ok'
-    $now['skill-creator']['gentle'] | Should -Be 'builtin'
-    Add-Content -LiteralPath (Join-Path $sb.Home 'skills/skill-creator/SKILL.md') -Value 'edited by hand'
-    (& $installed)['skill-creator']['claude'] | Should -Be 'outdated'
+    $now['judgment-day']['claude'] | Should -Be 'ok'
+    $now['judgment-day']['gentle'] | Should -Be 'builtin'
+    Add-Content -LiteralPath (Join-Path $sb.Home 'skills/judgment-day/SKILL.md') -Value 'edited by hand'
+    (& $installed)['judgment-day']['claude'] | Should -Be 'outdated'
     (Invoke-Float $sb @('install', '-SkipPlugins') -Environment $vars).ExitCode | Should -Be 0
-    (& $installed)['skill-creator']['claude'] | Should -Be 'ok'
+    (& $installed)['judgment-day']['claude'] | Should -Be 'ok'
   }
 
   It 'gives the agents the model preset chosen later' {
@@ -2156,7 +2148,7 @@ Describe 'Gentle Shell: a copied skill keeps what is yours' {
     $sb = New-FloatSandbox (Join-Path $TestDrive 'gentle-yours')
     $gentle = Join-Path $TestDrive 'gentle-yours/gentle-home'
     $vars = @{ FLOAT_GENTLE_DIR = $gentle }
-    $skill = Join-Path $sb.Home 'skills/skill-creator'
+    $skill = Join-Path $sb.Home 'skills/judgment-day'
     $install = Invoke-Float $sb @('install', '-SkipPlugins') -Environment $vars
   }
 
@@ -2172,14 +2164,14 @@ Describe 'Gentle Shell: a copied skill keeps what is yours' {
     Set-Content -LiteralPath (Join-Path $skill '.DS_Store') -Value 'finder'
     $run = Invoke-Float $sb @('install', '-SkipPlugins') -Environment $vars
     $run.ExitCode | Should -Be 0 -Because $run.Text
-    $run.Text | Should -Match 'only on this machine: skills/skill-creator/mine\.md \(use -Prune to delete it\)'
+    $run.Text | Should -Match 'only on this machine: skills/judgment-day/mine\.md \(use -Prune to delete it\)'
     $run.Text | Should -Not -Match '\.DS_Store'
     $run.Text | Should -Not -Match ([regex]::Escape($Arrow))
     Join-Path $skill 'mine.md' | Should -Exist
     $doctor = Invoke-Float $sb @('doctor', '-Offline') -Environment $vars
     $doctor.ExitCode | Should -Be 1
-    $doctor.Text | Should -Match 'only on this machine: skills/skill-creator/mine\.md'
-    $doctor.Text | Should -Not -Match 'differs: skills/skill-creator|\.DS_Store'
+    $doctor.Text | Should -Match 'only on this machine: skills/judgment-day/mine\.md'
+    $doctor.Text | Should -Not -Match 'differs: skills/judgment-day|\.DS_Store'
   }
 
   It 'puts back an edited file of the skill and keeps the files of yours beside it' {
@@ -2194,7 +2186,7 @@ Describe 'Gentle Shell: a copied skill keeps what is yours' {
   It 'deletes a file of yours only with -Prune, after a backup' {
     $run = Invoke-Float $sb @('install', '-SkipPlugins', '-Prune') -Environment $vars
     $run.ExitCode | Should -Be 0 -Because $run.Text
-    $run.Text | Should -Match 'delete skills/skill-creator/mine\.md'
+    $run.Text | Should -Match 'delete skills/judgment-day/mine\.md'
     Join-Path $skill 'mine.md' | Should -Not -Exist
     Join-Path $skill 'SKILL.md' | Should -Exist
     @(Get-ChildItem -Recurse -Force -Filter 'mine.md' (Join-Path $sb.Home 'backups')) | Should -Not -BeNullOrEmpty
@@ -2675,7 +2667,7 @@ Describe "Gentle AI's installer: its Claude Code edition, with float-ai's own on
   }
 
   It "takes the installer's skills, shared files and agents as it wrote them" {
-    Get-Content -Raw (Join-Path $sb.Home 'skills/judgment-day/SKILL.md') | Should -Match "This is float-ai's review\." -Because "float-ai's own Judgment Day wins over the installer's"
+    Get-Content -Raw (Join-Path $sb.Home 'skills/judgment-day/SKILL.md') | Should -Match "Gentle AI's Claude Code judgment-day\."
     Join-Path $sb.Home 'skills/go-testing' | Should -Not -Exist -Because 'the installer writes it, but float-ai no longer takes it'
     Get-Content -Raw (Join-Path $sb.Home 'skills/_shared/skill-resolver.md') | Should -Match "Gentle AI's skill resolver\."
     foreach ($lens in 'review-risk', 'review-resilience', 'review-readability', 'review-reliability', 'review-refuter') {
@@ -2683,9 +2675,9 @@ Describe "Gentle AI's installer: its Claude Code edition, with float-ai's own on
     }
     $install.Text | Should -Not -Match ([regex]::Escape([string] [char] 0x26A0)) -Because 'nothing is missing'
     $judge = Get-Content -Raw (Join-Path $sb.Home 'agents/jd-judge-a.md')
-    $judge | Should -Match 'You are a judgment-day adversarial reviewer \(Judge A\)\.'
-    $judge | Should -Not -Match "Gentle AI's judge A"
-    $judge | Should -Match '(?m)^model: opus$' -Because "this machine's model choice applies to float-ai's own agents"
+    $judge | Should -Match "Gentle AI's judge A for Claude Code\."
+    $judge | Should -Match '(?m)^tools: Read, Glob, Grep$'
+    $judge | Should -Match '(?m)^model: opus$' -Because "this machine's model choice still applies"
     $lens = Get-Content -Raw (Join-Path $sb.Home 'agents/review-risk.md')
     $lens | Should -Match '(?m)^model: sonnet$'
     $lens | Should -Match '(?m)^effort: medium$' -Because "the preset chooses the review lenses' model too"
@@ -2771,7 +2763,7 @@ Describe "Gentle AI's installer missing or failing" {
     $env.Contains('GENTLE_AI_NO_SELF_UPDATE') | Should -BeFalse
     Join-Path $sb.Home 'skills/skill-registry' | Should -Not -Exist
     $run.Text | Should -Not -Match 'Gentle Shell has no skills/skill-registry'
-    Get-Content -Raw (Join-Path $sb.Home 'skills/skill-creator/SKILL.md') | Should -Match "Gentle Shell's skill-creator\." -Because 'the package still gives its own'
+    Get-Content -Raw (Join-Path $sb.Home 'skills/judgment-day/SKILL.md') | Should -Match "Gentle Shell's judgment-day\." -Because 'the package still gives its own'
   }
 
   It "says the installer failed, with its last line, and keeps going without it" {
@@ -2855,7 +2847,7 @@ Describe 'Gentle Shell found without FLOAT_GENTLE_PACKAGE' {
     $vars = @{ FLOAT_GENTLE_PACKAGE = $null }
     $run = Invoke-Float $sb @('install', '-SkipPlugins') -Environment $vars
     $run.ExitCode | Should -Be 0 -Because $run.Text
-    foreach ($file in 'skills/skill-creator/SKILL.md', 'skills/work-unit-commits/SKILL.md', 'agents/gentle-ai-explore.md', 'agents/gentle-ai-verify.md', 'agents/gentle-ai-worker.md') {
+    foreach ($file in 'skills/judgment-day/SKILL.md', 'skills/work-unit-commits/SKILL.md', 'agents/jd-judge-a.md', 'agents/jd-judge-b.md', 'agents/jd-fix-agent.md', 'agents/gentle-ai-worker.md') {
       Join-Path $sb.Home $file | Should -Exist
     }
     $run.Text | Should -Not -Match 'Gentle Shell was not found|npm install -g gentle-pi'
@@ -2870,7 +2862,7 @@ Describe 'Gentle Shell found without FLOAT_GENTLE_PACKAGE' {
     Write-TestJson (Join-Path $other 'package.json') ([ordered]@{ name = 'not-gentle'; version = '1.0.0' })
     $run = Invoke-Float $sb @('install', '-SkipPlugins') -Environment @{ FLOAT_GENTLE_PACKAGE = $null }
     $run.ExitCode | Should -Be 0 -Because $run.Text
-    Join-Path $sb.Home 'agents/gentle-ai-worker.md' | Should -Not -Exist
+    Join-Path $sb.Home 'agents/jd-judge-a.md' | Should -Not -Exist
     $run.Text | Should -Match 'npm install -g gentle-pi'
   }
 
@@ -2912,7 +2904,7 @@ Describe 'Gentle Shell found without FLOAT_GENTLE_PACKAGE' {
     $vars = @{ FLOAT_GENTLE_PACKAGE = $null }
     $run = Invoke-Float $sb @('install', '-SkipPlugins') -Environment $vars
     $run.ExitCode | Should -Be 0 -Because $run.Text
-    $hint = "Gentle Shell (npm package gentle-pi) was not found, so Gentle AI's review and agents are not installed: get it with npm install -g gentle-pi"
+    $hint = "Gentle Shell (npm package gentle-pi) was not found, so Gentle AI's review, Judgment Day and agents are not installed: get it with npm install -g gentle-pi"
     ([regex]::Matches($run.Text, [regex]::Escape($hint))).Count | Should -Be 1 -Because $run.Text
     $run.Text | Should -Not -Match "Gentle AI's installer \(gentle-ai\) was not found"
     Get-Content -Raw (Join-Path $sb.Home 'CLAUDE.md') | Should -Match '# float-ai'
@@ -2925,20 +2917,18 @@ Describe 'Gentle Shell found without FLOAT_GENTLE_PACKAGE' {
 Describe 'Gentle Shell missing or out of scope' {
   It 'copies nothing without a package, names what is missing, and keeps what an earlier install copied' {
     $sb = New-FloatSandbox (Join-Path $TestDrive 'no-gentle')
-    New-Item -ItemType Directory -Force -Path (Join-Path $sb.Home 'skills/skill-creator') | Out-Null
-    Set-Content -LiteralPath (Join-Path $sb.Home 'skills/skill-creator/SKILL.md') -Value "---`nname: skill-creator`n---`nan earlier copy"
+    New-Item -ItemType Directory -Force -Path (Join-Path $sb.Home 'skills/judgment-day') | Out-Null
+    Set-Content -LiteralPath (Join-Path $sb.Home 'skills/judgment-day/SKILL.md') -Value "---`nname: judgment-day`n---`nan earlier copy"
     $none = @{ FLOAT_GENTLE_PACKAGE = $null }
     $run = Invoke-Float $sb @('install', '-SkipPlugins', '-Prune') -Environment $none
     $run.ExitCode | Should -Be 0 -Because $run.Text
     $run.Text | Should -Match 'Gentle Shell was not found, so these were not installed: [^\n]*skills/chained-pr, '
     $run.Text | Should -Match 'not installed: [^\n]*skills/work-unit-commits'
-    $run.Text | Should -Match 'agents/gentle-ai-worker\.md'
-    $run.Text | Should -Not -Match 'not installed: [^\n]*skills/skill-creator'
-    $run.Text | Should -Not -Match 'only on this machine: skills/skill-creator'
-    Get-Content -Raw (Join-Path $sb.Home 'skills/skill-creator/SKILL.md') | Should -Match 'an earlier copy'
-    Join-Path $sb.Home 'agents/gentle-ai-worker.md' | Should -Not -Exist
-    Get-Content -Raw (Join-Path $sb.Home 'skills/judgment-day/SKILL.md') | Should -Match "This is float-ai's review\." -Because 'Judgment Day is float-ai''s own and needs no package'
-    Join-Path $sb.Home 'agents/jd-judge-a.md' | Should -Exist
+    $run.Text | Should -Match 'agents/jd-fix-agent\.md'
+    $run.Text | Should -Not -Match 'not installed: [^\n]*skills/judgment-day'
+    $run.Text | Should -Not -Match 'only on this machine: skills/judgment-day'
+    Get-Content -Raw (Join-Path $sb.Home 'skills/judgment-day/SKILL.md') | Should -Match 'an earlier copy'
+    Join-Path $sb.Home 'agents/jd-judge-a.md' | Should -Not -Exist
     (Invoke-Float $sb @('doctor', '-Offline') -Environment $none).Text | Should -Match 'Gentle Shell was not found, so these were not installed'
   }
 
@@ -2960,20 +2950,20 @@ Describe 'Gentle Shell missing or out of scope' {
     $sb = New-FloatSandbox (Join-Path $TestDrive 'gentle-agents')
     $agents = Join-Path $sb.GentlePackage 'assets/agents'
     # A list at column 0 with CRLF line endings, no tools key (every tool), and only unknown tools.
-    [IO.File]::WriteAllText((Join-Path $agents 'gentle-ai-explore.md'), "---`r`nname: gentle-ai-explore`r`ndescription: Explorer.`r`ntools:`r`n- read`r`n- bash`r`n---`r`n`r`nBody.`r`n")
-    [IO.File]::WriteAllText((Join-Path $agents 'gentle-ai-verify.md'), "---`nname: gentle-ai-verify`ndescription: Verifier.`n---`n`nBody.`n")
-    [IO.File]::WriteAllText((Join-Path $agents 'gentle-ai-worker.md'), "---`nname: gentle-ai-worker`ndescription: Worker.`ntools: [codemode]`n---`n`nBody.`n")
+    [IO.File]::WriteAllText((Join-Path $agents 'jd-judge-a.md'), "---`r`nname: jd-judge-a`r`ndescription: Judge.`r`ntools:`r`n- read`r`n- bash`r`n---`r`n`r`nBody.`r`n")
+    [IO.File]::WriteAllText((Join-Path $agents 'jd-judge-b.md'), "---`nname: jd-judge-b`ndescription: Judge.`n---`n`nBody.`n")
+    [IO.File]::WriteAllText((Join-Path $agents 'jd-fix-agent.md'), "---`nname: jd-fix-agent`ndescription: Fixer.`ntools: [codemode]`n---`n`nBody.`n")
     $run = Invoke-Float $sb @('install', '-SkipPlugins')
     $run.ExitCode | Should -Be 0 -Because $run.Text
-    $a = [IO.File]::ReadAllText((Join-Path $sb.Home 'agents/gentle-ai-explore.md'))
-    $a | Should -Match '(?m)^tools: Read, Bash, mcp__codegraph__codegraph_explore'
+    $a = [IO.File]::ReadAllText((Join-Path $sb.Home 'agents/jd-judge-a.md'))
+    $a | Should -Match '(?m)^tools: Read, Bash$'
     $a | Should -Not -Match '(?m)^- '
     $a.Contains("`r") | Should -BeFalse
-    $b = [IO.File]::ReadAllText((Join-Path $sb.Home 'agents/gentle-ai-verify.md'))
+    $b = [IO.File]::ReadAllText((Join-Path $sb.Home 'agents/jd-judge-b.md'))
     $b | Should -Not -Match '(?m)^tools:'
     $b | Should -Match '(?m)^model: sonnet$'
-    Join-Path $sb.Home 'agents/gentle-ai-worker.md' | Should -Not -Exist
-    $run.Text | Should -Match 'Gentle Shell has no agents/gentle-ai-worker\.md that Claude Code can use'
+    Join-Path $sb.Home 'agents/jd-fix-agent.md' | Should -Not -Exist
+    $run.Text | Should -Match 'Gentle Shell has no agents/jd-fix-agent\.md that Claude Code can use'
   }
 
   It 'warns when the package it was given is not there' {
@@ -2981,7 +2971,7 @@ Describe 'Gentle Shell missing or out of scope' {
     $run = Invoke-Float $sb @('install', '-SkipPlugins') -Environment @{ FLOAT_GENTLE_PACKAGE = (Join-Path $TestDrive 'gentle-gone/nowhere') }
     $run.ExitCode | Should -Be 0 -Because $run.Text
     $run.Text | Should -Match 'Gentle Shell was not found at'
-    Join-Path $sb.Home 'agents/gentle-ai-worker.md' | Should -Not -Exist
+    Join-Path $sb.Home 'agents/jd-judge-a.md' | Should -Not -Exist
   }
 
   It "leaves Gentle Shell's folder alone for a project" {
