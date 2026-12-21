@@ -31,6 +31,10 @@ Gentle AI's ODD worker classes run as these agents, with `subagent_type` set: `o
 
 Judgment Day is float-ai's dual review: load the `judgment-day` skill, which runs the blind judges `jd-judge-a` and `jd-judge-b` and the fixer `jd-fix-agent`, float-ai's own agents. Gentle AI's review (`gentle-ai review`, `/rdd`) keeps its own agents: `review-risk`, `review-resilience`, `review-readability`, `review-reliability` and `review-refuter`. Run one review per change: when both would apply, ask the user which one.
 
+## Prototypes
+
+For a prototype or visual mock-up, save the HTML in the project under `design/<topic>/` and open it in the built-in browser (the Claude app's browser pane) so the user can try it. When it is meant to be shown or shared, publish it as a Design artifact.
+
 ## Safety
 
 - Never add "Co-Authored-By" or AI attribution to commits. Use conventional commits only.

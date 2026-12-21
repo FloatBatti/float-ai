@@ -2749,6 +2749,7 @@ Describe "Gentle AI's installer missing or failing" {
     $text | Should -Not -Match 'gentle-ai:persona'
     $text | Should -Match '(?s)# float-ai.*## Safety.*Never commit unless the user asks.*### Remote operations.*<!-- float:end -->' -Because "float-ai's safety rules do not depend on the installer"
     $text | Should -Match 'AI attribution'
+    $text | Should -Match '(?s)## Prototypes.*`design/<topic>/`.*built-in browser.*Design artifact.*<!-- float:end -->' -Because "float-ai's prototype rule does not depend on the installer"
     $env = (Read-TestJson (Join-Path $sb.Home 'settings.json'))['env']
     $env.Contains('DO_NOT_TRACK') | Should -BeFalse -Because 'without the installer there is nothing of it to turn off'
     $env.Contains('GENTLE_AI_NO_SELF_UPDATE') | Should -BeFalse
