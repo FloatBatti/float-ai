@@ -2201,7 +2201,9 @@ function Get-GentleAiCopyPath([string] $Bin) {
 function Test-GentleAiOnPath([string] $Bin) {
   if ($env:FLOAT_GENTLE_AI) { return $false }
   $onPath = Get-Command 'gentle-ai' -CommandType Application, ExternalScript -ErrorAction SilentlyContinue | Select-Object -First 1
-  return $null -ne $onPath -and $onPath.Source -eq $Bin
+  if (-not $onPath) { return $false }
+  $comparison = if ($IsWindows) { [StringComparison]::OrdinalIgnoreCase } else { [StringComparison]::Ordinal }
+  return [string]::Equals([IO.Path]::GetFullPath($onPath.Source), [IO.Path]::GetFullPath($Bin), $comparison)
 }
 
 # The program Gentle AI's hooks call for the installer $Bin: install's copy (Get-GentleAiCopyPath),
@@ -2252,6 +2254,7 @@ function Test-SameProgram([string] $A, [string] $B) {
 function Install-GentleAiCommand {
   if ($script:ProjectDir -or -not (Get-GentleAiOutput)) { return }
   $bin = $script:GentleAiRun.Bin
+  if (Test-GentleAiOnPath $bin) { return }
   $file = Join-Path (Get-LinkTarget).Bin (Split-Path -Leaf (Get-GentleAiCopyPath $bin))
   if (Test-SameProgram $file $bin) { return }
   if (Test-Path -LiteralPath $file -PathType Leaf) {
