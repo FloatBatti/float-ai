@@ -3140,3 +3140,56 @@ Describe 'after the renames from batrix and poly' {
     $repoMd | Should -Not -Match 'unmarked preface|poly manages|poly:'
   }
 }
+
+Describe 'The bootstrap installer' {
+  BeforeAll {
+    $origin = Join-Path $TestDrive 'bootstrap/origin'
+    New-Item -ItemType Directory -Force -Path $origin | Out-Null
+    Invoke-TestGit $origin @('init', '-q') | Out-Null
+    [IO.File]::WriteAllText((Join-Path $origin 'float.ps1'), "exit 0`n")
+    Invoke-TestGit $origin @('add', 'float.ps1') | Out-Null
+    Invoke-TestGit $origin @('commit', '-q', '-m', 'float') | Out-Null
+    # Runs install.ps1 as a file with only the FLOAT_AI_* variables of $Vars set. An installer
+    # that does not read FLOAT_AI_HOME would clone into the real home folder: it is not run.
+    function Invoke-Bootstrap([hashtable] $Vars) {
+      if ((Get-Content -Raw (Join-Path $RepoRoot 'install.ps1')) -notmatch '\$env:FLOAT_AI_HOME\b') { throw 'install.ps1 does not read FLOAT_AI_HOME, so it was not run' }
+      $names = @('FLOAT_AI_HOME', 'FLOAT_AI_REPO', 'FLOAT_AI_YES', 'FLOAT_AI_SKIP_RUN')
+      $saved = @{}
+      foreach ($name in $names) { $saved[$name] = [Environment]::GetEnvironmentVariable($name); [Environment]::SetEnvironmentVariable($name, $Vars[$name]) }
+      try {
+        $out = & pwsh -NoProfile -NonInteractive -File (Join-Path $RepoRoot 'install.ps1') 2>&1 | ForEach-Object { "$_" }
+        $code = $LASTEXITCODE
+      }
+      finally { foreach ($name in $names) { [Environment]::SetEnvironmentVariable($name, $saved[$name]) } }
+      return [pscustomobject]@{ ExitCode = $code; Text = (@($out) -join "`n") }
+    }
+  }
+
+  It 'clones the repository FLOAT_AI_REPO names into FLOAT_AI_HOME, and stops there with FLOAT_AI_SKIP_RUN=1' {
+    $dir = Join-Path $TestDrive 'bootstrap/clone'
+    $run = Invoke-Bootstrap @{ FLOAT_AI_HOME = $dir; FLOAT_AI_REPO = $origin; FLOAT_AI_SKIP_RUN = '1' }
+    $run.ExitCode | Should -Be 0 -Because $run.Text
+    Join-Path $dir 'float.ps1' | Should -Exist
+    $run.Text | Should -Match 'float\.ps1 \(FLOAT_AI_SKIP_RUN=1\)'
+  }
+
+  It 'names FLOAT_AI_HOME when that folder already holds something else' {
+    $dir = Join-Path $TestDrive 'bootstrap/taken'
+    New-Item -ItemType Directory -Force -Path $dir | Out-Null
+    Set-Content -LiteralPath (Join-Path $dir 'mine.txt') -Value 'mine'
+    $run = Invoke-Bootstrap @{ FLOAT_AI_HOME = $dir; FLOAT_AI_REPO = $origin; FLOAT_AI_SKIP_RUN = '1' }
+    $run.ExitCode | Should -Be 1 -Because $run.Text
+    $run.Text | Should -Match 'choose another folder with FLOAT_AI_HOME'
+    Get-Content -Raw (Join-Path $dir 'mine.txt') | Should -Match 'mine'
+  }
+
+  It 'names only the FLOAT_AI_* variables in the installers and the READMEs' {
+    foreach ($file in 'install.ps1', 'install.sh', 'install.cmd', 'README.md', 'README.es.md') {
+      Get-Content -Raw (Join-Path $RepoRoot $file) | Should -Not -Match '\bFLOAT_(HOME|REPO|YES|SKIP_RUN)\b' -Because $file
+    }
+    $sh = Get-Content -Raw (Join-Path $RepoRoot 'install.sh')
+    $sh | Should -Match '\$\{FLOAT_AI_HOME:-'
+    $sh | Should -Match '\$\{FLOAT_AI_REPO:-'
+    $sh | Should -Match '\$\{FLOAT_AI_SKIP_RUN:-'
+  }
+}

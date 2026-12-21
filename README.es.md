@@ -69,7 +69,7 @@ irm https://raw.githubusercontent.com/FloatBatti/float-ai/main/install.ps1 | iex
 curl -fsSL https://raw.githubusercontent.com/FloatBatti/float-ai/main/install.sh | bash
 ```
 
-El instalador clona float-ai en `~/float-ai` (define `FLOAT_HOME` para elegir otra carpeta), agrega el comando `float-ai` a tu PATH y abre el menú. Vuelve a ejecutarlo cuando quieras para actualizar. Para hacerlo a mano:
+El instalador clona float-ai en `~/float-ai` (define `FLOAT_AI_HOME` para elegir otra carpeta), agrega el comando `float-ai` a tu PATH y abre el menú. Vuelve a ejecutarlo cuando quieras para actualizar. Para hacerlo a mano:
 
 ```powershell
 git clone https://github.com/FloatBatti/float-ai

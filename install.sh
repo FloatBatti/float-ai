@@ -8,9 +8,9 @@
 # It never installs packages itself: when git or pwsh is missing it prints the command to run.
 #
 # Options (environment variables):
-#   FLOAT_HOME        Folder to clone into. Default: $HOME/float-ai
-#   FLOAT_REPO        Repository to clone. Default: https://github.com/FloatBatti/float-ai.git
-#   FLOAT_SKIP_RUN=1  Only clone or update; do not run float.ps1.
+#   FLOAT_AI_HOME        Folder to clone into. Default: $HOME/float-ai
+#   FLOAT_AI_REPO        Repository to clone. Default: https://github.com/FloatBatti/float-ai.git
+#   FLOAT_AI_SKIP_RUN=1  Only clone or update; do not run float.ps1.
 #
 # Everything runs inside main, called on the last line, so a partial download runs nothing.
 
@@ -18,8 +18,8 @@ set -u
 
 main() {
   local min_major=7 min_minor=5
-  local dir="${FLOAT_HOME:-$HOME/float-ai}"
-  local repo="${FLOAT_REPO:-https://github.com/FloatBatti/float-ai.git}"
+  local dir="${FLOAT_AI_HOME:-$HOME/float-ai}"
+  local repo="${FLOAT_AI_REPO:-https://github.com/FloatBatti/float-ai.git}"
   local os
   os="$(uname -s 2>/dev/null || echo unknown)"
 
@@ -109,11 +109,11 @@ main() {
   else
     if [ -d "$dir" ] && [ -n "$(ls -A "$dir" 2>/dev/null)" ]; then
       step failed "$dir exists and is not a float-ai clone."
-      hint 'Move it away, or choose another folder with FLOAT_HOME, and run this installer again.'
+      hint 'Move it away, or choose another folder with FLOAT_AI_HOME, and run this installer again.'
       return 1
     elif [ -e "$dir" ] && [ ! -d "$dir" ]; then
       step failed "$dir exists and is not a folder."
-      hint 'Choose another folder with FLOAT_HOME and run this installer again.'
+      hint 'Choose another folder with FLOAT_AI_HOME and run this installer again.'
       return 1
     fi
     step cloning "$repo -> $dir"
@@ -126,8 +126,8 @@ main() {
 
   # 5. float-ai command and menu
   local script="$dir/float.ps1"
-  if [ "${FLOAT_SKIP_RUN:-}" = 1 ]; then
-    step skipped 'float.ps1 (FLOAT_SKIP_RUN=1)'
+  if [ "${FLOAT_AI_SKIP_RUN:-}" = 1 ]; then
+    step skipped 'float.ps1 (FLOAT_AI_SKIP_RUN=1)'
     printf '\n%sDone. Open the menu with: pwsh %s   (or float-ai, once linked)%s\n' "$c_title" "$script" "$c_reset"
     return 0
   fi

@@ -7,10 +7,10 @@
 # existing clone), puts the float-ai command on PATH and opens the float-ai menu.
 #
 # Options (environment variables):
-#   FLOAT_HOME      Folder to clone into. Default: <home>/float-ai
-#   FLOAT_REPO      Repository to clone. Default: https://github.com/FloatBatti/float-ai.git
-#   FLOAT_YES=1     Answer yes to every question (installing git or PowerShell with winget).
-#   FLOAT_SKIP_RUN=1  Only clone or update; do not run float.ps1.
+#   FLOAT_AI_HOME      Folder to clone into. Default: <home>/float-ai
+#   FLOAT_AI_REPO      Repository to clone. Default: https://github.com/FloatBatti/float-ai.git
+#   FLOAT_AI_YES=1     Answer yes to every question (installing git or PowerShell with winget).
+#   FLOAT_AI_SKIP_RUN=1  Only clone or update; do not run float.ps1.
 #
 # There is no param block on purpose: piped scripts cannot take parameters.
 
@@ -27,10 +27,10 @@ $FloatAiExitCode = 0
   $IsMac = (-not $IsWin) -and (Test-Path '/System/Library/CoreServices')
   $HomeDir = [Environment]::GetFolderPath('UserProfile')
   if (-not $HomeDir) { $HomeDir = $HOME }
-  $Dir = if ($env:FLOAT_HOME) { $env:FLOAT_HOME } else { Join-Path $HomeDir 'float-ai' }
-  $Repo = if ($env:FLOAT_REPO) { $env:FLOAT_REPO } else { 'https://github.com/FloatBatti/float-ai.git' }
-  $AutoYes = ($env:FLOAT_YES -eq '1')
-  $SkipRun = ($env:FLOAT_SKIP_RUN -eq '1')
+  $Dir = if ($env:FLOAT_AI_HOME) { $env:FLOAT_AI_HOME } else { Join-Path $HomeDir 'float-ai' }
+  $Repo = if ($env:FLOAT_AI_REPO) { $env:FLOAT_AI_REPO } else { 'https://github.com/FloatBatti/float-ai.git' }
+  $AutoYes = ($env:FLOAT_AI_YES -eq '1')
+  $SkipRun = ($env:FLOAT_AI_SKIP_RUN -eq '1')
 
   function Write-Step([string] $Status, [string] $Text) {
     $color = switch ($Status) {
@@ -54,7 +54,7 @@ $FloatAiExitCode = 0
   }
 
   function Confirm-Yes([string] $Question) {
-    if ($AutoYes) { Write-Hint "$Question yes (FLOAT_YES=1)"; return $true }
+    if ($AutoYes) { Write-Hint "$Question yes (FLOAT_AI_YES=1)"; return $true }
     # A host that cannot ask (non-interactive) counts as "no", never as the default "yes".
     try { $answer = Read-Host ('             ' + $Question) -ErrorAction Stop } catch { return $false }
     return (-not $answer) -or ($answer.Trim() -match '^(y|yes)$')
@@ -147,7 +147,7 @@ $FloatAiExitCode = 0
     $notEmpty = (Test-Path -LiteralPath $Dir) -and [bool](Get-ChildItem -LiteralPath $Dir -Force -ErrorAction SilentlyContinue | Select-Object -First 1)
     if ($notEmpty) {
       Write-Step 'failed' "$Dir exists and is not a float-ai clone."
-      Write-Hint 'Move it away, or choose another folder with FLOAT_HOME, and run this installer again.'
+      Write-Hint 'Move it away, or choose another folder with FLOAT_AI_HOME, and run this installer again.'
       $script:FloatAiExitCode = 1; return
     }
     Write-Step 'cloning' "$Repo -> $Dir"
@@ -162,7 +162,7 @@ $FloatAiExitCode = 0
   # 5. float-ai command and menu
   $script = Join-Path $Dir 'float.ps1'
   if ($SkipRun) {
-    Write-Step 'skipped' 'float.ps1 (FLOAT_SKIP_RUN=1)'
+    Write-Step 'skipped' 'float.ps1 (FLOAT_AI_SKIP_RUN=1)'
     Write-Host ''
     Write-Host "Done. Open the menu with: pwsh $script   (or float-ai, once linked)" -ForegroundColor Cyan
     $script:FloatAiExitCode = 0; return
