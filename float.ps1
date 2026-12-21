@@ -1698,6 +1698,7 @@ function Install-Settings {
   Section 'Settings'
   # Before the hooks that call it.
   Install-GentleAiCopy
+  Install-GentleAiCommand
   foreach ($target in (Get-SettingsTargets)) {
     $path = Join-Path $ClaudeDir $target.File
     $machine = Read-Json $path
@@ -2203,22 +2204,9 @@ function Get-GentleAiHookTarget([string] $Bin) {
   return $copy
 }
 
-# Install's copy of the gentle-ai that ran (Get-GentleAiCopyPath), written only when its size
-# or SHA-256 differ from the installer's, executable on Linux and macOS, and written whole: to a
-# temporary file beside it, then renamed over it, so a hook never runs half a copy. A copy that
-# cannot be written (Windows keeps a running program locked) is named: the hooks keep an older
-# copy, or, with none there, call the installer itself until a later install writes one. The
-# hooks name the copy whenever it is there or written, and on -DryRun, as a real install would.
-function Install-GentleAiCopy {
-  if (-not (Get-GentleAiOutput)) { return }
-  $bin = $script:GentleAiRun.Bin
-  $copy = Get-GentleAiCopyPath $bin
-  if ((Test-Path -LiteralPath $copy -PathType Leaf) -and (Get-Item -LiteralPath $copy).Length -eq (Get-Item -LiteralPath $bin).Length -and (Get-Hash $copy) -eq (Get-Hash $bin)) {
-    $script:GentleAiRun.Hooks = Read-GentleAiHooks $script:GentleAiRun.Dir $copy
-    return
-  }
-  Step (T 'copy {0} to {1}' @((Format-Home $bin), (Format-Home $copy)))
-  if ($DryRun) { $script:GentleAiRun.Hooks = Read-GentleAiHooks $script:GentleAiRun.Dir $copy; return }
+# Copies the program $Bin to $Copy whole: to a temporary file beside it, then renamed over it,
+# so nobody runs half a copy. Executable on Linux and macOS. Throws when it cannot be written.
+function Copy-Program([string] $Bin, [string] $Copy) {
   $temp = $null
   try {
     New-Item -ItemType Directory -Path (Split-Path -Parent $copy) -Force | Out-Null
@@ -2231,6 +2219,55 @@ function Install-GentleAiCopy {
     }
     if (-not $IsWindows) { [IO.File]::SetUnixFileMode($temp, [IO.File]::GetUnixFileMode($bin) -bor [IO.UnixFileMode] 'UserRead, UserWrite, UserExecute') }
     [IO.File]::Move($temp, $copy, $true)
+  }
+  finally {
+    if ($temp -and (Test-Path -LiteralPath $temp)) { Remove-Item -LiteralPath $temp -Force -ErrorAction SilentlyContinue }
+  }
+}
+
+function Test-SameProgram([string] $A, [string] $B) {
+  return (Test-Path -LiteralPath $A -PathType Leaf) -and (Get-Item -LiteralPath $A).Length -eq (Get-Item -LiteralPath $B).Length -and (Get-Hash $A) -eq (Get-Hash $B)
+}
+
+# The gentle-ai command, next to float-ai's (Get-LinkTarget): Gentle AI's rules and /rdd call it
+# by name, so without it on the PATH its review never starts. A gentle-ai of the user's own,
+# elsewhere on the PATH or already in that folder, is left alone: install writes over only the
+# one it recorded (installed.gentleAiCommand).
+function Install-GentleAiCommand {
+  if ($script:ProjectDir -or -not (Get-GentleAiOutput)) { return }
+  $bin = $script:GentleAiRun.Bin
+  $file = Join-Path (Get-LinkTarget).Bin (Split-Path -Leaf (Get-GentleAiCopyPath $bin))
+  $own = @(Get-InstalledRecord 'gentleAiCommand') -contains $file
+  if (Test-Path -LiteralPath $file -PathType Leaf) { if (-not $own) { return } }
+  elseif (Get-Command 'gentle-ai' -CommandType Application, ExternalScript -ErrorAction SilentlyContinue) { return }
+  if (Test-SameProgram $file $bin) { return }
+  Step (T 'add the gentle-ai command: {0}' @(Format-Home $file))
+  if ($DryRun) { return }
+  try {
+    Copy-Program $bin $file
+    Write-InstalledRecord 'gentleAiCommand' @($file)
+  }
+  catch { Warn (T 'could not write the gentle-ai command {0}: {1}' @((Format-Home $file), $_.Exception.Message)) }
+}
+
+# Install's copy of the gentle-ai that ran (Get-GentleAiCopyPath), written only when its size
+# or SHA-256 differ from the installer's, executable on Linux and macOS, and written whole: to a
+# temporary file beside it, then renamed over it, so a hook never runs half a copy. A copy that
+# cannot be written (Windows keeps a running program locked) is named: the hooks keep an older
+# copy, or, with none there, call the installer itself until a later install writes one. The
+# hooks name the copy whenever it is there or written, and on -DryRun, as a real install would.
+function Install-GentleAiCopy {
+  if (-not (Get-GentleAiOutput)) { return }
+  $bin = $script:GentleAiRun.Bin
+  $copy = Get-GentleAiCopyPath $bin
+  if (Test-SameProgram $copy $bin) {
+    $script:GentleAiRun.Hooks = Read-GentleAiHooks $script:GentleAiRun.Dir $copy
+    return
+  }
+  Step (T 'copy {0} to {1}' @((Format-Home $bin), (Format-Home $copy)))
+  if ($DryRun) { $script:GentleAiRun.Hooks = Read-GentleAiHooks $script:GentleAiRun.Dir $copy; return }
+  try {
+    Copy-Program $bin $copy
     $script:GentleAiRun.Hooks = Read-GentleAiHooks $script:GentleAiRun.Dir $copy
   }
   catch {
@@ -2242,9 +2279,6 @@ function Install-GentleAiCopy {
     # No copy to call: the hooks name the installer that ran.
     $script:GentleAiRun.Hooks = Read-GentleAiHooks $script:GentleAiRun.Dir $bin
     Warn (T 'could not copy {0} to {1} ({2}): Gentle AI''s hooks run {0} until a copy can be written' @((Format-Home $bin), (Format-Home $copy), $_.Exception.Message))
-  }
-  finally {
-    if ($temp -and (Test-Path -LiteralPath $temp)) { Remove-Item -LiteralPath $temp -Force -ErrorAction SilentlyContinue }
   }
 }
 
@@ -3615,6 +3649,10 @@ function Test-All {
       foreach ($program in (Get-GentleAiHookPrograms $machine['hooks'])) {
         if (-not (Test-Path -LiteralPath $program -PathType Leaf)) { Drift-Note (T "Gentle AI's hooks run {0}, which is not there (the next install fixes it)" @(Format-Home $program)) }
       }
+    }
+    # Gentle AI's rules call gentle-ai by name: without it on the PATH its review never starts.
+    if (-not $script:ProjectDir -and (Get-GentleAiOutput) -and -not (Get-Command 'gentle-ai' -CommandType Application, ExternalScript -ErrorAction SilentlyContinue)) {
+      Warn (T "gentle-ai is not on your PATH, so Gentle AI's review cannot run: add {0} to it, or run float-ai install" @((Get-LinkTarget).Bin))
     }
     # Without install's copy, Gentle AI's hooks call the installer itself (Get-GentleAiOutput).
     if ((Get-GentleAiOutput) -and $script:GentleAiRun.Bin) {

@@ -3299,3 +3299,42 @@ exit 0
     (Invoke-Float $none @('doctor', '-Offline') -Environment (Get-Vars $none)).Text | Should -Not -Match 'missing gentle-pi'
   }
 }
+
+Describe "the gentle-ai command Gentle AI's rules call by name" {
+  BeforeAll {
+    $sb = New-FloatSandbox (Join-Path $TestDrive 'gentle-command')
+    $installer = Join-Path $sb.Root 'installer/gentle-ai.ps1'
+    New-GentleAiInstaller $installer
+    $vars = @{ FLOAT_GENTLE_AI = $installer }
+    $command = Join-Path $sb.Bin 'gentle-ai.ps1'
+  }
+
+  It 'is only announced on -DryRun, and doctor says when it is missing' {
+    $run = Invoke-Float $sb @('install', '-SkipPlugins', '-DryRun') -Environment $vars
+    $run.Text | Should -Match 'add the gentle-ai command'
+    $command | Should -Not -Exist
+    (Invoke-Float $sb @('doctor', '-Offline') -Environment $vars).Text | Should -Match 'gentle-ai is not on your PATH'
+  }
+
+  It 'is added next to float-ai, follows a newer installer, and doctor is then quiet' {
+    (Invoke-Float $sb @('install', '-SkipPlugins') -Environment $vars).ExitCode | Should -Be 0
+    (Get-FileHash -LiteralPath $command).Hash | Should -Be (Get-FileHash -LiteralPath $installer).Hash
+    Add-Content -LiteralPath $installer -Value '# newer'
+    $path = $sb.Shim + [IO.Path]::PathSeparator + $sb.Bin + [IO.Path]::PathSeparator + $script:TestPath
+    $run = Invoke-Float $sb @('install', '-SkipPlugins') -Environment ($vars + @{ PATH = $path })
+    $run.ExitCode | Should -Be 0 -Because $run.Text
+    (Get-FileHash -LiteralPath $command).Hash | Should -Be (Get-FileHash -LiteralPath $installer).Hash
+    (Invoke-Float $sb @('doctor', '-Offline') -Environment ($vars + @{ PATH = $path })).Text | Should -Not -Match 'gentle-ai is not on your PATH'
+  }
+
+  It "leaves the user's own gentle-ai alone, in that folder or elsewhere on the PATH" {
+    $own = New-FloatSandbox (Join-Path $TestDrive 'gentle-command-own')
+    Set-Content -LiteralPath (Join-Path $own.Bin 'gentle-ai.ps1') -Value 'mine'
+    (Invoke-Float $own @('install', '-SkipPlugins') -Environment $vars).ExitCode | Should -Be 0
+    Get-Content -Raw -LiteralPath (Join-Path $own.Bin 'gentle-ai.ps1') | Should -Match 'mine'
+    $other = New-FloatSandbox (Join-Path $TestDrive 'gentle-command-other')
+    Set-Content -LiteralPath (Join-Path $other.Shim 'gentle-ai.ps1') -Value 'exit 0'
+    (Invoke-Float $other @('install', '-SkipPlugins') -Environment $vars).ExitCode | Should -Be 0
+    Join-Path $other.Bin 'gentle-ai.ps1' | Should -Not -Exist
+  }
+}
