@@ -1264,7 +1264,7 @@ Describe 'mods, plugins and skills: update or uninstall each one' {
     $run = Invoke-Float $sb -Environment ($size + @{ FLOAT_KEYS = (Join-PageKeys 3 @('Enter', 'Down', 'Enter', 'Enter', 'Escape')) })
     $run.ExitCode | Should -Be 0 -Because $run.Text
     Join-Path $sb.Home 'skills/own-one' | Should -Not -Exist
-    @(Get-ChildItem -Recurse -File (Join-Path $sb.Home 'backups') -Filter 'SKILL.md').Count | Should -Be 1
+    @(Get-ChildItem -Recurse -Force -File (Join-Path $sb.Home 'backups') -Filter 'SKILL.md').Count | Should -Be 1
     (Read-TestJson (Join-Path $sb.Repo 'float.local.json'))['skills']['own-one'] | Should -BeFalse
     # Entering one starts on leaving it.
     (Invoke-Float $sb -Environment ($size + @{ FLOAT_KEYS = (Join-PageKeys 3 @('Enter', 'Enter', 'Escape', 'Escape')) })).ExitCode | Should -Be 0
