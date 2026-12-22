@@ -67,6 +67,20 @@ Describe 'install and doctor, global scope' {
     (Invoke-Float $free @('doctor')).ExitCode | Should -Be 0
   }
 
+  It 'leaves the effort and the compaction chosen for each model as they are' {
+    $own = New-FloatSandbox (Join-Path $TestDrive 'global-models')
+    $file = Join-Path $own.Home 'settings.json'
+    $chosen = [ordered]@{ 'claude-opus-5-5' = [ordered]@{ effortLevel = 'high' }; 'claude-opus-5-6' = [ordered]@{ autoCompactWindow = 400000 } }
+    Write-TestJson $file ([ordered]@{ modelSettings = $chosen })
+    (Invoke-Float $own @('install', '-SkipPlugins')).ExitCode | Should -Be 0
+    $kept = (Read-TestJson $file)['modelSettings']
+    $kept['claude-opus-5-5']['effortLevel'] | Should -Be 'high'
+    $kept['claude-opus-5-6']['autoCompactWindow'] | Should -Be 400000
+    # Nor do they become everyone's on export.
+    (Invoke-Float $own @('export')).ExitCode | Should -Be 0
+    (Read-TestJson (Join-Path $own.Repo 'manifest/settings.json')).Contains('modelSettings') | Should -BeFalse
+  }
+
   It 'copies the files under claude/ into the Claude Code home' {
     Join-Path $sb.Home 'CLAUDE.md' | Should -Exist
     Join-Path $sb.Home 'skills/own-one/SKILL.md' | Should -Exist
