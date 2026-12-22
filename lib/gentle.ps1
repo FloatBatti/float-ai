@@ -1134,13 +1134,14 @@ function Update-Skills {
 }
 
 # Where a selected catalog skill stands on this machine: the commit installed, the newest
-# one in its repository, and whether this machine updated it past the repository's pin.
-function Get-SkillUpdateState($Entry) {
+# one in its repository (not looked for with -Offline, unless -Ask), and whether this machine
+# updated it past the repository's pin.
+function Get-SkillUpdateState($Entry, [switch] $Ask) {
   $skill = Resolve-Skill $Entry
   $dir = Join-Path $ClaudeDir "skills/$($skill.name)"
   $marker = Read-SourceMarker $dir
   $installed = if ($marker.Contains('ref')) { [string] $marker['ref'] } else { $null }
-  $latest = if ($Offline) { $null } else { Get-LatestRef $skill.repo }
+  $latest = if ($Offline -and -not $Ask) { $null } else { Get-LatestRef $skill.repo }
   $status = if (-not (Test-Path -LiteralPath $dir)) { 'missing' }
     elseif (-not $installed) { 'untracked' }
     elseif (-not $latest) { 'unknown' }
@@ -1212,6 +1213,7 @@ function Update-LocalSkills([string[]] $Only) {
       $name = $entry.name
       if (-not (Test-SkillWanted $entry)) { Warn (T '{0} is not selected: choose it in setup first' @($name)); $failed++; continue }
       $state = Get-SkillUpdateState $entry
+      if (-not $state.Latest -and $Offline) { Warn (T 'skill {0}: not updated, because -Offline does not look for its newest commit' @($name)); $failed++; continue }
       if (-not $state.Latest) { Warn (T 'skill {0}: could not reach {1}' @($name, $entry.repo)); $failed++; continue }
       if ($state.Status -eq 'latest') { Ok (T '{0} is at the latest commit' @($name)); continue }
       $target = Copy-Dict $entry

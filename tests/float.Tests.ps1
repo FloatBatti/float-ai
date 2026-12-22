@@ -809,6 +809,35 @@ Describe 'the console: header, update stars, live install and its summary' {
     @($saved['skills']) | Should -Contain 'demo'
   }
 
+  It 'check-updates -Offline asks the skills only: the rest stays as the last check left it, with its time' {
+    Write-TestJson (Join-Path $sb.Repo 'manifest/tools.json') ([ordered]@{ tools = @() })
+    (Invoke-Float $sb @('install', '-SkipPlugins')).ExitCode | Should -Be 0
+    $time = '2026-01-02T03:04:05.0000000Z'
+    Write-TestJson $cache ([ordered]@{ checked = $time; scope = ''; floatAi = [ordered]@{ behind = 3 }; tools = @('codegraph', 'engram'); skills = @() })
+    $run = Invoke-Float $sb @('check-updates', '-Offline')
+    $run.ExitCode | Should -Be 0 -Because $run.Text
+    $saved = Read-TestJson $cache
+    @($saved['skills']) | Should -Contain 'demo'
+    @($saved['tools']) | Should -Be @('codegraph', 'engram')
+    $saved['floatAi']['behind'] | Should -Be 3
+    ([datetime] $saved['checked']).ToUniversalTime() | Should -Be ([datetime] $time).ToUniversalTime()
+    # Without an earlier check there is no time to keep: the menu then looks for everything.
+    Remove-Item -LiteralPath $cache -Force
+    (Invoke-Float $sb @('check-updates', '-Offline')).ExitCode | Should -Be 0
+    $saved = Read-TestJson $cache
+    @($saved['skills']) | Should -Contain 'demo'
+    $saved['checked'] | Should -BeNullOrEmpty
+    $saved['tools'].Count | Should -Be 0
+    (Invoke-Float $sb @('help', 'check-updates')).Text | Should -Match "-Offline +asks only the skills' repositories"
+  }
+
+  It 'skills <name> -Offline says it did not look, not that it could not reach the repository' {
+    $run = Invoke-Float $sb @('skills', 'demo', '-Offline')
+    $run.ExitCode | Should -Be 1 -Because $run.Text
+    $run.Text | Should -Match 'skill demo: not updated, because -Offline does not look for its newest commit'
+    $run.Text | Should -Not -Match 'could not reach'
+  }
+
   It 'shows install as a live screen with a bar, each section and the last lines, then a summary box' {
     $live = New-FloatSandbox (Join-Path $TestDrive 'look-live')
     $run = Invoke-Float $live @('install', '-SkipPlugins') -Environment @{ FLOAT_LIVE = '1'; FLOAT_COLUMNS = '100'; FLOAT_LINES = '40' }

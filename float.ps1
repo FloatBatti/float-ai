@@ -70,8 +70,8 @@
            Saves which of float-ai, its tools and the selected skills have something newer
            (float.cache.json, not committed). The menu runs it in the background when the
            saved answer is older than 6 hours, and stars what has an update. -Offline asks
-           only the skills' repositories. FLOAT_NO_UPDATE_CHECK=1 keeps the menu from
-           running it.
+           only the skills' repositories, and leaves the rest as the last check saved it.
+           FLOAT_NO_UPDATE_CHECK=1 keeps the menu from running it.
   api      For programs that drive float-ai, such as a desktop app. api state prints the
            current choices, every option and the saved update check as JSON. api save
            <file> (or JSON on stdin) validates and saves choices to float.local.json, and

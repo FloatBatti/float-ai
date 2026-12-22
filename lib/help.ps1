@@ -16,6 +16,7 @@ function Get-HelpOptions {
     '-Offline' = T 'does not look for newer versions'
     'tools -Offline' = T 'without names: does not look for newer versions'
     'skills -Offline' = T 'without names: does not look for newer versions'
+    'check-updates -Offline' = T "asks only the skills' repositories"
     'upgrade -Offline' = T 'updates float-ai only, and leaves Gentle Shell as it is'
     '-Project <folder>' = T 'works on one project instead of the whole machine; a dot is this folder'
   }
@@ -89,7 +90,7 @@ function Get-HelpEntries {
     ) @('-DryRun') -Menu (T 'Add the float-ai command')
     & $entry 'check-updates' $other (T 'looks for updates and saves the answer, which the menu shows') @(
       & $example 'float-ai check-updates' (T 'the menu already runs it in the background')
-    )
+    ) @('-Offline')
     & $entry 'export' $other (T "takes this machine's changes back to the float-ai repository") @(
       & $example 'float-ai export' (T 'then review them with git diff')
     ) -Menu (T "Save this machine's changes")

@@ -194,9 +194,13 @@ function Clear-UpdateCache {
   $script:CheckStarted = $false
 }
 
-# check-updates: what is newer, saved for the menu. -Offline asks only the skills' repositories.
+# check-updates: what is newer, saved for the menu. -Offline asks only the skills' repositories:
+# what the last check said of the rest stays, with its time, so the menu still asks when it is due.
 function Save-UpdateCheck {
-  $behind = $null
+  $behind = if ($Offline) { Get-CachedUpdates 'floatAi' } else { $null }
+  $checked = if (-not $Offline) { (Get-Date).ToUniversalTime().ToString('o') }
+    elseif ((Get-UpdateCache) -is [System.Collections.IDictionary]) { [string] (Get-UpdateCache)['checked'] }
+    else { '' }
   # A copy that ships with an app updates with the app: its folder is never fetched.
   if (-not $Offline -and -not $Bundled -and (Test-Path -LiteralPath (Join-Path $Root '.git')) -and (Test-Tool 'git')) {
     & git -C $Root fetch -q 2>$null
@@ -205,14 +209,15 @@ function Save-UpdateCheck {
       if ($LASTEXITCODE -eq 0 -and $count -match '^\d+$') { $behind = [int] $count }
     }
   }
-  $tools = @(if (-not $Offline) { foreach ($tool in Get-Tools) { if ((Get-ToolState $tool).Status -eq 'update') { $tool.name } } })
+  $tools = if ($Offline) { Get-CachedUpdates 'tools' } else { foreach ($tool in Get-Tools) { if ((Get-ToolState $tool).Status -eq 'update') { $tool.name } } }
+  $tools = @($tools | Where-Object { $_ })
   $skills = @(foreach ($entry in $Catalog) {
       if (-not (Test-SkillWanted $entry)) { continue }
-      $state = Get-SkillUpdateState $entry
+      $state = Get-SkillUpdateState $entry -Ask
       if ($state.Status -in @('update', 'replaced')) { $state.Name }
     })
   Write-Json $CachePath ([ordered]@{
-      checked = (Get-Date).ToUniversalTime().ToString('o')
+      checked = $checked
       scope = [string] $script:ProjectDir
       floatAi = [ordered]@{ behind = $behind }
       tools = [string[]] $tools
