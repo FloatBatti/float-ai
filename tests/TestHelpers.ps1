@@ -34,6 +34,15 @@ if ($args.Count -ge 3 -and $args[0] -eq 'plugin' -and $args[1] -eq 'install') {
 }
 # A plugin whose id starts with "stuck" cannot be uninstalled, as when the real CLI fails.
 if ($args.Count -ge 3 -and $args[0] -eq 'plugin' -and $args[1] -in @('uninstall', 'remove') -and $args[2] -like 'stuck*') { exit 1 }
+# plugin update brings 2.0.0; a plugin named "stuck..." and a marketplace named "broken..." fail.
+if ($args.Count -ge 4 -and $args[0] -eq 'plugin' -and $args[1] -eq 'marketplace' -and $args[2] -eq 'update' -and $args[3] -like 'broken*') { exit 1 }
+if ($args.Count -ge 3 -and $args[0] -eq 'plugin' -and $args[1] -eq 'update') {
+  if ($args[2] -like 'stuck*') { exit 1 }
+  $file = Join-Path $env:CLAUDE_CONFIG_DIR 'plugins/installed_plugins.json'
+  $data = Get-Content -Raw -LiteralPath $file | ConvertFrom-Json -AsHashtable
+  $data['plugins'][$args[2]][0]['version'] = '2.0.0'
+  Set-Content -LiteralPath $file -Value ($data | ConvertTo-Json -Depth 100)
+}
 # claude -p: keeps the prompt it read from stdin and answers FLOAT_TEST_CLAUDE_REPLY.
 if ($args.Count -ge 1 -and $args[0] -eq '-p') {
   if ($env:FLOAT_TEST_CLAUDE_PROMPT) { Set-Content -LiteralPath $env:FLOAT_TEST_CLAUDE_PROMPT -Value (@($input) -join "`n") }

@@ -1114,29 +1114,6 @@ Describe 'extras: what float-ai does not manage' {
     $files | Should -Contain 'installed_plugins-2.json'
     @($files | Where-Object { $_ -match '^settings-\d+\.json$' }).Count | Should -Be 0
   }
-
-  It 'shows in the menu what each one is, and removes one only as a second step' {
-    # Only the two skills made here, whatever the tests before this one left.
-    Write-TestJson (Join-Path $sb.Home 'plugins/installed_plugins.json') ([ordered]@{ version = 2; plugins = [ordered]@{} })
-    Write-TestJson (Join-Path $sb.Home '.claude.json') ([ordered]@{ mcpServers = [ordered]@{} })
-    foreach ($name in 'first', 'second') {
-      New-Item -ItemType Directory -Force -Path (Join-Path $sb.Home "skills/$name") | Out-Null
-      Set-Content -LiteralPath (Join-Path $sb.Home "skills/$name/SKILL.md") -Value "---`nname: $name`ndescription: The $name helper`n---"
-    }
-    $size = @{ FLOAT_LINES = '40'; FLOAT_COLUMNS = '110' }
-    # Main menu: "Also on this machine"; open the first; leave it; back; quit.
-    $look = Invoke-Float $sb -Environment ($size + @{ FLOAT_KEYS = (Join-Keys @('Down', 7, 'Enter', 'Enter', 'Enter', 'Escape', 'Escape')) })
-    $look.ExitCode | Should -Be 0 -Because $look.Text
-    $look.Text | Should -Match 'Also on this machine'
-    $look.Text | Should -Match 'The first helper'
-    $look.Text | Should -Match 'It is yours: float-ai did not install it'
-    Join-Path $sb.Home 'skills/first/SKILL.md' | Should -Exist
-    # The same, but "Remove it from this machine"; back to the menu; quit.
-    $run = Invoke-Float $sb -Environment ($size + @{ FLOAT_KEYS = (Join-Keys @('Down', 7, 'Enter', 'Enter', 'Down', 'Enter', 'Enter', 'Escape')) })
-    $run.ExitCode | Should -Be 0 -Because $run.Text
-    Join-Path $sb.Home 'skills/first' | Should -Not -Exist
-    Join-Path $sb.Home 'skills/second/SKILL.md' | Should -Exist
-  }
 }
 
 Describe "Claude's commands" {
@@ -1201,18 +1178,143 @@ Describe "Claude's commands" {
   }
 }
 
-Describe 'what the list says of an MCP server' {
-  It 'names its program or its site, never its arguments or its whole address' {
-    $sb = New-FloatSandbox (Join-Path $TestDrive 'extras-text')
-    Write-TestJson (Join-Path $sb.Home '.claude.json') ([ordered]@{ mcpServers = [ordered]@{
-          local = [ordered]@{ command = 'runner'; args = @('--key', 'args-secret-value') }
-          remote = [ordered]@{ type = 'http'; url = 'https://mcp.example.com/v1?key=url-secret-value' }
-        } })
-    $run = Invoke-Float $sb -Environment @{ FLOAT_KEYS = (Join-Keys @('Down', 7, 'Enter', 'Down', 'Escape', 'Escape')); FLOAT_LINES = '40'; FLOAT_COLUMNS = '110' }
+Describe 'mods, plugins and skills: update or uninstall each one' {
+  BeforeAll {
+    $size = @{ FLOAT_LINES = '50'; FLOAT_COLUMNS = '110' }
+    # The steps of the main menu down to the page, then $Down lines down it.
+    function Join-PageKeys([int] $Down, [object[]] $Then) { return Join-Keys (@('Down', 7, 'Enter', 'Down', $Down) + $Then) }
+    # A sandbox with one plugin of float-ai's and one of the person's, and a skill of each.
+    function New-PiecesSandbox([string] $Name) {
+      $sb = New-FloatSandbox (Join-Path $TestDrive "pieces-$Name")
+      $settingsFile = Join-Path $sb.Repo 'manifest/settings.json'
+      $settings = Read-TestJson $settingsFile
+      $settings['enabledPlugins']['kit@market'] = $true
+      Write-TestJson $settingsFile $settings
+      $mod = Join-Path $sb.Root 'kit-files'
+      Write-TestJson (Join-Path $mod 'hooks/hooks.json') ([ordered]@{ modules = @('./register.tsx') })
+      Write-TestJson (Join-Path $mod '.claude-plugin/plugin.json') ([ordered]@{ name = 'kit'; description = 'Draws a thing' })
+      Write-TestJson (Join-Path $sb.Home 'plugins/installed_plugins.json') ([ordered]@{ version = 2; plugins = [ordered]@{
+            'kit@market' = @([ordered]@{ scope = 'user'; installPath = $mod; version = '1.0.0' })
+            'mine@other' = @([ordered]@{ scope = 'user'; installPath = $sb.Root; version = '1.0.0' })
+          } })
+      $source = [ordered]@{ source = [ordered]@{ source = 'github'; repo = 'a/b' } }
+      Write-TestJson (Join-Path $sb.Home 'plugins/known_marketplaces.json') ([ordered]@{ market = $source; other = $source; 'broken-market' = $source })
+      New-Item -ItemType Directory -Force -Path (Join-Path $sb.Home 'skills/own-one'), (Join-Path $sb.Home 'skills/hand-made') | Out-Null
+      Set-Content -LiteralPath (Join-Path $sb.Home 'skills/own-one/SKILL.md') -Value "---`nname: own-one`n---"
+      Set-Content -LiteralPath (Join-Path $sb.Home 'skills/hand-made/SKILL.md') -Value "---`nname: hand-made`ndescription: Made by hand`n---"
+      Write-TestJson (Join-Path $sb.Home '.claude.json') ([ordered]@{ mcpServers = [ordered]@{
+            local = [ordered]@{ command = 'runner'; args = @('--key', 'args-secret-value') }
+            remote = [ordered]@{ type = 'http'; url = 'https://mcp.example.com/v1?key=url-secret-value' }
+          } })
+      return $sb
+    }
+    # Order on the page: Update everything, kit (a mod), mine (a plugin), own-one, hand-made, local, remote.
+  }
+
+  It 'says of each one whose it is, what it is and how it is updated, and never a key' {
+    $sb = New-PiecesSandbox 'list'
+    $run = Invoke-Float $sb -Environment ($size + @{ FLOAT_KEYS = (Join-PageKeys 6 @('Escape', 'Escape')) })
     $run.ExitCode | Should -Be 0 -Because $run.Text
-    $run.Text | Should -Match 'Runs runner\.'
-    $run.Text | Should -Match 'Connects to mcp\.example\.com\.'
+    $right = (@($run.Text -split "`n" | ForEach-Object { ($_ -split [char] 0x2502)[1] }) -join ' ') -replace '\s+', ' '
+    $right | Should -Match 'KIT Draws a thing It came with float-ai\. Version: 1\.0\.0 Updated from its marketplace, market\.'
+    $right | Should -Match 'MINE It is yours'
+    $right | Should -Match 'OWN-ONE .*It came with float-ai\. It updates with float-ai'
+    $right | Should -Match 'HAND-MADE Made by hand It is yours.*It cannot be updated from here'
+    $right | Should -Match 'Runs runner\.'
+    $right | Should -Match 'Connects to mcp\.example\.com\.'
     $run.Text | Should -Not -Match 'secret-value'
+  }
+
+  It "uninstalls one of float-ai's and keeps the next install from bringing it back" {
+    $sb = New-PiecesSandbox 'kit'
+    # kit: Leave it, Update, Uninstall.
+    $run = Invoke-Float $sb -Environment ($size + @{ FLOAT_KEYS = (Join-PageKeys 1 @('Enter', 'Down', 2, 'Enter', 'Enter', 'Escape')) })
+    $run.ExitCode | Should -Be 0 -Because $run.Text
+    Get-Content $sb.Log | Should -Contain 'plugin uninstall kit@market --scope user --keep-data'
+    (Read-TestJson (Join-Path $sb.Repo 'float.local.json'))['plugins']['kit@market'] | Should -BeFalse
+    (Invoke-Float $sb @('install')).ExitCode | Should -Be 0
+    Get-Content $sb.Log | Should -Not -Contain 'plugin install kit@market'
+    @((Read-TestJson (Join-Path $sb.Home 'plugins/installed_plugins.json'))['plugins'].Keys) | Should -Be @('mine@other')
+  }
+
+  It 'uninstalls a skill of each kind into the backups, and one left alone stays' {
+    $sb = New-PiecesSandbox 'skills'
+    # own-one: Leave it, Uninstall. The list then has hand-made in its place.
+    $run = Invoke-Float $sb -Environment ($size + @{ FLOAT_KEYS = (Join-PageKeys 3 @('Enter', 'Down', 'Enter', 'Enter', 'Escape')) })
+    $run.ExitCode | Should -Be 0 -Because $run.Text
+    Join-Path $sb.Home 'skills/own-one' | Should -Not -Exist
+    @(Get-ChildItem -Recurse -File (Join-Path $sb.Home 'backups') -Filter 'SKILL.md').Count | Should -Be 1
+    (Read-TestJson (Join-Path $sb.Repo 'float.local.json'))['skills']['own-one'] | Should -BeFalse
+    # Entering one starts on leaving it.
+    (Invoke-Float $sb -Environment ($size + @{ FLOAT_KEYS = (Join-PageKeys 3 @('Enter', 'Enter', 'Escape', 'Escape')) })).ExitCode | Should -Be 0
+    Join-Path $sb.Home 'skills/hand-made/SKILL.md' | Should -Exist
+    (Invoke-Float $sb -Environment ($size + @{ FLOAT_KEYS = (Join-PageKeys 3 @('Enter', 'Down', 'Enter', 'Enter', 'Escape')) })).ExitCode | Should -Be 0
+    Join-Path $sb.Home 'skills/hand-made' | Should -Not -Exist
+    # What is the person's own is no choice of float-ai's to save.
+    @((Read-TestJson (Join-Path $sb.Repo 'float.local.json'))['skills'].Keys) | Should -Not -Contain 'hand-made'
+  }
+
+  It 'updates one, and everything that can be updated' {
+    $sb = New-PiecesSandbox 'update'
+    $run = Invoke-Float $sb -Environment ($size + @{ FLOAT_KEYS = (Join-PageKeys 2 @('Enter', 'Down', 'Enter', 'Enter', 'Escape')) })
+    $run.ExitCode | Should -Be 0 -Because $run.Text
+    $run.Text | Should -Match "mine@other 1\.0\.0 $([char] 0x2192) 2\.0\.0"
+    Get-Content $sb.Log | Should -Contain 'plugin marketplace update other'
+    Get-Content $sb.Log | Should -Not -Contain 'plugin update kit@market --scope user'
+    $all = Invoke-Float $sb -Environment ($size + @{ FLOAT_KEYS = (Join-PageKeys 0 @('Enter', 'Enter', 'Escape')) })
+    $all.Text | Should -Match "kit@market 1\.0\.0 $([char] 0x2192) 2\.0\.0"
+    $all.Text | Should -Match 'mine@other is up to date \(2\.0\.0\)'
+  }
+
+  It 'keeps the choice when an uninstall fails, and says which update failed' {
+    $sb = New-PiecesSandbox 'stuck'
+    $settingsFile = Join-Path $sb.Repo 'manifest/settings.json'
+    $settings = Read-TestJson $settingsFile
+    $settings['enabledPlugins'].Remove('kit@market')
+    $settings['enabledPlugins']['stuck@market'] = $true
+    Write-TestJson $settingsFile $settings
+    Write-TestJson (Join-Path $sb.Home 'plugins/installed_plugins.json') ([ordered]@{ version = 2; plugins = [ordered]@{
+          'stuck@market' = @([ordered]@{ scope = 'user'; installPath = $sb.Root; version = '1.0.0' })
+          'tool@broken-market' = @([ordered]@{ scope = 'user'; installPath = $sb.Root; version = '1.0.0' })
+        } })
+    $run = Invoke-Float $sb -Environment ($size + @{ FLOAT_KEYS = (Join-PageKeys 1 @('Enter', 'Down', 2, 'Enter', 'Enter', 'Escape')) })
+    $run.Text | Should -Match 'plugin stuck@market is still here'
+    $local = Join-Path $sb.Repo 'float.local.json'
+    if (Test-Path -LiteralPath $local) { @((Read-TestJson $local)['plugins'].Keys) | Should -Not -Contain 'stuck@market' }
+    $all = Invoke-Float $sb -Environment ($size + @{ FLOAT_KEYS = (Join-PageKeys 0 @('Enter', 'Enter', 'Escape')) })
+    $all.Text | Should -Match 'stuck@market was not updated'
+    $all.Text | Should -Match 'tool@broken-market was not updated: its marketplace broken-market could not be refreshed'
+    $all.Text | Should -Match '2 could not be updated'
+  }
+
+  It 'pulls a marketplace float-ai cloned and patched, and keeps the patch' {
+    $sb = New-PiecesSandbox 'clone'
+    $origin = Join-Path $sb.Root 'origin'
+    Write-TestJson (Join-Path $origin '.claude-plugin/marketplace.json') ([ordered]@{ name = 'theirs'; plugins = @('a') })
+    Invoke-TestGit $origin @('init', '-q') | Out-Null
+    Invoke-TestGit $origin @('add', '-A') | Out-Null
+    Invoke-TestGit $origin @('commit', '-q', '-m', 'one') | Out-Null
+    $clone = Join-Path $sb.Home 'local-marketplaces/cloned'
+    New-Item -ItemType Directory -Force -Path (Split-Path -Parent $clone) | Out-Null
+    Invoke-TestGit $sb.Root @('clone', '-q', $origin, $clone) | Out-Null
+    $file = Join-Path $clone '.claude-plugin/marketplace.json'
+    Write-TestJson $file ([ordered]@{ name = 'ours'; plugins = @('a') })
+    Write-TestJson (Join-Path $sb.Repo 'manifest/clones.json') ([ordered]@{ clones = @([ordered]@{ dir = 'cloned'; repo = $origin; marketplacePatch = [ordered]@{ name = 'ours' } }) })
+    Write-TestJson (Join-Path $sb.Home 'plugins/known_marketplaces.json') ([ordered]@{ market = [ordered]@{ source = [ordered]@{ source = 'directory'; path = $clone } } })
+    Write-TestJson (Join-Path $origin '.claude-plugin/marketplace.json') ([ordered]@{ name = 'theirs'; plugins = @('a', 'b') })
+    Invoke-TestGit $origin @('commit', '-q', '-am', 'two') | Out-Null
+    $keys = @{ FLOAT_KEYS = (Join-PageKeys 1 @('Enter', 'Down', 'Enter', 'Enter', 'Escape')) }
+    $run = Invoke-Float $sb -Environment ($size + $keys)
+    $run.Text | Should -Match "kit@market 1\.0\.0 $([char] 0x2192) 2\.0\.0"
+    (Read-TestJson $file)['name'] | Should -Be 'ours'
+    @((Read-TestJson $file)['plugins']) | Should -Be @('a', 'b')
+    # An edit of the person's own there is never thrown away: the pull is refused instead.
+    Write-TestJson $file ([ordered]@{ name = 'ours'; plugins = @('a', 'b', 'mine') })
+    Write-TestJson (Join-Path $origin '.claude-plugin/marketplace.json') ([ordered]@{ name = 'theirs'; plugins = @('c') })
+    Invoke-TestGit $origin @('commit', '-q', '-am', 'three') | Out-Null
+    $kept = Invoke-Float $sb -Environment ($size + $keys)
+    $kept.Text | Should -Match 'could not be refreshed'
+    @((Read-TestJson $file)['plugins']) | Should -Be @('a', 'b', 'mine')
   }
 }
 

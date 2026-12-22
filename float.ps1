@@ -1495,7 +1495,10 @@ function Backup([string] $Path) {
 
 function Test-Tool([string] $Name) { return $null -ne (Get-Command $Name -ErrorAction SilentlyContinue) }
 
+# The exit code of the last claude command.
+$script:ClaudeCode = 0
 function Invoke-Claude([string[]] $Arguments, [string] $Stdin) {
+  $script:ClaudeCode = 0
   Step "claude $($Arguments -join ' ')"
   if ($DryRun) { return }
   # Project-scope commands act on the folder they run in.
@@ -1508,6 +1511,7 @@ function Invoke-Claude([string[]] $Arguments, [string] $Stdin) {
     }
   }
   finally { if ($script:ProjectDir) { Pop-Location } }
+  $script:ClaudeCode = $code
   if ($code -ne 0) { Warn (T '{0} failed (exit {1})' @("claude $($Arguments -join ' ')", $code)) }
 }
 
@@ -3548,6 +3552,56 @@ function Resolve-Dropped {
 # Removes each named extra: a plugin is uninstalled (its data kept), an MCP server removed,
 # a skill folder moved to the backups. A name may carry its kind: plugin:, mcp: or skill:.
 # -BackupsSaid: the caller already said where backups go. Returns how many could not be removed.
+# Whether $Item (Kind, Name) is installed here.
+function Test-ItemHere($Item) {
+  switch ($Item.Kind) {
+    'plugin' { return @((Get-InstalledPlugins).Keys) -ccontains $Item.Name }
+    'mcp' { return @((Get-MachineMcp).Keys) -ccontains $Item.Name }
+    default { return Test-Path -LiteralPath (Join-Path $ClaudeDir "skills/$($Item.Name)/SKILL.md") }
+  }
+}
+
+# Takes $Item (Kind, Name, Scope) off this machine, after a backup. $false when it is still here.
+function Remove-Installed($Item) {
+  switch ($Item.Kind) {
+    'plugin' {
+      # Every file the uninstall may change: the scope's settings and the list of installed plugins.
+      foreach ($file in 'settings.json', 'settings.local.json') { Backup (Join-Path $ClaudeDir $file) }
+      Backup (Join-Path $PluginsDir 'installed_plugins.json')
+      Invoke-Claude @('plugin', 'uninstall', $Item.Name, '--scope', $Item.Scope, '--keep-data')
+    }
+    'mcp' {
+      $file = Get-McpFile
+      Backup $file
+      if ($script:ProjectDir) {
+        Step (T 'remove {0} from .mcp.json' @($Item.Name))
+        if (-not $DryRun) { $json = Read-Json $file; $json['mcpServers'].Remove($Item.Name); Write-Json $file $json }
+      } else { Invoke-Claude @('mcp', 'remove', $Item.Name, '--scope', 'user') }
+    }
+    'skill' {
+      Step (T 'move skill {0} to the backups' @($Item.Name))
+      if (-not $DryRun) {
+        # Kept under its own path, so a project's skill shows which project it came from.
+        $source = Join-Path $ClaudeDir "skills/$($Item.Name)"
+        # A folder of that name already moved in this run (removed, made again, removed) keeps its place.
+        $target = (Get-BackupCopies (Get-BackupPath $source) -Folder).Next
+        # A move that fails, even partway (a copy to another drive that stops), is a failure:
+        # it is counted, the record keeps the name, and the next name still runs.
+        try {
+          New-Item -ItemType Directory -Path (Split-Path -Parent $target) -Force | Out-Null
+          Move-Item -LiteralPath $source -Destination $target -Force
+        }
+        catch { Warn (T 'could not move skill {0} to the backups: {1}' @($Item.Name, $_.Exception.Message)); return $false }
+      }
+    }
+  }
+  if ($DryRun) { return $true }
+  if (Test-ItemHere $Item) { Warn (T '{0} {1} is still here' @($Item.Kind, $Item.Name)); return $false }
+  Remove-InstalledRecord @{ plugin = 'plugins'; mcp = 'mcp'; skill = 'skills' }[$Item.Kind] $Item.Name
+  Ok (T 'removed {0} {1}' @($Item.Kind, $Item.Name))
+  return $true
+}
+
 function Remove-Extras([string[]] $Only, [switch] $BackupsSaid) {
   $extras = Get-Extras
   $managed = Get-ManagedNames
@@ -3582,47 +3636,7 @@ function Remove-Extras([string[]] $Only, [switch] $BackupsSaid) {
     # A name given twice is removed once.
     if (-not $done.Add("$($extra.Kind):$($extra.Name)")) { continue }
     if (-not $DryRun -and -not $backups) { Say (T 'Backups go to {0}' @(Format-Home $BackupDir)); $backups = $true }
-    $moveFailed = $false
-    switch ($extra.Kind) {
-      'plugin' {
-        # Every file the uninstall may change: the scope's settings and the list of installed plugins.
-        foreach ($file in 'settings.json', 'settings.local.json') { Backup (Join-Path $ClaudeDir $file) }
-        Backup (Join-Path $PluginsDir 'installed_plugins.json')
-        Invoke-Claude @('plugin', 'uninstall', $extra.Name, '--scope', $extra.Scope, '--keep-data')
-      }
-      'mcp' {
-        $file = Get-McpFile
-        Backup $file
-        if ($script:ProjectDir) {
-          Step (T 'remove {0} from .mcp.json' @($extra.Name))
-          if (-not $DryRun) { $json = Read-Json $file; $json['mcpServers'].Remove($extra.Name); Write-Json $file $json }
-        } else { Invoke-Claude @('mcp', 'remove', $extra.Name, '--scope', 'user') }
-      }
-      'skill' {
-        Step (T 'move skill {0} to the backups' @($extra.Name))
-        if (-not $DryRun) {
-          # Kept under its own path, so a project's skill shows which project it came from.
-          $source = Join-Path $ClaudeDir "skills/$($extra.Name)"
-          # A folder of that name already moved in this run (removed, made again, removed) keeps its place.
-          $target = (Get-BackupCopies (Get-BackupPath $source) -Folder).Next
-          # A move that fails, even partway (a copy to another drive that stops), is a failure:
-          # it is counted, the record keeps the name, and the next name still runs.
-          try {
-            New-Item -ItemType Directory -Path (Split-Path -Parent $target) -Force | Out-Null
-            Move-Item -LiteralPath $source -Destination $target -Force
-          }
-          catch { Warn (T 'could not move skill {0} to the backups: {1}' @($extra.Name, $_.Exception.Message)); $moveFailed = $true }
-        }
-      }
-    }
-    if ($DryRun) { continue }
-    if ($moveFailed) { $failed++; continue }
-    $now = Get-Extras
-    if (@($now | Where-Object { $_.Kind -eq $extra.Kind -and $_.Name -ceq $extra.Name }).Count -gt 0) { Warn (T '{0} {1} is still here' @($extra.Kind, $extra.Name)); $failed++ }
-    else {
-      Remove-InstalledRecord @{ plugin = 'plugins'; mcp = 'mcp'; skill = 'skills' }[$extra.Kind] $extra.Name
-      Ok (T 'removed {0} {1}' @($extra.Kind, $extra.Name))
-    }
+    if (-not (@(Remove-Installed $extra)[-1])) { $failed++ }
   }
   return $failed
 }
@@ -5386,41 +5400,234 @@ function Invoke-CommandsMenu {
   Show-Reader $title $options 0 @(T 'What you can type in Claude Code. Skills also start on their own, when what you ask matches them.')
 }
 
-# What this machine has that float-ai does not manage: a list to look through. Choosing one
-# offers to remove it, as a second step that starts on leaving it.
-function Invoke-OthersMenu {
-  $title = T 'Also on this machine'
+# ------------------------------------------------------------------ mods, plugins and skills
+
+# Everything installed here, float-ai's and the person's own: Kind, Name, Scope, Group (mods
+# apart from the other plugins), Own (float-ai does not manage it), On, Version and Way, how it
+# is updated (Get-UpdateWay).
+function Get-Pieces {
+  $out = [System.Collections.Generic.List[object]]::new()
+  $managed = Get-ManagedNames
+  $record = (Read-Json (Join-Path $PluginsDir 'installed_plugins.json'))['plugins']
+  $plugins = Get-InstalledPlugins
+  $add = { param($Kind, $Name, $Scope, $Group, $Own, $On, $Version)
+    $item = [pscustomobject]@{ Kind = $Kind; Name = $Name; Scope = $Scope; Group = $Group; Own = $Own; On = $On; Version = $Version; Way = '' }
+    $item.Way = Get-UpdateWay $item
+    $out.Add($item) }
+  $found = @(foreach ($id in @($plugins.Keys | Sort-Object)) {
+      $entry = @($record[$id])[0]
+      $path = if ($entry -is [System.Collections.IDictionary]) { [string] $entry['installPath'] } else { '' }
+      # A mod is a plugin whose hooks file names modules, the code that draws in Claude Code.
+      $isMod = $false
+      if ($path) { try { $isMod = (Read-Json (Join-Path $path 'hooks/hooks.json')).Contains('modules') } catch { } }
+      [pscustomobject]@{ Id = $id; Mod = $isMod; Version = $(if ($entry -is [System.Collections.IDictionary]) { [string] $entry['version'] } else { '' }) }
+    })
+  foreach ($plugin in @($found | Where-Object Mod) + @($found | Where-Object { -not $_.Mod })) {
+    & $add 'plugin' $plugin.Id $plugins[$plugin.Id] $(if ($plugin.Mod) { 'Mods' } else { 'Plugins' }) ($managed.plugin -cnotcontains $plugin.Id) (Test-PluginOn $plugin.Id) $plugin.Version
+  }
+  $extras = Get-Extras
+  foreach ($name in $managed.skill | Where-Object { $_ -notin '_shared', 'synced' } | Sort-Object) {
+    if (Test-ItemHere ([pscustomobject]@{ Kind = 'skill'; Name = $name })) { & $add 'skill' $name '' 'Skills' $false $true '' }
+  }
+  foreach ($extra in @($extras | Where-Object Kind -eq 'skill')) { & $add 'skill' $extra.Name '' 'Skills' $true $true '' }
+  foreach ($name in @((Get-MachineMcp).Keys | Sort-Object)) { & $add 'mcp' $name '' 'MCP servers' ($managed.mcp -cnotcontains $name) $true '' }
+  return , $out.ToArray()
+}
+
+# How $Item is updated: 'claude' (its marketplace), 'clone' (a marketplace float-ai cloned),
+# 'skill' (float-ai's catalog, from its repository), 'git' (a skill folder that is a clone);
+# or what brings it: 'float-ai', 'tools'; or '' when nothing says where it came from.
+function Get-UpdateWay($Item) {
+  switch ($Item.Kind) {
+    'plugin' {
+      $market = (Read-Json (Join-Path $PluginsDir 'known_marketplaces.json'))[$Item.Name.Split('@')[-1]]
+      if ($market -isnot [System.Collections.IDictionary] -or $market['source'] -isnot [System.Collections.IDictionary]) { return '' }
+      if ($market['source']['source'] -ne 'directory') { return 'claude' }
+      $path = [string] $market['source']['path']
+      if (Test-InFolder $path $Root) { return 'float-ai' }
+      if ($null -ne (Get-CloneOf $path)) { return 'clone' }
+      return ''
+    }
+    'skill' {
+      if (@($Catalog | ForEach-Object name) -ccontains $Item.Name) { return 'skill' }
+      if (@(Get-RepoSkillNames) -ccontains $Item.Name) { return 'float-ai' }
+      return $(if (Test-Path -LiteralPath (Join-Path $ClaudeDir "skills/$($Item.Name)/.git")) { 'git' } else { '' })
+    }
+    default { return $(if (@(Get-Tools | ForEach-Object { $_.name }) -ccontains $Item.Name) { 'tools' } elseif (@((Get-RepoMcp).Keys) -ccontains $Item.Name) { 'float-ai' } else { '' }) }
+  }
+}
+$UpdateWays = 'claude', 'clone', 'skill', 'git'
+
+function Test-InFolder([string] $Path, [string] $Folder) {
+  if (-not $Path) { return $false }
+  $comparison = if ($IsWindows) { [StringComparison]::OrdinalIgnoreCase } else { [StringComparison]::Ordinal }
+  $end = [IO.Path]::DirectorySeparatorChar
+  try { return ([IO.Path]::GetFullPath($Path).TrimEnd($end) + $end).StartsWith([IO.Path]::GetFullPath($Folder).TrimEnd($end) + $end, $comparison) } catch { return $false }
+}
+
+# The clone of manifest/clones.json that the folder $Path is in, or $null.
+function Get-CloneOf([string] $Path) {
+  foreach ($clone in (Read-Json (Join-Path $Root 'manifest/clones.json'))['clones']) {
+    if (Test-InFolder $Path (Join-Path $GlobalClaudeDir "local-marketplaces/$($clone.dir)")) { return $clone }
+  }
+  return $null
+}
+
+# Pulls a marketplace float-ai cloned. The one file it patches there is put back as the
+# repository has it for the pull, and patched again after it, whether or not the pull worked.
+function Update-Clone($Clone) {
+  $dir = Join-Path $GlobalClaudeDir "local-marketplaces/$($Clone.dir)"
+  $file = '.claude-plugin/marketplace.json'
+  $patched = $false
+  if ($Clone.Contains('marketplacePatch')) {
+    # Only when it holds nothing but the patch: other edits are the person's, and stay.
+    $was = [IO.File]::ReadAllText((Join-Path $dir $file))
+    $theirs = try { (@(git -C $dir show "HEAD:$file" 2>$null) -join "`n") | ConvertFrom-Json -AsHashtable } catch { $null }
+    if ($null -ne $theirs) {
+      foreach ($key in @($Clone.marketplacePatch.Keys)) { $theirs[$key] = $Clone.marketplacePatch[$key] }
+      $patched = Same (Read-Json (Join-Path $dir $file)) $theirs
+    }
+    if ($patched) { git -C $dir checkout -q -- $file 2>$null }
+  }
+  try { $code = @(Invoke-Program @('git', '-C', $dir, 'pull', '--ff-only'))[-1] }
+  finally {
+    if ($patched) {
+      try {
+        $json = Read-Json (Join-Path $dir $file)
+        foreach ($key in @($Clone.marketplacePatch.Keys)) { $json[$key] = $Clone.marketplacePatch[$key] }
+        Write-Json (Join-Path $dir $file) $json
+      }
+      catch { [IO.File]::WriteAllText((Join-Path $dir $file), $was) }
+    }
+  }
+  return $code -eq 0
+}
+
+# Updates each of $Items the way it is updated (one of $UpdateWays). Returns how many failed.
+function Update-Pieces([object[]] $Items) {
+  $failed = 0
+  # A marketplace several plugins share is refreshed once.
+  $fresh = @{}
+  foreach ($item in $Items) {
+    # Update-LocalSkills names the skill on the screen itself.
+    if ($item.Way -eq 'skill') { $failed += Update-LocalSkills @($item.Name); continue }
+    Enter-LiveItem $item.Name
+    if ($item.Way -eq 'git') {
+      $dir = Join-Path $ClaudeDir "skills/$($item.Name)"
+      $before = "$(git -C $dir rev-parse --short HEAD 2>$null)".Trim()
+      Step 'git pull --ff-only'
+      if (@(Invoke-Program @('git', '-C', $dir, 'pull', '--ff-only'))[-1] -ne 0) { Warn (T '{0} was not updated' @($item.Name)); $failed++; continue }
+      $after = "$(git -C $dir rev-parse --short HEAD 2>$null)".Trim()
+      Ok $(if ($after -eq $before) { T '{0} is up to date ({1})' @($item.Name, $after) } else { "$($item.Name) $before $([char] 0x2192) $after" })
+      continue
+    }
+    $market = $item.Name.Split('@')[-1]
+    if (-not $fresh.ContainsKey($market)) {
+      if ($item.Way -eq 'clone') {
+        $clone = Get-CloneOf ([string] (Read-Json (Join-Path $PluginsDir 'known_marketplaces.json'))[$market]['source']['path'])
+        Step (T 'update {0}' @($clone.repo))
+        $fresh[$market] = @(Update-Clone $clone)[-1]
+      } else {
+        Invoke-Claude @('plugin', 'marketplace', 'update', $market)
+        $fresh[$market] = $script:ClaudeCode -eq 0
+      }
+    }
+    if (-not $fresh[$market]) { Warn (T '{0} was not updated: its marketplace {1} could not be refreshed' @($item.Name, $market)); $failed++; continue }
+    # Without -y: a marketplace whose install runs a new command is refused here, for the person
+    # to read and accept with claude itself.
+    Invoke-Claude @('plugin', 'update', $item.Name, '--scope', $item.Scope)
+    if ($script:ClaudeCode -ne 0) { Warn (T '{0} was not updated: run claude plugin update {0} to see why' @($item.Name)); $failed++; continue }
+    $now = Get-Pieces | ForEach-Object { $_ } | Where-Object { $_.Kind -eq 'plugin' -and $_.Name -ceq $item.Name } | Select-Object -First 1
+    Ok $(if (-not $now -or $now.Version -eq $item.Version) { T '{0} is up to date ({1})' @($item.Name, $item.Version) } else { "$($item.Name) $($item.Version) $([char] 0x2192) $($now.Version)" })
+  }
+  return $failed
+}
+
+# Uninstalls $Item. One float-ai manages is deselected too, or the next install would bring it
+# back; only once it is gone, so a removal that failed leaves the choice as it was.
+function Remove-Piece($Item) {
+  Enter-LiveItem $Item.Name
+  if (-not (@(Remove-Installed $Item)[-1])) { return 1 }
+  if (-not $Item.Own) {
+    $group = @{ plugin = 'plugins'; mcp = 'mcp'; skill = 'skills' }[$Item.Kind]
+    $local = Copy-Dict $script:Local
+    $map = if ($local[$group] -is [System.Collections.IDictionary]) { Copy-Dict $local[$group] } else { [ordered]@{} }
+    $map[$Item.Name] = $false
+    $local[$group] = $map
+    Write-Json $LocalPath $local
+    $script:Local = Read-Local $LocalPath
+    Protect-LocalFiles
+  }
+  return 0
+}
+
+# The page: everything installed, whose it is and what can be done with it. Choosing one offers
+# to update or uninstall it, starting on leaving it as it is.
+function Invoke-PiecesMenu {
+  $title = T 'Mods, plugins and skills'
   $at = ''
   $script:Crumbs = @($title)
   try {
     while ($true) {
-      $extras = Get-Extras
-      if ($extras.Count -eq 0) { Show-Page $title; Say (T 'Everything here comes from float-ai.'); $script:WentBack = $false; return }
+      $items = Get-Pieces
+      if ($items.Count -eq 0) { Show-Page $title; Say (T 'Nothing is installed yet: start with Set up.'); $script:WentBack = $false; return }
       $dropped = Get-Dropped
-      $options = @(foreach ($extra in $extras) {
-          $whose = if (Test-Dropped $extra $dropped) { T 'float-ai installed it before, and no longer includes it.' } else { T 'It is yours: float-ai did not install it and leaves it as it is.' }
-          New-Option "$($extra.Kind):$($extra.Name)" $extra.Name (Get-ExtraText $extra) $whose (Get-ExtraKind $extra.Kind)
+      $newer = @(Get-CachedUpdates 'skills')
+      $can = @($items | Where-Object { $_.Way -in $UpdateWays })
+      $options = @(
+        if ($can.Count -gt 0) { New-Option '*' (T 'Update everything') (T 'looks for a newer version of the {0} that can be updated here, and installs it' @($can.Count)) '' }
+        foreach ($item in $items) {
+          $detail = @(
+            if (-not $item.Own) { T 'It came with float-ai.' } elseif (Test-Dropped $item $dropped) { T 'float-ai installed it before, and no longer includes it.' } else { T 'It is yours: float-ai did not install it and leaves it as it is.' }
+            if ($item.Version) { T 'Version: {0}' @($item.Version) }
+            Get-UpdateText $item
+          ) -join "`n`n"
+          $badge = @(
+            if ($item.Kind -eq 'skill' -and $newer -ccontains $item.Name) { Paint warn "$([char] 0x2605)" }
+            if (-not $item.On) { Paint warn (T 'off') }
+            if ($item.Own) { Paint accent2 (T 'yours') }
+          ) -join ' '
+          New-Option "$($item.Kind):$($item.Name)" $item.Name.Split('@')[0] (Get-ExtraText $item) $detail (T $item.Group) $badge
         })
-      $at = Select-One $title $options $at @(T 'Plugins, MCP servers and skills that did not come from float-ai. Claude Code loads them in every session too.')
+      $at = Select-One $title $options $at @(T 'Everything installed for Claude Code here. Choose one to update or uninstall it.')
       if ($null -eq $at) { return }
-      $extra = $extras | Where-Object { "$($_.Kind):$($_.Name)" -ceq $at } | Select-Object -First 1
-      $how = switch ($extra.Kind) {
+      if ($at -eq '*') {
+        Invoke-Task $title @($can | ForEach-Object Name) { Update-Pieces $can } 'Done. Restart Claude Code so it uses the new versions.' '{0} could not be updated'
+        return
+      }
+      $item = $items | Where-Object { "$($_.Kind):$($_.Name)" -ceq $at } | Select-Object -First 1
+      $how = switch ($item.Kind) {
         'plugin' { T 'Uninstalled with claude plugin uninstall; its data is kept.' }
         'mcp' { T 'Removed from the MCP servers; the file is backed up first.' }
         default { T 'Its folder moves to the backups.' }
       }
-      $script:Crumbs = @($title, $extra.Name)
-      $choice = Select-One $extra.Name @(
+      $back = if ($item.Own) { '' } else { T 'float-ai deselects it too, so the next install does not bring it back. To have it again, mark it in Set up.' }
+      $short = $item.Name.Split('@')[0]
+      $script:Crumbs = @($title, $short)
+      $choice = Select-One $short @(
         New-Option 'keep' (T 'Leave it') (T 'back to the list, changing nothing')
-        New-Option 'remove' (T 'Remove it from this machine') $how
-      ) 'keep'
+        if ($item.Way -in $UpdateWays) { New-Option 'update' (T 'Update') (Get-UpdateText $item) }
+        New-Option 'remove' (T 'Uninstall') $how $back
+      ) 'keep' @(if ($item.Way -notin $UpdateWays) { Get-UpdateText $item })
       $script:Crumbs = @($title)
-      if ($choice -ne 'remove') { continue }
-      Invoke-Task $title @($at) { Remove-Extras @($at) } 'Done. Restart Claude Code so it stops loading it.' '{0} could not be removed'
-      return
+      if ($choice -eq 'update') { Invoke-Task $title @($item.Name) { Update-Pieces @($item) } 'Done. Restart Claude Code so it uses the new versions.' '{0} could not be updated'; return }
+      if ($choice -eq 'remove') { Invoke-Task $title @($item.Name) { Remove-Piece $item } 'Done. Restart Claude Code so it stops loading it.' '{0} could not be removed'; return }
     }
   }
   finally { $script:Crumbs = @() }
+}
+
+# In words, how $Item is updated or why it cannot be here.
+function Get-UpdateText($Item) {
+  switch ($Item.Way) {
+    'claude' { return T 'Updated from its marketplace, {0}.' @($Item.Name.Split('@')[-1]) }
+    'clone' { return T 'Updated from its marketplace, {0}.' @($Item.Name.Split('@')[-1]) }
+    'skill' { return T 'Updated from its own repository.' }
+    'git' { return T 'Updated with git pull: its folder is a clone.' }
+    'float-ai' { return T 'It updates with float-ai: Update float-ai.' }
+    'tools' { return T 'Its program is updated in Update tools.' }
+    default { return T 'It cannot be updated from here: nothing says where it came from.' }
+  }
 }
 
 function Invoke-SkillsMenu {
@@ -5472,7 +5679,7 @@ function Get-MainOptions {
     New-Option 'skills' (T 'Update skills') (T 'skills from their own repositories: see commits and update them') '' $keep (Get-UpdateBadge 'skills')
     New-Option 'doctor' (T 'Check') (T 'what differs from your choices') '' $keep
     New-Option 'list' (T 'List everything') (T 'what float-ai can install and what is installed') '' $keep
-    New-Option 'others' (T 'Also on this machine') (T 'the plugins, MCP servers and skills that did not come from float-ai, and what each one is') '' $keep
+    New-Option 'pieces' (T 'Mods, plugins and skills') (T 'everything installed, from float-ai or yours: see what each one is, update it or uninstall it') '' $keep
     New-Option 'commands' (T "Claude's commands") (T 'what you can type in Claude Code after a slash, such as /inventory, and what each one does') '' $keep
   )
   $options += New-Option 'claudemd' (T 'CLAUDE.md and backups') (T 'see the .md backups, or tighten your own rules with Claude') '' $more
@@ -5511,7 +5718,7 @@ function Invoke-Menu {
       }
       'tools' { Invoke-ToolsMenu }
       'skills' { Invoke-SkillsMenu }
-      'others' { Invoke-OthersMenu }
+      'pieces' { Invoke-PiecesMenu }
       'commands' { Invoke-CommandsMenu }
       'claudemd' { if (Invoke-ClaudeMdMenu) { continue menu } }
       'link' { $null = Install-Link }
