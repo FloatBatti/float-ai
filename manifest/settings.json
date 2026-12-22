@@ -58,6 +58,7 @@
     "frontend-design@anthropic-plugin-directory": true,
     "logo-design@logo-design-skill": true,
     "hyperframes@hyperframes": true,
+    "watch-video@claude-watch-video": true,
     "playwright@claude-plugins-official": true,
     "filetree@claude-code-filetree": true,
     "skins@hellosverre-mods": true,
@@ -92,6 +93,12 @@
           ".claude-plugin",
           "skills"
         ]
+      }
+    },
+    "claude-watch-video": {
+      "source": {
+        "source": "github",
+        "repo": "MarcinSufa/claude-watch-video"
       }
     },
     "claude-code-filetree": {

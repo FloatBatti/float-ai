@@ -3729,7 +3729,11 @@ function Show-List {
 # manifest/tools.json lists the programs the setup uses, how to read their version,
 # where their newest version is published and how to update them.
 
-function Get-Tools { return @((Read-Json (Join-Path $Root 'manifest/tools.json'))['tools']) }
+# One that only plugins need (plugins) is there while one of them is selected.
+function Get-Tools {
+  $listed = (Get-RepoSettings)['enabledPlugins']
+  return @((Read-Json (Join-Path $Root 'manifest/tools.json'))['tools'] | Where-Object { -not $_.Contains('plugins') -or @($_.plugins | Where-Object { Test-Chosen 'plugins' $_ ([bool] $listed[$_]) }).Count -gt 0 })
+}
 
 # -1, 0 or 1, comparing dotted version numbers part by part.
 function Compare-Version([string] $A, [string] $B) {
@@ -5360,6 +5364,39 @@ function Test-PluginOn([string] $Id) {
   return $true
 }
 
+# The skills turned off here, by folder name: skillOverrides in the settings Claude Code reads,
+# where a project's own win over the global ones. (A plugin's skills go with their plugin.)
+function Get-SkillsOff {
+  $states = [System.Collections.Hashtable]::new([StringComparer]::Ordinal)
+  $files = @((Join-Path $GlobalClaudeDir 'settings.json'); if ($script:ProjectDir) { Join-Path $ClaudeDir 'settings.json'; Join-Path $ClaudeDir 'settings.local.json' })
+  foreach ($file in $files) {
+    $own = (Read-Json $file)['skillOverrides']
+    if ($own -is [System.Collections.IDictionary]) { foreach ($name in @($own.Keys)) { $states[$name] = $own[$name] } }
+  }
+  return @($states.Keys | Where-Object { $states[$_] -eq 'off' })
+}
+
+# Turns the skill $Name on or off: in a project only for this person, in its local settings.
+# Off is one entry in skillOverrides; on takes it out, or says 'on' where the global settings
+# turn it off. Returns whether it ended as asked.
+function Set-SkillOn([string] $Name, [bool] $On) {
+  $file = Join-Path $ClaudeDir $(if ($script:ProjectDir) { 'settings.local.json' } else { 'settings.json' })
+  Step (T $(if ($On) { 'turn on skill {0} in {1}' } else { 'turn off skill {0} in {1}' }) @($Name, (Format-Home $file)))
+  if ($DryRun) { return $true }
+  Backup $file
+  $settings = Read-Json $file
+  $skills = if ($settings['skillOverrides'] -is [System.Collections.IDictionary]) { Copy-Dict $settings['skillOverrides'] } else { [ordered]@{} }
+  $save = {
+    if ($skills.Count -gt 0) { $settings['skillOverrides'] = $skills } else { $settings.Remove('skillOverrides') }
+    Write-Json $file $settings
+  }
+  if ($On) { $skills.Remove($Name) } else { $skills[$Name] = 'off' }
+  & $save
+  if ($On -and @(Get-SkillsOff) -ccontains $Name) { $skills[$Name] = 'on'; & $save }
+  Protect-LocalFiles
+  return $On -ne (@(Get-SkillsOff) -ccontains $Name)
+}
+
 # One line of a Markdown file's front matter, without its quotes; '' when it has none.
 function Get-FrontMatter([string] $Path, [string] $Name) {
   $head = [regex]::Match((Read-Text $Path), '(?ms)\A---\s*$(.*?)^---').Groups[1].Value
@@ -5371,6 +5408,7 @@ function Get-FrontMatter([string] $Path, [string] $Name) {
 # its commands as it runs, so theirs are listed in manifest/commands.json; the rest is read here.
 function Get-ClaudeCommands {
   $out = [System.Collections.Generic.List[object]]::new()
+  $off = @(Get-SkillsOff)
   $add = { param($Name, $Arguments, $Text, $Group, $From, $On = $true, $More = @()) $out.Add([pscustomobject]@{ Name = $Name; Args = $Arguments; Text = $Text; Group = $Group; From = $From; On = $On; More = $More }) }
   foreach ($command in @((Read-Json (Join-Path $Root 'manifest/commands.json'))['commands'])) {
     if (-not (Test-PluginInstalled $command.plugin)) { continue }
@@ -5386,7 +5424,7 @@ function Get-ClaudeCommands {
       $file = Join-Path $folder.FullName 'SKILL.md'
       if (-not (Test-Path -LiteralPath $file) -or (Get-FrontMatter $file 'user-invocable') -eq 'false') { continue }
       $text = if ($script:SkillText.Contains($folder.Name)) { [string] $script:SkillText[$folder.Name] } else { Get-FrontMatter $file 'description' }
-      & $add $folder.Name '' $text 'Skills' ''
+      & $add $folder.Name '' $text 'Skills' '' ($off -cnotcontains $folder.Name)
     }
   }
   $installed = (Read-Json (Join-Path $PluginsDir 'installed_plugins.json'))['plugins']
@@ -5397,6 +5435,9 @@ function Get-ClaudeCommands {
       if ($entry -isnot [System.Collections.IDictionary] -or -not $entry['installPath']) { continue }
       $plugin = $id.Split('@')[0]
       $names = @(Get-ChildItem -LiteralPath (Join-Path $entry['installPath'] 'skills') -Directory -ErrorAction SilentlyContinue | Where-Object { Test-Path -LiteralPath (Join-Path $_.FullName 'SKILL.md') } | Sort-Object Name | ForEach-Object { "/${plugin}:$($_.Name)" })
+      # A plugin that is one skill keeps it at its own root.
+      $alone = Join-Path $entry['installPath'] 'SKILL.md'
+      if ($names.Count -eq 0 -and (Test-Path -LiteralPath $alone)) { $names = @("/${plugin}:$((Get-FrontMatter $alone 'name') -replace '^$', $plugin)") }
       if ($names.Count -eq 0) { continue }
       # A plugin may bring dozens: one entry, which lists them.
       $text = try { [string] (Read-Json (Join-Path $entry['installPath'] '.claude-plugin/plugin.json'))['description'] } catch { '' }
@@ -5412,7 +5453,7 @@ function Show-Commands {
   foreach ($command in (Get-ClaudeCommands)) {
     if ($command.Group -ne $group) { $group = $command.Group; Section $group }
     if ($command.More.Count -gt 0) { foreach ($name in $command.More) { Say "  $name" }; continue }
-    Say ((Paint text "  $("/$($command.Name) $($command.Args)".TrimEnd())") + '  ' + (Paint muted $command.Text) + $(if (-not $command.On) { '  ' + (Paint warn (T '(its mod is off)')) }))
+    Say ((Paint text "  $("/$($command.Name) $($command.Args)".TrimEnd())") + '  ' + (Paint muted $command.Text) + $(if (-not $command.On) { '  ' + (Paint warn $(if ($command.From) { T '(its mod is off)' } else { T '(off)' })) }))
   }
 }
 
@@ -5423,7 +5464,8 @@ function Invoke-CommandsMenu {
   $options = @(foreach ($command in $commands) {
       $detail = @(
         if ($command.Args) { T 'Type: {0}' @("/$($command.Name) $($command.Args)") }
-        if (-not $command.On) { T 'Its mod is off. Turn it on with: {0}' @("claude plugin enable $($command.From)") }
+        if (-not $command.On -and $command.From) { T 'Its mod is off. Turn it on in Mods, plugins and skills, or with: {0}' @("claude plugin enable $($command.From)") }
+        elseif (-not $command.On) { T 'It is off: Claude does not load it. Turn it on in Mods, plugins and skills.' }
         elseif ($command.From -and $command.More.Count -eq 0) { T 'From the mod {0}.' @($command.From.Split('@')[0]) }
       ) -join "`n`n"
       $option = New-Option $command.Name "/$($command.Name)" $command.Text $detail (T $command.Group) $(if (-not $command.On) { Paint warn (T 'off') })
@@ -5442,6 +5484,7 @@ function Get-Pieces {
   $out = [System.Collections.Generic.List[object]]::new()
   $managed = Get-ManagedNames
   $plugins = Get-PluginRecords
+  $off = @(Get-SkillsOff)
   $add = { param($Kind, $Name, $Scope, $Group, $Own, $On, $Version)
     $item = [pscustomobject]@{ Kind = $Kind; Name = $Name; Scope = $Scope; Group = $Group; Own = $Own; On = $On; Version = $Version; Way = '' }
     $item.Way = Get-UpdateWay $item
@@ -5458,9 +5501,9 @@ function Get-Pieces {
   }
   $extras = Get-Extras
   foreach ($name in $managed.skill | Where-Object { $_ -notin '_shared', 'synced' } | Sort-Object) {
-    if (Test-ItemHere ([pscustomobject]@{ Kind = 'skill'; Name = $name })) { & $add 'skill' $name '' 'Skills' $false $true '' }
+    if (Test-ItemHere ([pscustomobject]@{ Kind = 'skill'; Name = $name })) { & $add 'skill' $name '' 'Skills' $false ($off -cnotcontains $name) '' }
   }
-  foreach ($extra in @($extras | Where-Object Kind -eq 'skill')) { & $add 'skill' $extra.Name '' 'Skills' $true $true '' }
+  foreach ($extra in @($extras | Where-Object Kind -eq 'skill')) { & $add 'skill' $extra.Name '' 'Skills' $true ($off -cnotcontains $extra.Name) '' }
   foreach ($name in @((Get-MachineMcp).Keys | Sort-Object)) { & $add 'mcp' $name '' 'MCP servers' ($managed.mcp -cnotcontains $name) $true '' }
   return , $out.ToArray()
 }
@@ -5594,6 +5637,28 @@ function Update-Piece($Item, [hashtable] $Fresh) {
   return 0
 }
 
+# Turns each of $Items the other way: off when it is on, on when it is off. It stays installed.
+# Returns how many failed: one that breaks is counted, and the rest go on.
+function Switch-Pieces([object[]] $Items) {
+  $failed = 0
+  foreach ($item in $Items) {
+    Enter-LiveItem $item.Name
+    $on = -not $item.On
+    $why = ''
+    try {
+      $done = if ($item.Kind -eq 'skill') { @(Set-SkillOn $item.Name $on)[-1] } else {
+        Backup (Join-Path $ClaudeDir $(if ($item.Scope -eq 'local') { 'settings.local.json' } else { 'settings.json' }))
+        Invoke-Claude @('plugin', $(if ($on) { 'enable' } else { 'disable' }), $item.Name, '--scope', $item.Scope)
+        $DryRun -or ($script:ClaudeCode -eq 0 -and (Test-PluginOn $item.Name) -eq $on)
+      }
+    }
+    catch { $done = $false; $why = ": $($_.Exception.Message)" }
+    if (-not $done) { Warn ((T $(if ($on) { '{0} could not be turned on' } else { '{0} could not be turned off' }) @($item.Name)) + $why); $failed++ }
+    elseif (-not $DryRun) { Ok (T $(if ($on) { '{0} is on' } else { '{0} is off' }) @($item.Name)) }
+  }
+  return $failed
+}
+
 # Uninstalls $Item. One float-ai manages is deselected too, or the next install would bring it
 # back; only once it is gone, so a removal that failed leaves the choice as it was.
 function Remove-Piece($Item) {
@@ -5603,6 +5668,8 @@ function Remove-Piece($Item) {
   if ($DryRun) { return 0 }
   # The saved check may still name it: the menu would keep a star for something gone.
   if ($Item.Kind -eq 'skill') { Clear-UpdateCache }
+  # Its switch goes too, or the same skill would come back turned off.
+  if ($Item.Kind -eq 'skill' -and -not $Item.On) { $null = Set-SkillOn $Item.Name $true }
   if (-not $Item.Own) {
     $group = @{ plugin = 'plugins'; mcp = 'mcp'; skill = 'skills' }[$Item.Kind]
     $local = Copy-Dict $script:Local
@@ -5617,7 +5684,7 @@ function Remove-Piece($Item) {
 }
 
 # The page: everything installed, whose it is and what can be done with it. Choosing one offers
-# to update or uninstall it, starting on leaving it as it is.
+# to update it, turn it off or on, or uninstall it, starting on leaving it as it is.
 function Invoke-PiecesMenu {
   $title = T 'Mods, plugins and skills'
   $at = ''
@@ -5631,8 +5698,11 @@ function Invoke-PiecesMenu {
       $newer = Get-CachedUpdates 'skills'
       $newer = @($newer)
       $can = @($items | Where-Object { $_.Way -in $UpdateWays })
+      # An MCP server has no switch here.
+      $switches = @($items | Where-Object { $_.Kind -ne 'mcp' })
       $options = @(
         if ($can.Count -gt 0) { New-Option '*' (T 'Update everything') (T 'looks for a newer version of the {0} that can be updated here, and installs it' @($can.Count)) '' }
+        if ($switches.Count -gt 0) { New-Option 'switch' (T 'Turn on or off') (T 'choose which mods, plugins and skills Claude Code loads; the ones turned off stay installed') '' }
         foreach ($item in $items) {
           $detail = @(
             if (-not $item.Own) { T 'It came with float-ai.' } elseif (Test-Dropped $item $dropped) { T 'float-ai installed it before, and no longer includes it.' } else { T 'It is yours: float-ai did not install it and leaves it as it is.' }
@@ -5646,10 +5716,16 @@ function Invoke-PiecesMenu {
           ) -join ' '
           New-Option "$($item.Kind):$($item.Name)" $item.Name.Split('@')[0] (Get-ExtraText $item) $detail (T $item.Group) $badge
         })
-      $at = Select-One $title $options $at @(T 'Everything installed for Claude Code here. Choose one to update or uninstall it.')
+      $at = Select-One $title $options $at @(T 'Everything installed for Claude Code here. Choose one to update it, turn it off or uninstall it.')
       if ($null -eq $at) { return }
       if ($at -eq '*') {
         Invoke-Task $title @($can | ForEach-Object Name) { Update-Pieces $can } 'Done. Restart Claude Code so it uses the new versions.' '{0} could not be updated'
+        return
+      }
+      if ($at -eq 'switch') {
+        $changed = Select-Switches $switches
+        if ($changed.Count -eq 0) { continue }
+        Invoke-Task $title @($changed | ForEach-Object Name) { Switch-Pieces $changed } 'Done. Restart Claude Code so it takes the change.' '{0} could not be changed'
         return
       }
       $item = $items | Where-Object { "$($_.Kind):$($_.Name)" -ceq $at } | Select-Object -First 1
@@ -5664,14 +5740,34 @@ function Invoke-PiecesMenu {
       $choice = Select-One $short @(
         New-Option 'keep' (T 'Leave it') (T 'back to the list, changing nothing')
         if ($item.Way -in $UpdateWays) { New-Option 'update' (T 'Update') (Get-UpdateText $item) }
+        if ($item.Kind -ne 'mcp') { New-Option 'switch' $(if ($item.On) { T 'Turn off' } else { T 'Turn on' }) (Get-SwitchText $item) }
         New-Option 'remove' (T 'Uninstall') $how $back
       ) 'keep' @(if ($item.Way -notin $UpdateWays) { Get-UpdateText $item })
       $script:Crumbs = @($title)
       if ($choice -eq 'update') { Invoke-Task $title @($item.Name) { Update-Pieces @($item) } 'Done. Restart Claude Code so it uses the new versions.' '{0} could not be updated'; return }
+      if ($choice -eq 'switch') { Invoke-Task $title @($item.Name) { Switch-Pieces @($item) } 'Done. Restart Claude Code so it takes the change.' '{0} could not be changed'; return }
       if ($choice -eq 'remove') { Invoke-Task $title @($item.Name) { Remove-Piece $item } 'Done. Restart Claude Code so it stops loading it.' '{0} could not be removed'; return }
     }
   }
   finally { $script:Crumbs = @() }
+}
+
+# The list to turn several on or off: marked is on. Returns the ones whose mark changed.
+function Select-Switches([object[]] $Items) {
+  $options = @(foreach ($item in $Items) { New-Option "$($item.Kind):$($item.Name)" $item.Name.Split('@')[0] (Get-ExtraText $item) '' (T $item.Group) })
+  $was = @($Items | Where-Object On | ForEach-Object { "$($_.Kind):$($_.Name)" })
+  $crumbs = $script:Crumbs
+  $script:Crumbs = @($crumbs) + (T 'Turn on or off')
+  try { $marked = Select-Many (T 'Turn on or off') $options $was @(T 'Marked: Claude Code loads it. Turned off, it stays installed and uses no context. A plugin takes its skills with it.') }
+  finally { $script:Crumbs = $crumbs }
+  if ($null -eq $marked) { return , @() }
+  return , @($Items | Where-Object { $_.On -ne ($marked -ccontains "$($_.Kind):$($_.Name)") })
+}
+
+function Get-SwitchText($Item) {
+  if (-not $Item.On) { return T 'Claude Code loads it again.' }
+  if ($Item.Kind -eq 'skill') { return T 'Claude Code stops loading it, so it uses no context. It stays installed.' }
+  return T 'Claude Code stops loading it and what it brings, so it uses no context. It stays installed.'
 }
 
 # In words, how $Item is updated or why it cannot be here.
@@ -5733,11 +5829,11 @@ function Get-MainOptions {
     New-Option 'setup' (T 'Set up') (T 'choose where, persona, components, plugins, skills and models, then install') '' $setUp
     New-Option 'models' (T 'Subagent models') (T 'a preset, or a model and effort per agent') '' $setUp
     New-Option 'upgrade' (T 'Update float-ai') (T 'get the latest float-ai and Gentle Shell, and reinstall with your choices') '' $keep (Get-UpdateBadge 'floatAi')
-    New-Option 'tools' (T 'Update tools') (T 'claude, codegraph, engram, gentle-pi, git, node: see versions and update them') '' $keep (Get-UpdateBadge 'tools')
+    New-Option 'tools' (T 'Update tools') (T 'claude, codegraph, engram, ffmpeg, gentle-pi, git, node: see versions and update them') '' $keep (Get-UpdateBadge 'tools')
     New-Option 'skills' (T 'Update skills') (T 'skills from their own repositories: see commits and update them') '' $keep (Get-UpdateBadge 'skills')
     New-Option 'doctor' (T 'Check') (T 'what differs from your choices') '' $keep
     New-Option 'list' (T 'List everything') (T 'what float-ai can install and what is installed') '' $keep
-    New-Option 'pieces' (T 'Mods, plugins and skills') (T 'everything installed, from float-ai or yours: see what each one is, update it or uninstall it') '' $keep
+    New-Option 'pieces' (T 'Mods, plugins and skills') (T 'everything installed, from float-ai or yours: see what each one is, update it, turn it off or uninstall it') '' $keep
     New-Option 'commands' (T "Claude's commands") (T 'what you can type in Claude Code after a slash, such as /inventory, and what each one does') '' $keep
   )
   $options += New-Option 'claudemd' (T 'CLAUDE.md and backups') (T 'see the .md backups, or tighten your own rules with Claude') '' $more
