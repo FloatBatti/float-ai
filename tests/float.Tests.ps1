@@ -1263,12 +1263,12 @@ Describe 'mods, plugins and skills: update or uninstall each one' {
           } })
       return $sb
     }
-    # Order on the page: Update everything, kit (a mod), mine (a plugin), own-one, hand-made, local, remote.
+    # Order on the page: Update everything, Turn on or off, kit (a mod), mine (a plugin), own-one, hand-made, local, remote.
   }
 
   It 'says of each one whose it is, what it is and how it is updated, and never a key' {
     $sb = New-PiecesSandbox 'list'
-    $run = Invoke-Float $sb -Environment ($size + @{ FLOAT_KEYS = (Join-PageKeys 6 @('Escape', 'Escape')) })
+    $run = Invoke-Float $sb -Environment ($size + @{ FLOAT_KEYS = (Join-PageKeys 7 @('Escape', 'Escape')) })
     $run.ExitCode | Should -Be 0 -Because $run.Text
     $right = (@($run.Text -split "`n" | ForEach-Object { ($_ -split [char] 0x2502)[1] }) -join ' ') -replace '\s+', ' '
     $right | Should -Match 'KIT Draws a thing It came with float-ai\. Version: 1\.0\.0 Updated from its marketplace, market\.'
@@ -1282,8 +1282,8 @@ Describe 'mods, plugins and skills: update or uninstall each one' {
 
   It "uninstalls one of float-ai's and keeps the next install from bringing it back" {
     $sb = New-PiecesSandbox 'kit'
-    # kit: Leave it, Update, Uninstall.
-    $run = Invoke-Float $sb -Environment ($size + @{ FLOAT_KEYS = (Join-PageKeys 1 @('Enter', 'Down', 2, 'Enter', 'Enter', 'Escape')) })
+    # kit: Leave it, Update, Turn off, Uninstall.
+    $run = Invoke-Float $sb -Environment ($size + @{ FLOAT_KEYS = (Join-PageKeys 2 @('Enter', 'Down', 3, 'Enter', 'Enter', 'Escape')) })
     $run.ExitCode | Should -Be 0 -Because $run.Text
     Get-Content $sb.Log | Should -Contain 'plugin uninstall kit@market --scope user --keep-data'
     (Read-TestJson (Join-Path $sb.Repo 'float.local.json'))['plugins']['kit@market'] | Should -BeFalse
@@ -1294,16 +1294,16 @@ Describe 'mods, plugins and skills: update or uninstall each one' {
 
   It 'uninstalls a skill of each kind into the backups, and one left alone stays' {
     $sb = New-PiecesSandbox 'skills'
-    # own-one: Leave it, Uninstall. The list then has hand-made in its place.
-    $run = Invoke-Float $sb -Environment ($size + @{ FLOAT_KEYS = (Join-PageKeys 3 @('Enter', 'Down', 'Enter', 'Enter', 'Escape')) })
+    # own-one: Leave it, Turn off, Uninstall. The list then has hand-made in its place.
+    $run = Invoke-Float $sb -Environment ($size + @{ FLOAT_KEYS = (Join-PageKeys 4 @('Enter', 'Down', 2, 'Enter', 'Enter', 'Escape')) })
     $run.ExitCode | Should -Be 0 -Because $run.Text
     Join-Path $sb.Home 'skills/own-one' | Should -Not -Exist
     @(Get-ChildItem -Recurse -Force -File (Join-Path $sb.Home 'backups') -Filter 'SKILL.md').Count | Should -Be 1
     (Read-TestJson (Join-Path $sb.Repo 'float.local.json'))['skills']['own-one'] | Should -BeFalse
     # Entering one starts on leaving it.
-    (Invoke-Float $sb -Environment ($size + @{ FLOAT_KEYS = (Join-PageKeys 3 @('Enter', 'Enter', 'Escape', 'Escape')) })).ExitCode | Should -Be 0
+    (Invoke-Float $sb -Environment ($size + @{ FLOAT_KEYS = (Join-PageKeys 4 @('Enter', 'Enter', 'Escape', 'Escape')) })).ExitCode | Should -Be 0
     Join-Path $sb.Home 'skills/hand-made/SKILL.md' | Should -Exist
-    (Invoke-Float $sb -Environment ($size + @{ FLOAT_KEYS = (Join-PageKeys 3 @('Enter', 'Down', 'Enter', 'Enter', 'Escape')) })).ExitCode | Should -Be 0
+    (Invoke-Float $sb -Environment ($size + @{ FLOAT_KEYS = (Join-PageKeys 4 @('Enter', 'Down', 2, 'Enter', 'Enter', 'Escape')) })).ExitCode | Should -Be 0
     Join-Path $sb.Home 'skills/hand-made' | Should -Not -Exist
     # What is the person's own is no choice of float-ai's to save.
     @((Read-TestJson (Join-Path $sb.Repo 'float.local.json'))['skills'].Keys) | Should -Not -Contain 'hand-made'
@@ -1311,7 +1311,7 @@ Describe 'mods, plugins and skills: update or uninstall each one' {
 
   It 'updates one, and everything that can be updated' {
     $sb = New-PiecesSandbox 'update'
-    $run = Invoke-Float $sb -Environment ($size + @{ FLOAT_KEYS = (Join-PageKeys 2 @('Enter', 'Down', 'Enter', 'Enter', 'Escape')) })
+    $run = Invoke-Float $sb -Environment ($size + @{ FLOAT_KEYS = (Join-PageKeys 3 @('Enter', 'Down', 'Enter', 'Enter', 'Escape')) })
     $run.ExitCode | Should -Be 0 -Because $run.Text
     $run.Text | Should -Match "mine@other 1\.0\.0 $([char] 0x2192) 2\.0\.0"
     Get-Content $sb.Log | Should -Contain 'plugin marketplace update other'
@@ -1332,7 +1332,7 @@ Describe 'mods, plugins and skills: update or uninstall each one' {
           'stuck@market' = @([ordered]@{ scope = 'user'; installPath = $sb.Root; version = '1.0.0' })
           'tool@broken-market' = @([ordered]@{ scope = 'user'; installPath = $sb.Root; version = '1.0.0' })
         } })
-    $run = Invoke-Float $sb -Environment ($size + @{ FLOAT_KEYS = (Join-PageKeys 1 @('Enter', 'Down', 2, 'Enter', 'Enter', 'Escape')) })
+    $run = Invoke-Float $sb -Environment ($size + @{ FLOAT_KEYS = (Join-PageKeys 2 @('Enter', 'Down', 3, 'Enter', 'Enter', 'Escape')) })
     $run.Text | Should -Match 'plugin stuck@market is still here'
     $local = Join-Path $sb.Repo 'float.local.json'
     if (Test-Path -LiteralPath $local) { @((Read-TestJson $local)['plugins'].Keys) | Should -Not -Contain 'stuck@market' }
@@ -1358,7 +1358,7 @@ Describe 'mods, plugins and skills: update or uninstall each one' {
     Write-TestJson (Join-Path $sb.Home 'plugins/known_marketplaces.json') ([ordered]@{ market = [ordered]@{ source = [ordered]@{ source = 'directory'; path = $clone } } })
     Write-TestJson (Join-Path $origin '.claude-plugin/marketplace.json') ([ordered]@{ name = 'theirs'; plugins = @('a', 'b') })
     Invoke-TestGit $origin @('commit', '-q', '-am', 'two') | Out-Null
-    $keys = @{ FLOAT_KEYS = (Join-PageKeys 1 @('Enter', 'Down', 'Enter', 'Enter', 'Escape')) }
+    $keys = @{ FLOAT_KEYS = (Join-PageKeys 2 @('Enter', 'Down', 'Enter', 'Enter', 'Escape')) }
     $run = Invoke-Float $sb -Environment ($size + $keys)
     $run.Text | Should -Match "kit@market 1\.0\.0 $([char] 0x2192) 2\.0\.0"
     (Read-TestJson $file)['name'] | Should -Be 'ours'
@@ -1391,7 +1391,7 @@ Describe 'mods, plugins and skills: update or uninstall each one' {
     $all.Text | Should -Not -Match 'is up to date'
     $all.Text | Should -Match 'Preview done: nothing was changed'
     Join-Path $cloned 'new.md' | Should -Not -Exist
-    $run = Invoke-Float $sb @('-DryRun') -Environment ($size + @{ FLOAT_KEYS = (Join-PageKeys 1 @('Enter', 'Down', 2, 'Enter', 'Enter', 'Escape')) })
+    $run = Invoke-Float $sb @('-DryRun') -Environment ($size + @{ FLOAT_KEYS = (Join-PageKeys 2 @('Enter', 'Down', 3, 'Enter', 'Enter', 'Escape')) })
     $run.Text | Should -Match 'would claude plugin uninstall kit@market'
     Join-Path $sb.Repo 'float.local.json' | Should -Not -Exist
     Get-Content $sb.Log -ErrorAction SilentlyContinue | Should -Not -Contain 'plugin uninstall kit@market --scope user --keep-data'
@@ -1429,13 +1429,114 @@ Describe 'mods, plugins and skills: update or uninstall each one' {
     Write-TestJson (Join-Path $sb.Repo 'float.local.json') ([ordered]@{ skills = [ordered]@{ demo = $false } })
     Write-TestJson (Join-Path $sb.Home '.claude.json') ([ordered]@{ mcpServers = [ordered]@{ git = [ordered]@{ command = 'my-git-server' } } })
     Write-TestJson (Join-Path $sb.Repo 'float.cache.json') ([ordered]@{ checked = (Get-Date).ToUniversalTime().ToString('o'); scope = ''; floatAi = [ordered]@{ behind = 0 }; tools = @(); skills = @('own-one') })
-    $run = Invoke-Float $sb -Environment ($size + @{ FLOAT_KEYS = (Join-PageKeys 5 @('Escape', 'Escape')) })
+    $run = Invoke-Float $sb -Environment ($size + @{ FLOAT_KEYS = (Join-PageKeys 6 @('Escape', 'Escape')) })
     $run.ExitCode | Should -Be 0 -Because $run.Text
     $right = (@($run.Text -split "`n" | ForEach-Object { ($_ -split [char] 0x2502)[1] }) -join ' ') -replace '\s+', ' '
     $right | Should -Match 'KIT Draws a thing .*Version: 1\.0\.0'
     $right | Should -Match 'DEMO .*It is not selected in float-ai'
     $right | Should -Match 'GIT Runs my-git-server\. It is yours.*It cannot be updated from here'
     $run.Text | Should -Match "own-one\s+$([char] 0x2605)"
+  }
+
+  It 'turns a mod and a skill off and on again, both still installed' {
+    $sb = New-PiecesSandbox 'switch'
+    $settingsFile = Join-Path $sb.Home 'settings.json'
+    Write-TestJson $settingsFile ([ordered]@{ mine = 'kept'; skillOverrides = [ordered]@{ 'hand-made' = 'name-only' } })
+    # kit: Leave it, Update, Turn off, Uninstall. own-one: Leave it, Turn off, Uninstall.
+    $kit = @{ FLOAT_KEYS = (Join-PageKeys 2 @('Enter', 'Down', 2, 'Enter', 'Enter', 'Escape')) }
+    $skill = @{ FLOAT_KEYS = (Join-PageKeys 4 @('Enter', 'Down', 'Enter', 'Enter', 'Escape')) }
+    $run = Invoke-Float $sb -Environment ($size + $kit)
+    $run.ExitCode | Should -Be 0 -Because $run.Text
+    $run.Text | Should -Match 'kit@market is off'
+    Get-Content $sb.Log | Should -Contain 'plugin disable kit@market --scope user'
+    @((Read-TestJson (Join-Path $sb.Home 'plugins/installed_plugins.json'))['plugins'].Keys) | Should -Contain 'kit@market'
+    $run = Invoke-Float $sb -Environment ($size + $skill)
+    $run.Text | Should -Match 'own-one is off'
+    $settings = Read-TestJson $settingsFile
+    $settings['mine'] | Should -Be 'kept'
+    $settings['skillOverrides']['own-one'] | Should -Be 'off'
+    $settings['skillOverrides']['hand-made'] | Should -Be 'name-only'
+    Join-Path $sb.Home 'skills/own-one/SKILL.md' | Should -Exist
+    @(Get-ChildItem -Recurse -Force -File (Join-Path $sb.Home 'backups') -Filter 'settings*.json').Count | Should -BeGreaterThan 0
+    # Every listing says so.
+    (Invoke-Float $sb @('commands')).Text | Should -Match '/own-one .*\(off\)'
+    (Invoke-Float $sb @('commands')).Text | Should -Not -Match '/hand-made .*\(off\)'
+    $list = (Invoke-Float $sb -Environment ($size + @{ FLOAT_KEYS = (Join-PageKeys 0 @('Escape', 'Escape')) })).Text
+    $list | Should -Match 'kit\s+off'
+    $list | Should -Match 'own-one\s+off'
+    (Invoke-Float $sb -Environment ($size + $kit)).Text | Should -Match 'kit@market is on'
+    (Invoke-Float $sb -Environment ($size + $skill)).Text | Should -Match 'own-one is on'
+    $settings = Read-TestJson $settingsFile
+    $settings['enabledPlugins']['kit@market'] | Should -BeTrue
+    @($settings['skillOverrides'].Keys) | Should -Be @('hand-made')
+    # An install leaves off what was off.
+    $settings['enabledPlugins']['kit@market'] = $false
+    $settings['skillOverrides']['own-one'] = 'off'
+    Write-TestJson $settingsFile $settings
+    (Invoke-Float $sb @('install')).ExitCode | Should -Be 0
+    $settings = Read-TestJson $settingsFile
+    $settings['enabledPlugins']['kit@market'] | Should -BeFalse
+    $settings['skillOverrides']['own-one'] | Should -Be 'off'
+  }
+
+  It 'turns several at once, changing only the ones whose mark changed, and counts one that fails' {
+    $sb = New-PiecesSandbox 'several'
+    $settingsFile = Join-Path $sb.Home 'settings.json'
+    $installed = Read-TestJson (Join-Path $sb.Home 'plugins/installed_plugins.json')
+    $installed['plugins']['stuck@market'] = @([ordered]@{ scope = 'user'; installPath = $sb.Root; version = '1.0.0' })
+    Write-TestJson (Join-Path $sb.Home 'plugins/installed_plugins.json') $installed
+    Write-TestJson $settingsFile ([ordered]@{ skillOverrides = [ordered]@{ 'hand-made' = 'off' } })
+    # The marks: kit, mine, stuck, own-one, hand-made. No MCP server is among them.
+    $keys = Join-PageKeys 1 @('Enter', 'Space', 'Down', 2, 'Space', 'Down', 2, 'Space', 'Enter', 'Enter', 'Escape')
+    $run = Invoke-Float $sb -Environment ($size + @{ FLOAT_KEYS = $keys })
+    $run.ExitCode | Should -Be 0 -Because $run.Text
+    $run.Text | Should -Match '4 of 5 marked'
+    $run.Text | Should -Match 'stuck@market could not be turned off'
+    $run.Text | Should -Match '1 could not be changed'
+    $settings = Read-TestJson $settingsFile
+    @($settings['enabledPlugins'].Keys) | Should -Be @('kit@market')
+    $settings['enabledPlugins']['kit@market'] | Should -BeFalse
+    $settings.Contains('skillOverrides') | Should -BeFalse
+    # Nothing marked differently: back to the list, without a run.
+    $before = [IO.File]::ReadAllText($settingsFile)
+    $same = Invoke-Float $sb -Environment ($size + @{ FLOAT_KEYS = (Join-PageKeys 1 @('Enter', 'Enter', 'Escape', 'Escape')) })
+    $same.ExitCode | Should -Be 0 -Because $same.Text
+    [IO.File]::ReadAllText($settingsFile) | Should -Be $before
+  }
+
+  It 'turns nothing off with -DryRun, and an uninstalled skill leaves no switch behind' {
+    $sb = New-PiecesSandbox 'switch-dry'
+    $settingsFile = Join-Path $sb.Home 'settings.json'
+    Write-TestJson $settingsFile ([ordered]@{ skillOverrides = [ordered]@{ 'own-one' = 'off' } })
+    $before = [IO.File]::ReadAllText($settingsFile)
+    foreach ($keys in (Join-PageKeys 2 @('Enter', 'Down', 2, 'Enter', 'Enter', 'Escape')), (Join-PageKeys 4 @('Enter', 'Down', 'Enter', 'Enter', 'Escape'))) {
+      $run = Invoke-Float $sb @('-DryRun') -Environment ($size + @{ FLOAT_KEYS = $keys })
+      $run.ExitCode | Should -Be 0 -Because $run.Text
+      $run.Text | Should -Match 'Preview done: nothing was changed'
+    }
+    [IO.File]::ReadAllText($settingsFile) | Should -Be $before
+    Get-Content $sb.Log -ErrorAction SilentlyContinue | Should -Not -Contain 'plugin disable kit@market --scope user'
+    (Invoke-Float $sb -Environment ($size + @{ FLOAT_KEYS = (Join-PageKeys 4 @('Enter', 'Down', 2, 'Enter', 'Enter', 'Escape')) })).ExitCode | Should -Be 0
+    Join-Path $sb.Home 'skills/own-one' | Should -Not -Exist
+    (Read-TestJson $settingsFile).Contains('skillOverrides') | Should -BeFalse
+  }
+
+  It "keeps a project's switch in its own local settings, also for a skill turned off everywhere" {
+    $sb = New-PiecesSandbox 'switch-project'
+    $project = Join-Path $sb.Root 'app'
+    New-Item -ItemType Directory -Force -Path (Join-Path $project '.claude/skills/loose') | Out-Null
+    Set-Content -LiteralPath (Join-Path $project '.claude/skills/loose/SKILL.md') -Value "---`nname: loose`n---"
+    $global = Join-Path $sb.Home 'settings.json'
+    Write-TestJson $global ([ordered]@{ skillOverrides = [ordered]@{ loose = 'off' } })
+    $local = Join-Path $project '.claude/settings.local.json'
+    # The page: Turn on or off, then loose. loose: Leave it, Turn on, Uninstall.
+    $keys = @{ FLOAT_KEYS = (Join-PageKeys 1 @('Enter', 'Down', 'Enter', 'Enter', 'Escape')) }
+    $run = Invoke-Float $sb @('-Project', $project) -Environment ($size + $keys)
+    $run.ExitCode | Should -Be 0 -Because $run.Text
+    (Read-TestJson $local)['skillOverrides']['loose'] | Should -Be 'on'
+    (Invoke-Float $sb @('-Project', $project) -Environment ($size + $keys)).ExitCode | Should -Be 0
+    (Read-TestJson $local)['skillOverrides']['loose'] | Should -Be 'off'
+    (Read-TestJson $global)['skillOverrides']['loose'] | Should -Be 'off'
   }
 }
 

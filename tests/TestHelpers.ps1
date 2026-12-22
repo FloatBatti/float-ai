@@ -43,6 +43,20 @@ if ($args.Count -ge 3 -and $args[0] -eq 'plugin' -and $args[1] -eq 'update') {
   $data['plugins'][$args[2]][0]['version'] = '2.0.0'
   Set-Content -LiteralPath $file -Value ($data | ConvertTo-Json -Depth 100)
 }
+# plugin enable and disable write enabledPlugins in the scope's settings; one named "stuck..." fails.
+if ($args.Count -ge 3 -and $args[0] -eq 'plugin' -and $args[1] -in @('enable', 'disable')) {
+  if ($args[2] -like 'stuck*') { exit 1 }
+  $scope = if ($args.Count -ge 5 -and $args[3] -eq '--scope') { $args[4] } else { 'user' }
+  $file = switch ($scope) {
+    'user' { Join-Path $env:CLAUDE_CONFIG_DIR 'settings.json' }
+    'project' { Join-Path (Get-Location).Path '.claude/settings.json' }
+    default { Join-Path (Get-Location).Path '.claude/settings.local.json' }
+  }
+  $data = if (Test-Path -LiteralPath $file) { Get-Content -Raw -LiteralPath $file | ConvertFrom-Json -AsHashtable } else { [ordered]@{} }
+  if (-not $data.Contains('enabledPlugins')) { $data['enabledPlugins'] = [ordered]@{} }
+  $data['enabledPlugins'][$args[2]] = $args[1] -eq 'enable'
+  Set-Content -LiteralPath $file -Value ($data | ConvertTo-Json -Depth 100)
+}
 # claude -p: keeps the prompt it read from stdin and answers FLOAT_TEST_CLAUDE_REPLY.
 if ($args.Count -ge 1 -and $args[0] -eq '-p') {
   if ($env:FLOAT_TEST_CLAUDE_PROMPT) { Set-Content -LiteralPath $env:FLOAT_TEST_CLAUDE_PROMPT -Value (@($input) -join "`n") }
