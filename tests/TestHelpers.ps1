@@ -5,7 +5,7 @@
 $script:RepoRoot = Split-Path -Parent $PSScriptRoot
 # This machine's PATH without the folders that hold a gentle-ai, so a test finds only the
 # installers it names (Invoke-Float puts the sandbox's shims first).
-$script:TestPath = (@($env:PATH -split [regex]::Escape([IO.Path]::PathSeparator) | Where-Object { $_ -and -not (Get-ChildItem -LiteralPath $_ -Filter 'gentle-ai*' -ErrorAction SilentlyContinue) }) -join [IO.Path]::PathSeparator)
+$script:TestPath = (@($env:PATH.Replace('"', '') -split [regex]::Escape([IO.Path]::PathSeparator) | Where-Object { $_ -and -not (Get-ChildItem -LiteralPath $_ -Filter 'gentle-ai*' -ErrorAction SilentlyContinue) }) -join [IO.Path]::PathSeparator)
 
 # The claude shim: logs every call and keeps `claude mcp add-json/remove --scope user`
 # in <CLAUDE_CONFIG_DIR>/.claude.json and `claude plugin install/uninstall` in

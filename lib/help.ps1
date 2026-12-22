@@ -16,6 +16,7 @@ function Get-HelpOptions {
     '-Offline' = T 'does not look for newer versions'
     'tools -Offline' = T 'without names: does not look for newer versions'
     'skills -Offline' = T 'without names: does not look for newer versions'
+    'check-updates -Offline' = T "asks only the skills' repositories"
     'upgrade -Offline' = T 'updates float-ai only, and leaves Gentle Shell as it is'
     '-Project <folder>' = T 'works on one project instead of the whole machine; a dot is this folder'
   }
@@ -89,7 +90,7 @@ function Get-HelpEntries {
     ) @('-DryRun') -Menu (T 'Add the float-ai command')
     & $entry 'check-updates' $other (T 'looks for updates and saves the answer, which the menu shows') @(
       & $example 'float-ai check-updates' (T 'the menu already runs it in the background')
-    )
+    ) @('-Offline')
     & $entry 'export' $other (T "takes this machine's changes back to the float-ai repository") @(
       & $example 'float-ai export' (T 'then review them with git diff')
     ) -Menu (T "Save this machine's changes")
@@ -157,8 +158,8 @@ function Get-EditDistance([string] $A, [string] $B) {
 # Whether what was typed is for help: $null when a command (or the menu) should run. Else the
 # command to explain (Topic, '' for all of them), the one that does not exist (Unknown), or the
 # option that does not (Option): PowerShell hands over as a name what is no option of float.ps1.
-# Or a $Preview (-DryRun) of a command that has none (NoPreview). api is for programs, and takes
-# a file: nothing of it is refused here.
+# Or a $Preview (-DryRun) of a command that has none (NoPreview), or a name for a command that
+# takes none (Extra). api is for programs, and takes a file: nothing of it is refused here.
 function Get-HelpRequest([string] $Command, [string[]] $Names, [bool] $Preview) {
   $typed = @($Names | Where-Object { $_ -and $HelpFlags -notcontains $_ })
   $asked = @($Names | Where-Object { $HelpFlags -contains $_ }).Count -gt 0
@@ -170,8 +171,10 @@ function Get-HelpRequest([string] $Command, [string[]] $Names, [bool] $Preview) 
     elseif ($option) { '' }
     else { return $null }
   $known = -not $topic -or $topic -eq 'help' -or (Get-HelpEntries).Name -contains $topic
-  if ($known -and $topic -eq $Command -and $topic -and $topic -ne 'help' -and -not $asked -and -not $option -and -not $Preview) { return $null }
-  return [pscustomobject]@{ NoPreview = $Preview; Option = $(if ($known -and -not $asked) { $option } else { '' }); Topic = $(if ($known -and $topic -ne 'help') { $topic } else { '' }); Unknown = $(if ($known) { '' } else { $topic }) }
+  $runs = $known -and $topic -and $topic -eq $Command -and $topic -ne 'help' -and -not $asked
+  $extra = if ($runs -and -not ((Get-HelpEntries) | Where-Object Name -eq $Command).Args) { "$($words | Select-Object -First 1)" } else { '' }
+  if ($runs -and -not $option -and -not $Preview -and -not $extra) { return $null }
+  return [pscustomobject]@{ NoPreview = $Preview; Extra = $extra; Option = $(if ($known -and -not $asked) { $option } else { '' }); Topic = $(if ($known -and $topic -ne 'help') { $topic } else { '' }); Unknown = $(if ($known) { '' } else { $topic }) }
 }
 
 # A row of help: what to type, and what it does beside it, wrapping under itself.
@@ -190,8 +193,10 @@ function Show-Help($Request) {
     Say (T 'See every command with: float-ai help')
     return 1
   }
-  if ($Request.Option -or $Request.NoPreview) {
-    $text = if ($Request.Option) { T '{0} is not an option of float-ai: nothing was run' @($Request.Option) } else { T '{0} has no preview: it does not take -DryRun, and nothing was run' @($Request.Topic) }
+  if ($Request.Option -or $Request.NoPreview -or $Request.Extra) {
+    $text = if ($Request.Option) { T '{0} is not an option of float-ai: nothing was run' @($Request.Option) }
+      elseif ($Request.NoPreview) { T '{0} has no preview: it does not take -DryRun, and nothing was run' @($Request.Topic) }
+      else { T '{0} takes no names, and got {1}: nothing was run' @($Request.Topic, $Request.Extra) }
     if ($script:Events) { Write-Event 'error' $text } else { Warn $text }
     $closest = if ($Request.Option) { Get-ClosestOption $Request.Option $Request.Topic } else { '' }
     if ($closest) { Say (T 'Did you mean {0}?' @($closest)) }

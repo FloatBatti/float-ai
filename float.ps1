@@ -9,8 +9,8 @@
   help     Lists every command with what it does. help <command> (or <command> --help) explains
            one, with its options and examples. A command that does not exist runs nothing, and
            names the closest one; so does an option that does not exist. -DryRun is refused
-           where there is no preview: setup, models, export and check-updates. The texts are in
-           lib/help.ps1.
+           where there is no preview: setup, models, export and check-updates; so is a name
+           after a command that takes none (install archify). The texts are in lib/help.ps1.
   setup    Chooses what to install (persona, components, permissions, plugins, skills,
            models), saves the choices to float.local.json and installs them.
   models   Chooses the subagents' models: a preset, or a model and effort per agent.
@@ -34,6 +34,7 @@
   export   Copies this machine's state back into the repository (the reverse of install);
            from CLAUDE.md, only float-ai's section.
   doctor   Reports what differs between the repository and this machine. Changes nothing.
+           On Windows it also points out a stray quote in the PATH.
   list     Lists everything float-ai can install: plugins and mods, skills (with their pinned
            commit and whether a newer one exists), subagent models, MCP servers, tools.
   tools    Shows the version of each program the setup uses (claude, codegraph, engram, git,
@@ -70,8 +71,8 @@
            Saves which of float-ai, its tools and the selected skills have something newer
            (float.cache.json, not committed). The menu runs it in the background when the
            saved answer is older than 6 hours, and stars what has an update. -Offline asks
-           only the skills' repositories. FLOAT_NO_UPDATE_CHECK=1 keeps the menu from
-           running it.
+           only the skills' repositories, and leaves the rest as the last check saved it.
+           FLOAT_NO_UPDATE_CHECK=1 keeps the menu from running it.
   api      For programs that drive float-ai, such as a desktop app. api state prints the
            current choices, every option and the saved update check as JSON. api save
            <file> (or JSON on stdin) validates and saves choices to float.local.json, and

@@ -809,6 +809,35 @@ Describe 'the console: header, update stars, live install and its summary' {
     @($saved['skills']) | Should -Contain 'demo'
   }
 
+  It 'check-updates -Offline asks the skills only: the rest stays as the last check left it, with its time' {
+    Write-TestJson (Join-Path $sb.Repo 'manifest/tools.json') ([ordered]@{ tools = @() })
+    (Invoke-Float $sb @('install', '-SkipPlugins')).ExitCode | Should -Be 0
+    $time = '2026-01-02T03:04:05.0000000Z'
+    Write-TestJson $cache ([ordered]@{ checked = $time; scope = ''; floatAi = [ordered]@{ behind = 3 }; tools = @('codegraph', 'engram'); skills = @() })
+    $run = Invoke-Float $sb @('check-updates', '-Offline')
+    $run.ExitCode | Should -Be 0 -Because $run.Text
+    $saved = Read-TestJson $cache
+    @($saved['skills']) | Should -Contain 'demo'
+    @($saved['tools']) | Should -Be @('codegraph', 'engram')
+    $saved['floatAi']['behind'] | Should -Be 3
+    ([datetime] $saved['checked']).ToUniversalTime() | Should -Be ([datetime] $time).ToUniversalTime()
+    # Without an earlier check there is no time to keep: the menu then looks for everything.
+    Remove-Item -LiteralPath $cache -Force
+    (Invoke-Float $sb @('check-updates', '-Offline')).ExitCode | Should -Be 0
+    $saved = Read-TestJson $cache
+    @($saved['skills']) | Should -Contain 'demo'
+    $saved['checked'] | Should -BeNullOrEmpty
+    $saved['tools'].Count | Should -Be 0
+    (Invoke-Float $sb @('help', 'check-updates')).Text | Should -Match "-Offline +asks only the skills' repositories"
+  }
+
+  It 'skills <name> -Offline says it did not look, not that it could not reach the repository' {
+    $run = Invoke-Float $sb @('skills', 'demo', '-Offline')
+    $run.ExitCode | Should -Be 1 -Because $run.Text
+    $run.Text | Should -Match 'skill demo: not updated, because -Offline does not look for its newest commit'
+    $run.Text | Should -Not -Match 'could not reach'
+  }
+
   It 'shows install as a live screen with a bar, each section and the last lines, then a summary box' {
     $live = New-FloatSandbox (Join-Path $TestDrive 'look-live')
     $run = Invoke-Float $live @('install', '-SkipPlugins') -Environment @{ FLOAT_LIVE = '1'; FLOAT_COLUMNS = '100'; FLOAT_LINES = '40' }
@@ -4689,6 +4718,30 @@ Describe "Gentle AI's record of the version it set up here" {
   }
 }
 
+# The mark to skip goes on each test: run.ps1 picks a Describe by its line, which overrides its own.
+Describe 'a stray quote in the PATH' {
+  It 'is pointed out by doctor with its folder, and a pair of quotes is not' -Skip:(-not $IsWindows) {
+    $sb = New-FloatSandbox (Join-Path $TestDrive 'path-quote')
+    $clean = $sb.Shim + ';' + $script:TestPath
+    $broken = Invoke-Float $sb @('doctor', '-Offline') -Environment @{ PATH = "$clean;C:\Some tool`";C:\After" }
+    $broken.Text | Should -Match ([regex]::Escape('your PATH has a stray quote in C:\Some tool"'))
+    $paired = Invoke-Float $sb @('doctor', '-Offline') -Environment @{ PATH = "$clean;`"C:\Some tool`";C:\After" }
+    $paired.Text | Should -Not -Match 'stray quote'
+    # It is this machine's, not a difference with float-ai: the exit code stays the same.
+    $broken.ExitCode | Should -Be $paired.ExitCode
+  }
+
+  It 'names the folder with the stray quote, not a well quoted one: <rest>' -Skip:(-not $IsWindows) -TestCases @(
+    @{ rest = 'C:\bad";C:\a;"C:\good dir";C:\b' }
+    @{ rest = '"C:\good dir";C:\a;C:\bad";C:\b' }
+    @{ rest = 'C:\bad";C:\a;C:\worse"' }
+  ) {
+    $sb = New-FloatSandbox (Join-Path $TestDrive "path-quote-$([guid]::NewGuid().ToString('N').Substring(0, 6))")
+    $run = Invoke-Float $sb @('doctor', '-Offline') -Environment @{ PATH = "$($sb.Shim);$($script:TestPath);$rest" }
+    $run.Text | Should -Match ([regex]::Escape('stray quote in C:\bad":'))
+  }
+}
+
 Describe "the gentle-ai command Gentle AI's rules call by name" {
   BeforeAll {
     $sb = New-FloatSandbox (Join-Path $TestDrive 'gentle-command')
@@ -4848,6 +4901,15 @@ Describe 'help: every command, with what it does' {
     $real.ExitCode | Should -Be 1 -Because $real.Text
     $real.Text | Should -Match "$_ has no preview: it does not take -DryRun, and nothing was run"
     & $state | Should -Be $before
+  }
+
+  It 'refuses names where the command takes none, and runs nothing: <_>' -ForEach 'setup', 'models', 'install', 'upgrade', 'doctor', 'list', 'commands', 'backups', 'optimize', 'link', 'check-updates', 'export' {
+    $before = Get-Installed
+    $run = Invoke-Float $sb @($_, 'archify') -Environment @{ FLOAT_KEYS = 'Escape' }
+    $run.ExitCode | Should -Be 1 -Because $run.Text
+    $run.Text | Should -Match "$_ takes no names, and got archify: nothing was run"
+    $run.Text | Should -Match "float-ai help $_"
+    Get-Installed | Should -Be $before
   }
 
   It 'leaves alone what a program asks: a file whose name starts with a dash' {
