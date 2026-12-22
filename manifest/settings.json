@@ -44,12 +44,6 @@
     ]
   },
   "outputStyle": "Gentleman",
-  "modelSettings": {
-    "claude-opus-5-5": {
-      "effortLevel": "medium",
-      "autoCompactWindow": 500000
-    }
-  },
   "autoUpdatesChannel": "latest",
   "agentPushNotifEnabled": true,
   "tui": "fullscreen",

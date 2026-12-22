@@ -21,7 +21,6 @@
       "permissions",
       "hooks",
       "outputStyle",
-      "modelSettings",
       "autoUpdatesChannel",
       "agentPushNotifEnabled",
       "tui"
