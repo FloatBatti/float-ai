@@ -3,10 +3,11 @@
 # Gentle AI's own installer left (float-ai brings Gentle AI's rules, skills and hooks itself, so
 # both would be read), and what is yours. Everything taken out goes to the backups first.
 
-# A hook command Gentle AI's installer writes, by name or by a path.
-$GentleOwnHook = '(?<![\w-])gentle-ai(?:\.\w+)?"?\s+(?:telemetry|review|skill-registry)\b'
-# Its skills, agents and commands, by the names earlier versions gave them.
-$GentleOwnName = '^(?:sdd-|go-testing$|\.gentle-ai)'
+# A hook command Gentle AI's installer writes, by name or by a path, alone or inside a shell's
+# -Command: only the ones it writes, as a hook of yours may run gentle-ai too.
+$GentleOwnHook = '(?<![\w-])gentle-ai(?:\.\w+)?"?\s+(?:review\s+stop-hook|telemetry\s+runtime|skill-registry\s+refresh|sdd-preflight-hook)(?![\w-])'
+# The skills, agents and commands earlier versions of it wrote, by name.
+$GentleOwnName = '^(?:sdd-(?:apply|archive|continue|design|explore|ff|init|new|onboard|orchestrator|propose|research|spec|status|tasks|verify)|go-testing|\.gentle-ai.*)(?:\.md)?$'
 
 # Your text around float-ai's section of CLAUDE.md, without Gentle AI's marked sections and
 # with only those: Mine and Gentle. $null when the file is not there or its marks do not pair up.
@@ -31,6 +32,9 @@ function Get-ClaudeMdRest {
 function Get-HookOwner([string] $Event, $Hook, $WantNames) {
   $command = if ($Hook -is [System.Collections.IDictionary]) { [string] $Hook['command'] } else { '' }
   if ($WantNames.Contains("$Event`n$command")) { return 'float' }
+  # float-ai's copy of the program, also when its hooks are not known now.
+  $program = Get-GentleAiHookProgram $command
+  if ($program -and (Test-GentleAiOwnProgram $program)) { return 'float' }
   if ($command -match $GentleOwnHook) { return 'gentle' }
   return 'yours'
 }
@@ -73,13 +77,11 @@ function Get-Others {
   foreach ($extra in (Get-Extras)) {
     $gentle = switch ($extra.Kind) {
       'skill' { $brings -contains $extra.Name -or $extra.Name -match $GentleOwnName }
-      # Engram's own plugin, which Gentle AI sets up: float-ai adds Engram as an MCP server.
-      'plugin' { $extra.Name -match '^engram@' }
       default { $false }
     }
     & $add $extra.Kind $extra.Name $gentle $extra.Scope
   }
-  foreach ($folder in 'agents', 'commands', 'output-styles', 'themes') {
+  foreach ($folder in 'agents', 'commands', 'output-styles', 'rules', 'themes') {
     $path = Join-Path $ClaudeDir $folder
     if (-not (Test-Path -LiteralPath $path -PathType Container)) { continue }
     foreach ($file in @(Get-ChildItem -LiteralPath $path -Recurse -File -Force | Sort-Object FullName)) {
@@ -94,7 +96,8 @@ function Get-Others {
   return , @(@($out | Where-Object Gentle) + @($out | Where-Object { -not $_.Gentle }))
 }
 
-# Whether $Settings has permissions, a permission mode or an output style that are not float-ai's.
+# Whether $Settings has permissions, a permission mode, an output style or a status line that
+# are not float-ai's.
 function Test-OwnSettings($Settings, $Target) {
   $wanted = if ($Target.Wanted['permissions'] -is [System.Collections.IDictionary]) { $Target.Wanted['permissions'] } else { [ordered]@{} }
   $mine = if ($Settings['permissions'] -is [System.Collections.IDictionary]) { $Settings['permissions'] } else { [ordered]@{} }
@@ -102,7 +105,8 @@ function Test-OwnSettings($Settings, $Target) {
     if ($key -cin 'allow', 'deny', 'ask') { if (@($mine[$key] | Where-Object { $null -ne $_ -and @($wanted[$key]) -cnotcontains $_ }).Count -gt 0) { return $true } }
     elseif (-not (Same $mine[$key] $wanted[$key])) { return $true }
   }
-  return $Settings.Contains('outputStyle') -and -not (Same $Settings['outputStyle'] $Target.Wanted['outputStyle'])
+  foreach ($key in 'outputStyle', 'statusLine') { if ($Settings.Contains($key) -and -not (Same $Settings[$key] $Target.Wanted[$key])) { return $true } }
+  return $false
 }
 
 # What an item of Get-Others is, in words.
@@ -112,7 +116,7 @@ function Get-OtherText($Item) {
     'rules:yours' { return T 'your own rules in CLAUDE.md' }
     'hooks:gentle-ai' { return T "hooks Gentle AI's installer wrote, its usage reports among them" }
     'hooks:yours' { return T 'your own hooks in settings.json' }
-    'settings:yours' { return T "your permissions, permission mode and output style: float-ai's take their place" }
+    'settings:yours' { return T "your permissions, permission mode, output style and status line: float-ai's take their place" }
   }
   if ($Item.Kind -eq 'file') { return T 'a file float-ai does not include' }
   return Get-ExtraText $Item
@@ -128,10 +132,10 @@ function Remove-Others([object[]] $Items) {
   $script:TakingRules = $DryRun -and @($Items | Where-Object { $_.Kind -eq 'rules' -and $_.Gentle }).Count -gt 0
   foreach ($item in $Items) {
     Enter-LiveItem $item.Name
-    if ($item.Kind -in 'plugin', 'mcp', 'skill') { if (-not (@(Remove-Installed $item)[-1])) { $failed++ }; continue }
-    Step (T 'take out {0}, after a backup' @("$($item.Kind):$($item.Name)"))
-    if ($DryRun) { continue }
     try {
+      if ($item.Kind -in 'plugin', 'mcp', 'skill') { if (-not (@(Remove-Installed $item)[-1])) { $failed++ }; continue }
+      Step (T 'take out {0}, after a backup' @("$($item.Kind):$($item.Name)"))
+      if ($DryRun) { continue }
       switch ($item.Kind) {
         'file' {
           $path = Join-Path $ClaudeDir $item.Name
@@ -159,7 +163,7 @@ function Remove-Others([object[]] $Items) {
           $settings = Read-Json $file
           $target = Get-SettingsTargets
           Backup $file
-          $settings.Remove('outputStyle')
+          foreach ($key in 'outputStyle', 'statusLine') { $settings.Remove($key) }
           $settings['permissions'] = $target[0].Wanted['permissions']
           Write-Json $file $settings
           # The install that follows applies the persona and the permission mode chosen in Set up.
@@ -172,6 +176,16 @@ function Remove-Others([object[]] $Items) {
   return $failed
 }
 
+# Whether $Items can go: Gentle AI's rules and hooks and your settings only when float-ai has its
+# own to put there, which it takes from Gentle AI's installer. Says why not.
+function Test-CanReplace([object[]] $Items) {
+  $null = Get-GentleAiOutput
+  if (-not $script:GentleAiRun.Warning -or @($Items | Where-Object { $_.Kind -in 'hooks', 'rules', 'settings' }).Count -eq 0) { return $true }
+  Warn $script:GentleAiRun.Warning
+  Warn (T "Gentle AI's rules, its hooks and your settings stay for now, as there is nothing to put in their place: nothing was changed")
+  return $false
+}
+
 # After Gentle AI's own files are out: what keeps them out.
 function Show-GentleKeeper([object[]] $Items) {
   if (@($Items | Where-Object Gentle).Count -eq 0) { return }
@@ -182,10 +196,14 @@ function Show-GentleKeeper([object[]] $Items) {
 # take those out and then install float-ai. Returns the exit code.
 function Invoke-Replace([string[]] $Only) {
   if ($script:ProjectDir) { Warn (T 'replace works on the whole machine: run it without -Project'); return 2 }
+  # Broken marks hide what CLAUDE.md has: nothing can be taken out until they are mended.
+  $broken = Test-ClaudeMdBroken
+  if ($broken) { Warn $BrokenSection; if ($Only) { return 1 } }
   $others = Get-Others
   if (-not $Only) {
     Section 'Not from float-ai'
-    if ($others.Count -eq 0) { Ok 'nothing: everything here comes from float-ai'; return 0 }
+    if ($script:GentleAiRun.Warning) { Warn $script:GentleAiRun.Warning }
+    if ($others.Count -eq 0) { if (-not $broken) { Ok 'nothing: everything here comes from float-ai, besides preferences it leaves alone, such as your model and environment variables' }; return 0 }
     foreach ($item in $others) { Say ("  {0,-9} {1}  {2}" -f $(if ($item.Gentle) { 'Gentle AI' } else { T 'yours' }), "$($item.Kind):$($item.Name)", (Format-OtherText $item)) }
     Say (T "Take out what Gentle AI's own installer left with 'float-ai replace gentle', everything with 'float-ai replace all', or name some, such as '{0}'. Each goes to the backups, and float-ai is installed after. -DryRun shows it and changes nothing." @("float-ai replace $(Format-Argument "$($others[0].Kind):$($others[0].Name)")"))
     return 0
@@ -194,6 +212,7 @@ function Invoke-Replace([string[]] $Only) {
   $known = @($others | ForEach-Object { "$($_.Kind):$($_.Name)" }) + @('all', 'gentle')
   $unknown = @($Only | Where-Object { $known -cnotcontains $_ })
   if ($unknown.Count -gt 0) { Warn (T "{0} is not in the list of 'float-ai replace': nothing was changed" @($unknown -join ', ')); return 1 }
+  if (-not (Test-CanReplace $chosen)) { return 1 }
   if (-not $DryRun) { Say (T 'Backups go to {0}' @(Format-Home $BackupDir)) }
   $failed = 0
   if ($chosen.Count -gt 0) { Section 'Replace'; $failed = @(Remove-Others $chosen)[-1] }
@@ -215,8 +234,9 @@ function Invoke-ReplaceMenu {
   $script:Crumbs = @($title)
   $was = $DryRun
   try {
+    if (Test-ClaudeMdBroken) { Show-Page $title; Warn $BrokenSection; $script:WentBack = $false; return }
     $others = Get-Others
-    if ($others.Count -eq 0) { Show-Page $title; Ok (T 'nothing: everything here comes from float-ai'); $script:WentBack = $false; return }
+    if ($others.Count -eq 0) { Show-Page $title; Ok (T 'nothing: everything here comes from float-ai, besides preferences it leaves alone, such as your model and environment variables'); $script:WentBack = $false; return }
     $marked = @($others | Where-Object Gentle | ForEach-Object { "$($_.Kind):$($_.Name)" })
     while ($true) {
       $options = @(foreach ($item in $others) {
@@ -232,6 +252,7 @@ function Invoke-ReplaceMenu {
         New-Option 'replace' (T 'Replace now') (T 'back them up, take them out and install float-ai with your choices')
       ) 'back' @(T '{0} to take out: {1}' @($chosen.Count, $(if ($chosen.Count -gt 0) { ($options | Where-Object { $marked -ccontains $_.Value } | ForEach-Object { "$($_.Label) ($($_.Group))" }) -join ', ' } else { '-' })))
       if ($null -eq $choice -or $choice -eq 'back') { continue }
+      if (-not (Test-CanReplace $chosen)) { $script:WentBack = $false; return }
       if ($choice -eq 'preview') { $script:DryRun = [switch] $true }
       $script:ReplaceFailed = 0
       if ($chosen.Count -gt 0) { Invoke-Task $title @($chosen | ForEach-Object Name) { $script:ReplaceFailed = @(Remove-Others $chosen)[-1]; $script:ReplaceFailed } 'Done.' '{0} could not be taken out' }

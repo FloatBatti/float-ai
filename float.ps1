@@ -46,6 +46,7 @@
            replace all everything (your own rules, hooks, permissions, plugins, MCP servers and
            skills too), and names of the list only those: replace skill:my-skill. Each goes to
            the backups (a plugin is uninstalled, its data kept), and then float-ai is installed.
+           Your model, environment variables and other preferences stay.
            -DryRun shows it and changes nothing. Whole machine only.
   commands Lists what can be typed in Claude Code after a slash here: the mods' commands
            (manifest/commands.json), the skills and the plugins' skills. Changes nothing.

@@ -706,11 +706,11 @@ Describe 'menus fit the window' {
     }
   }
 
-  It 'shows most of the main menu in 24 lines and all of it, with the logo, in 31' {
+  It 'shows most of the main menu in 24 lines and all of it, with the logo, in 32' {
     $short = Get-MenuFrames (Invoke-Float $sb -Environment @{ FLOAT_KEYS = 'Escape'; FLOAT_LINES = '24'; FLOAT_COLUMNS = '80' }).Text
     $short[0].Count | Should -BeLessOrEqual 23
     ($short[0] -join "`n") | Should -Match 'Update skills'
-    $tall = Get-MenuFrames (Invoke-Float $sb -Environment @{ FLOAT_KEYS = 'Escape'; FLOAT_LINES = '31'; FLOAT_COLUMNS = '100' }).Text
+    $tall = Get-MenuFrames (Invoke-Float $sb -Environment @{ FLOAT_KEYS = 'Escape'; FLOAT_LINES = '32'; FLOAT_COLUMNS = '100' }).Text
     ($tall[0] -join "`n") | Should -Match ([regex]::Escape([string] [char] 0x2554))
     ($tall[0] -join "`n") | Should -Match ([regex]::Escape([string] [char] 0x2588))
     ($tall[0] -join "`n") | Should -Match 'Quit'
@@ -766,7 +766,7 @@ Describe 'the console: header, update stars, live install and its summary' {
     $sb = New-FloatSandbox (Join-Path $TestDrive 'look')
     $cache = Join-Path $sb.Repo 'float.cache.json'
     $star = [string] [char] 0x2605
-    function Get-MainFrame { return (Get-MenuFrames (Invoke-Float $sb -Environment @{ FLOAT_KEYS = 'Escape'; FLOAT_LINES = '31'; FLOAT_COLUMNS = '100' }).Text)[0] -join "`n" }
+    function Get-MainFrame { return (Get-MenuFrames (Invoke-Float $sb -Environment @{ FLOAT_KEYS = 'Escape'; FLOAT_LINES = '32'; FLOAT_COLUMNS = '100' }).Text)[0] -join "`n" }
     # The part of a live install's output from its summary box on.
     function Get-Summary([string] $Text) { return $Text.Substring($Text.LastIndexOf("$([char] 0x256D)")) }
   }
@@ -921,7 +921,7 @@ Describe 'the console: header, update stars, live install and its summary' {
     @{ text = '{"float-ai": {"behind": "many"}, "tools": [1, 2]}' }
   ) {
     Set-Content -LiteralPath $cache -Value $text
-    $run = Invoke-Float $sb -Environment @{ FLOAT_KEYS = 'Escape'; FLOAT_LINES = '31'; FLOAT_COLUMNS = '100' }
+    $run = Invoke-Float $sb -Environment @{ FLOAT_KEYS = 'Escape'; FLOAT_LINES = '32'; FLOAT_COLUMNS = '100' }
     $run.ExitCode | Should -Be 0 -Because $run.Text
     $run.Text | Should -Not -Match $star
   }
@@ -937,7 +937,7 @@ Describe 'the console: header, update stars, live install and its summary' {
     Write-TestJson $cache ([ordered]@{ checked = (Get-Date).ToUniversalTime().ToString('o'); scope = ''; floatAi = [ordered]@{ behind = 0 }; tools = @(); skills = @('demo') })
     # Main menu: Update skills; mark demo; update; back to the menu; quit.
     $keys = Join-Keys @('Down', 4, 'Enter', 'Space', 'Enter', 'Enter', 'Escape')
-    $run = Invoke-Float $sb -Environment @{ FLOAT_KEYS = $keys; FLOAT_LINES = '31'; FLOAT_COLUMNS = '100' }
+    $run = Invoke-Float $sb -Environment @{ FLOAT_KEYS = $keys; FLOAT_LINES = '32'; FLOAT_COLUMNS = '100' }
     $run.ExitCode | Should -Be 0 -Because $run.Text
     $run.Text | Should -Match 'Restart Claude Code so it loads the new skills'
     $cache | Should -Not -Exist
@@ -1985,6 +1985,88 @@ Describe 'replace: float-ai in place of what was here' {
     $run.Text | Should -Match 'skill:nope is not in the list'
     (Invoke-Float $m.Sb @('replace', 'all', '-Project', $m.Sb.Work) -Environment $m.With).ExitCode | Should -Be 2
     & $state | Should -Be $before
+  }
+
+  It "keeps hooks, skills, agents and plugins of yours that only look like Gentle AI's" {
+    $m = New-GentleMachine 'lookalike'
+    $own = 'gentle-ai review assess --cwd . --json > review.log', 'gentle-ai review mode status', 'pwsh notify.ps1 "gentle-ai review done"', 'gentle-ai telemetry disable'
+    $settings = Read-TestJson $m.Settings
+    $settings['hooks']['Stop'] = @($settings['hooks']['Stop']) + [ordered]@{ matcher = ''; hooks = @($own | ForEach-Object { [ordered]@{ type = 'command'; command = $_ } }) }
+    # The wrapper the real installer writes on Windows.
+    $settings['hooks']['SessionStart'] = @($settings['hooks']['SessionStart']) + [ordered]@{ hooks = @([ordered]@{ type = 'command'; command = "powershell -NoProfile -Command 'gentle-ai skill-registry refresh --quiet; exit 0'" }) }
+    Write-TestJson $m.Settings $settings
+    Set-TestText (Join-Path $m.Sb.Home 'skills/sdd-notes/SKILL.md') 'Mine.'
+    Set-TestText (Join-Path $m.Sb.Home 'agents/sdd-mine.md') 'Mine.'
+    Set-TestText (Join-Path $m.Sb.Home 'agents/sdd-verify.md') "Gentle AI's."
+    $plugins = Join-Path $m.Sb.Home 'plugins/installed_plugins.json'
+    Write-TestJson $plugins ([ordered]@{ version = 2; plugins = [ordered]@{ 'engram@engram' = @([ordered]@{ scope = 'user'; installPath = 'x' }) } })
+    $run = Invoke-Float $m.Sb @('replace', 'gentle', '-SkipPlugins') -Environment $m.With
+    $run.ExitCode | Should -Be 0 -Because $run.Text
+    $commands = Get-AllCommands $m.Settings
+    foreach ($command in $own) { $commands | Should -Contain $command }
+    @($commands | Where-Object { $_ -match 'telemetry runtime|^powershell' }) | Should -HaveCount 0
+    foreach ($kept in 'skills/sdd-notes/SKILL.md', 'agents/sdd-mine.md') { Join-Path $m.Sb.Home $kept | Should -Exist }
+    Join-Path $m.Sb.Home 'agents/sdd-verify.md' | Should -Not -Exist
+    @((Read-TestJson $plugins)['plugins'].Keys) | Should -Contain 'engram@engram'
+  }
+
+  It "says float-ai's marks are broken instead of that nothing is left, and changes nothing" {
+    $m = New-GentleMachine 'broken'
+    Set-Content -LiteralPath $m.Rules -Value "Mine`n<!-- float:start -->`nX`n<!-- gentle-ai:persona -->`nG`n<!-- /gentle-ai:persona -->"
+    $before = (Get-FileHash -LiteralPath $m.Rules).Hash
+    $settings = (Get-FileHash -LiteralPath $m.Settings).Hash
+    (Invoke-Float $m.Sb @('replace') -Environment $m.With).Text | Should -Match 'section marks are broken'
+    $run = Invoke-Float $m.Sb @('replace', 'gentle', '-SkipPlugins') -Environment $m.With
+    $run.ExitCode | Should -Be 1
+    $run.Text | Should -Match 'section marks are broken'
+    (Get-FileHash -LiteralPath $m.Rules).Hash | Should -Be $before
+    (Get-FileHash -LiteralPath $m.Settings).Hash | Should -Be $settings
+  }
+
+  It "leaves Gentle AI's rules and hooks in place when its installer cannot give float-ai's own" {
+    $m = New-GentleMachine 'no-installer'
+    $bad = Join-Path $m.Sb.Root 'gentle/failing.ps1'
+    Set-TestText $bad "'it broke'; exit 3"
+    $with = @{ FLOAT_GENTLE_AI = $bad }
+    $before = (Get-FileHash -LiteralPath $m.Rules).Hash + (Get-FileHash -LiteralPath $m.Settings).Hash
+    $run = Invoke-Float $m.Sb @('replace', 'gentle', '-SkipPlugins') -Environment $with
+    $run.ExitCode | Should -Be 1
+    $run.Text | Should -Match 'nothing to put in their place'
+    (Get-FileHash -LiteralPath $m.Rules).Hash + (Get-FileHash -LiteralPath $m.Settings).Hash | Should -Be $before
+    Join-Path $m.Sb.Home 'skills/sdd-apply' | Should -Exist
+    # What does not depend on it still goes.
+    $run = Invoke-Float $m.Sb @('replace', 'skill:hand-made', '-SkipPlugins') -Environment $with
+    $run.ExitCode | Should -Be 0 -Because $run.Text
+    Join-Path $m.Sb.Home 'skills/hand-made' | Should -Not -Exist
+  }
+
+  It 'keeps your text next to a section of Gentle AI that lost its closing mark, and its indentation' {
+    $m = New-GentleMachine 'unclosed'
+    Set-Content -LiteralPath $m.Rules -Value "<!-- gentle-ai:persona -->`nlost`n`nKeep me.`n`n<!-- gentle-ai:persona -->`nG`n<!-- /gentle-ai:persona -->`n`n    indented code"
+    (Invoke-Float $m.Sb @('replace', 'gentle', '-SkipPlugins') -Environment $m.With).ExitCode | Should -Be 0
+    $rules = Get-Content -Raw -LiteralPath $m.Rules
+    $rules | Should -Match 'Keep me\.'
+    $rules | Should -Match '(?m)^    indented code'
+  }
+
+  It 'takes your rules folder and status line with all, and leaves your model and environment variables' {
+    $m = New-GentleMachine 'preferences'
+    Set-TestText (Join-Path $m.Sb.Home 'rules/house.md') 'My rule.'
+    $settings = Read-TestJson $m.Settings
+    $settings['statusLine'] = [ordered]@{ type = 'command'; command = 'mine' }
+    $settings['model'] = 'opus'
+    $settings['env'] = [ordered]@{ HTTPS_PROXY = 'http://proxy' }
+    Write-TestJson $m.Settings $settings
+    $list = (Invoke-Float $m.Sb @('replace') -Environment $m.With).Text
+    $list | Should -Match 'file:rules/house\.md'
+    $run = Invoke-Float $m.Sb @('replace', 'all', '-SkipPlugins') -Environment $m.With
+    $run.ExitCode | Should -Be 0 -Because $run.Text
+    Join-Path $m.Sb.Home 'rules/house.md' | Should -Not -Exist
+    $settings = Read-TestJson $m.Settings
+    $settings.Contains('statusLine') | Should -BeFalse
+    $settings['model'] | Should -Be 'opus'
+    $settings['env']['HTTPS_PROXY'] | Should -Be 'http://proxy'
+    (Invoke-Float $m.Sb @('replace') -Environment $m.With).Text | Should -Match 'everything here comes from float-ai.*model and environment variables'
   }
 
   It 'marks what Gentle AI left on the menu page, and takes out what is marked' {
@@ -4426,7 +4508,7 @@ exit 0
   It 'stars Update float-ai in the menu when only Gentle Shell is newer' {
     $cache = Join-Path $sb.Repo 'float.cache.json'
     Write-TestJson $cache ([ordered]@{ checked = (Get-Date).ToUniversalTime().ToString('o'); scope = ''; floatAi = [ordered]@{ behind = 0 }; tools = @('gentle-pi'); skills = @() })
-    $run = Invoke-Float $sb -Environment ((Get-Vars $sb) + @{ FLOAT_KEYS = 'Escape'; FLOAT_LINES = '31'; FLOAT_COLUMNS = '110' })
+    $run = Invoke-Float $sb -Environment ((Get-Vars $sb) + @{ FLOAT_KEYS = 'Escape'; FLOAT_LINES = '32'; FLOAT_COLUMNS = '110' })
     $run.Text | Should -Match "Update float-ai\s+$([char] 0x2605) new Gentle Shell"
   }
 

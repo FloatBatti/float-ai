@@ -277,8 +277,9 @@ function Remove-GentleAiRules([string] $Content) {
   return (Remove-GentleAiSections $Content).TrimStart()
 }
 
-# One of the sections Gentle AI's installer marks in a CLAUDE.md, with the blank lines after it.
-$GentleSection = '(?s)<!-- gentle-ai:([\w-]+) -->.*?<!-- /gentle-ai:\1 -->\s*'
+# One of the sections Gentle AI's installer marks in a CLAUDE.md, from the last opening mark
+# before the closing one, with the blank lines after it.
+$GentleSection = '(?s)<!-- gentle-ai:([\w-]+) -->(?:(?!<!-- gentle-ai:\1 -->).)*?<!-- /gentle-ai:\1 -->(?:[ \t]*(?:\r?\n|\z))*'
 function Remove-GentleAiSections([string] $Text) { return [regex]::Replace($Text, $GentleSection, '') }
 
 # Says when CLAUDE.md also has, outside float-ai's section, the rules Gentle AI's own installer wrote.
