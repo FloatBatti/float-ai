@@ -6,6 +6,11 @@
 .DESCRIPTION
   (none)   Opens the interactive menu: set up this machine, change subagent models,
            check, export or list.
+  help     Lists every command with what it does. help <command> (or <command> --help) explains
+           one, with its options and examples. A command that does not exist runs nothing, and
+           names the closest one; so does an option that does not exist. -DryRun is refused
+           where there is no preview: setup, models, export and check-updates. The texts are in
+           lib/help.ps1.
   setup    Chooses what to install (persona, components, permissions, plugins, skills,
            models), saves the choices to float.local.json and installs them.
   models   Chooses the subagents' models: a preset, or a model and effort per agent.
@@ -115,6 +120,7 @@
 
 .EXAMPLE
   ./float.ps1
+  ./float.ps1 help
   ./float.ps1 doctor
   ./float.ps1 install -DryRun
   ./float.ps1 install
@@ -124,7 +130,8 @@
 [CmdletBinding()]
 param(
   [Parameter(Position = 0)]
-  [ValidateSet('', 'setup', 'models', 'install', 'export', 'doctor', 'list', 'update', 'upgrade', 'link', 'tools', 'skills', 'extras', 'replace', 'commands', 'backups', 'optimize', 'check-updates', 'api')]
+  # Completed with Tab. What is not one of these ends in help (Get-HelpRequest).
+  [ArgumentCompletions('help', 'setup', 'models', 'install', 'export', 'doctor', 'list', 'update', 'upgrade', 'link', 'tools', 'skills', 'extras', 'replace', 'commands', 'backups', 'optimize', 'check-updates', 'api')]
   [string] $Command = '',
   # Show what install would change, and change nothing.
   [switch] $DryRun,
@@ -172,13 +179,15 @@ $script:Drift = 0
 # The rest of the script, by part, in lib/. All of it is read before anything runs, so an upgrade
 # that replaces these files does not change the run it started from. The order matters: a part may
 # use, as it loads, what an earlier one defines.
-foreach ($part in 'console', 'config', 'choices', 'settings', 'models', 'install', 'skills', 'gentle', 'extras', 'copilot', 'dropped', 'tools', 'doctor', 'menus', 'setup', 'commands', 'pieces', 'replace', 'upgrade') {
+foreach ($part in 'console', 'config', 'choices', 'settings', 'models', 'install', 'skills', 'gentle', 'extras', 'copilot', 'dropped', 'tools', 'doctor', 'menus', 'setup', 'commands', 'pieces', 'replace', 'upgrade', 'help') {
   . (Join-Path $PSScriptRoot "lib/$part.ps1")
 }
 
 # ------------------------------------------------------------------ main
 
-try { if ($Project) { Set-Scope $Project } }
+# Help, or a command that does not exist: explained below, and nothing runs.
+$HelpRequest = Get-HelpRequest $Command $Names $DryRun
+try { if ($Project -and -not $HelpRequest) { Set-Scope $Project } }
 catch { if ($script:Events) { Write-Event 'error' $_.Exception.Message } else { Write-Host $_.Exception.Message -ForegroundColor Red }; exit 1 }
 
 # Output draws with box, bullet and check characters; the console is put back as it was on exit.
@@ -192,6 +201,7 @@ try {
 $Interactive = $Command -in @('', 'setup', 'models') -and -not $script:Scripted -and -not [Console]::IsOutputRedirected
 
 try {
+  if ($HelpRequest) { exit (Show-Help $HelpRequest) }
   switch ($Command) {
     '' {
       if ([Console]::IsInputRedirected -and -not $script:Scripted) { Say 'The menu needs a terminal. Run float-ai install, doctor, export or list instead.'; exit 2 }
@@ -225,8 +235,8 @@ try {
 finally {
   # What an update changed makes the saved check old: forget it, so no star stays behind.
   # upgrade, tools and skills clear it themselves, from the command line and the menu alike.
-  if ($Command -eq 'update') { Clear-UpdateCache }
-  try { Limit-Backups } catch { Warn (T 'could not tidy the old backups: {0}' @($_.Exception.Message)) }
+  if ($Command -eq 'update' -and -not $HelpRequest) { Clear-UpdateCache }
+  try { if (-not $HelpRequest) { Limit-Backups } } catch { Warn (T 'could not tidy the old backups: {0}' @($_.Exception.Message)) }
   if ($Interactive) { [Console]::Out.Write("$Esc[?25h") }
   if ($OutputEncodingWas) { try { [Console]::OutputEncoding = $OutputEncodingWas } catch { } }
   foreach ($dir in $script:Checkouts.Values) { Remove-Item -LiteralPath $dir -Recurse -Force -ErrorAction SilentlyContinue }

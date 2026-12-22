@@ -14,11 +14,12 @@ Describe 'the manifest lists the Claude Code mods' {
   It 'enables float-ai''s own mods and the community ones, from marketplaces it adds' {
     $settings = Read-TestJson (Join-Path $RepoRoot 'manifest/settings.json')
     $mods = 'filetree@claude-code-filetree', 'skins@hellosverre-mods', 'reflect-mod@claude-reflect-marketplace', 'next-steps@claude-community',
-      'recording-mode@nateherk-mods', 'flightdeck@claude-flightdeck', 'blast-radius@claude-code-playground-mods', 'replay-theater@claude-code-playground-mods',
+      'recording-mode@nateherk-mods', 'flightdeck@claude-flightdeck', 'blast-radius@claude-code-playground-mods',
       'secret-box@ray-amjad-mods', 'inventory@float-ai', 'prompt-polish@float-ai', 'delegate@float-ai'
     foreach ($id in $mods) { $settings['enabledPlugins'][$id] | Should -BeTrue -Because $id }
-    # The unreal-engine plugin stays out.
+    # The unreal-engine plugin and the replay mod stay out.
     @($settings['enabledPlugins'].Keys) | Should -Not -Contain 'unreal-engine-skills-for-claude-code@claude-plugins-official'
+    @($settings['enabledPlugins'].Keys) | Should -Not -Contain 'replay-theater@claude-code-playground-mods'
     $settings['pluginConfigs']['filetree@claude-code-filetree']['options']['hidden'] | Should -Be 'show'
     $settings['pluginConfigs']['next-steps@claude-community']['options']['suggestSkills'] | Should -BeFalse
     # Every plugin's marketplace is one it adds or Claude Code's own, and every marketplace it adds serves a plugin it lists.
@@ -706,11 +707,11 @@ Describe 'menus fit the window' {
     }
   }
 
-  It 'shows most of the main menu in 24 lines and all of it, with the logo, in 32' {
+  It 'shows most of the main menu in 24 lines and all of it, with the logo, in 33' {
     $short = Get-MenuFrames (Invoke-Float $sb -Environment @{ FLOAT_KEYS = 'Escape'; FLOAT_LINES = '24'; FLOAT_COLUMNS = '80' }).Text
     $short[0].Count | Should -BeLessOrEqual 23
     ($short[0] -join "`n") | Should -Match 'Update skills'
-    $tall = Get-MenuFrames (Invoke-Float $sb -Environment @{ FLOAT_KEYS = 'Escape'; FLOAT_LINES = '32'; FLOAT_COLUMNS = '100' }).Text
+    $tall = Get-MenuFrames (Invoke-Float $sb -Environment @{ FLOAT_KEYS = 'Escape'; FLOAT_LINES = '33'; FLOAT_COLUMNS = '100' }).Text
     ($tall[0] -join "`n") | Should -Match ([regex]::Escape([string] [char] 0x2554))
     ($tall[0] -join "`n") | Should -Match ([regex]::Escape([string] [char] 0x2588))
     ($tall[0] -join "`n") | Should -Match 'Quit'
@@ -766,7 +767,7 @@ Describe 'the console: header, update stars, live install and its summary' {
     $sb = New-FloatSandbox (Join-Path $TestDrive 'look')
     $cache = Join-Path $sb.Repo 'float.cache.json'
     $star = [string] [char] 0x2605
-    function Get-MainFrame { return (Get-MenuFrames (Invoke-Float $sb -Environment @{ FLOAT_KEYS = 'Escape'; FLOAT_LINES = '32'; FLOAT_COLUMNS = '100' }).Text)[0] -join "`n" }
+    function Get-MainFrame { return (Get-MenuFrames (Invoke-Float $sb -Environment @{ FLOAT_KEYS = 'Escape'; FLOAT_LINES = '33'; FLOAT_COLUMNS = '100' }).Text)[0] -join "`n" }
     # The part of a live install's output from its summary box on.
     function Get-Summary([string] $Text) { return $Text.Substring($Text.LastIndexOf("$([char] 0x256D)")) }
   }
@@ -921,7 +922,7 @@ Describe 'the console: header, update stars, live install and its summary' {
     @{ text = '{"float-ai": {"behind": "many"}, "tools": [1, 2]}' }
   ) {
     Set-Content -LiteralPath $cache -Value $text
-    $run = Invoke-Float $sb -Environment @{ FLOAT_KEYS = 'Escape'; FLOAT_LINES = '32'; FLOAT_COLUMNS = '100' }
+    $run = Invoke-Float $sb -Environment @{ FLOAT_KEYS = 'Escape'; FLOAT_LINES = '33'; FLOAT_COLUMNS = '100' }
     $run.ExitCode | Should -Be 0 -Because $run.Text
     $run.Text | Should -Not -Match $star
   }
@@ -937,7 +938,7 @@ Describe 'the console: header, update stars, live install and its summary' {
     Write-TestJson $cache ([ordered]@{ checked = (Get-Date).ToUniversalTime().ToString('o'); scope = ''; floatAi = [ordered]@{ behind = 0 }; tools = @(); skills = @('demo') })
     # Main menu: Update skills; mark demo; update; back to the menu; quit.
     $keys = Join-Keys @('Down', 4, 'Enter', 'Space', 'Enter', 'Enter', 'Escape')
-    $run = Invoke-Float $sb -Environment @{ FLOAT_KEYS = $keys; FLOAT_LINES = '32'; FLOAT_COLUMNS = '100' }
+    $run = Invoke-Float $sb -Environment @{ FLOAT_KEYS = $keys; FLOAT_LINES = '33'; FLOAT_COLUMNS = '100' }
     $run.ExitCode | Should -Be 0 -Because $run.Text
     $run.Text | Should -Match 'Restart Claude Code so it loads the new skills'
     $cache | Should -Not -Exist
@@ -2073,13 +2074,13 @@ Describe 'replace: float-ai in place of what was here' {
     $m = New-GentleMachine 'menu'
     $size = @{ FLOAT_LINES = '50'; FLOAT_COLUMNS = '110' } + $m.With
     # The preview changes nothing.
-    $run = Invoke-Float $m.Sb @('-SkipPlugins') -Environment ($size + @{ FLOAT_LANG = 'es'; FLOAT_KEYS = (Join-Keys @('Down', 10, 'Enter', 'Enter', 'Down', 'Enter', 'Enter', 'Escape')) })
+    $run = Invoke-Float $m.Sb @('-SkipPlugins') -Environment ($size + @{ FLOAT_LANG = 'es'; FLOAT_KEYS = (Join-Keys @('Down', 11, 'Enter', 'Enter', 'Down', 'Enter', 'Enter', 'Escape')) })
     $run.ExitCode | Should -Be 0 -Because $run.Text
     $run.Text | Should -Match 'De Gentle AI'
     $run.Text | Should -Match 'Reemplazar ahora'
     Get-RulesCount $m.Rules | Should -Be 1
     Join-Path $m.Sb.Home 'skills/sdd-apply' | Should -Exist
-    $run = Invoke-Float $m.Sb @('-SkipPlugins') -Environment ($size + @{ FLOAT_KEYS = (Join-Keys @('Down', 10, 'Enter', 'Enter', 'Down', 2, 'Enter', 'Enter', 'Escape')) })
+    $run = Invoke-Float $m.Sb @('-SkipPlugins') -Environment ($size + @{ FLOAT_KEYS = (Join-Keys @('Down', 11, 'Enter', 'Enter', 'Down', 2, 'Enter', 'Enter', 'Escape')) })
     $run.ExitCode | Should -Be 0 -Because $run.Text
     Join-Path $m.Sb.Home 'skills/sdd-apply' | Should -Not -Exist
     Join-Path $m.Sb.Home 'skills/hand-made' | Should -Exist
@@ -4508,7 +4509,7 @@ exit 0
   It 'stars Update float-ai in the menu when only Gentle Shell is newer' {
     $cache = Join-Path $sb.Repo 'float.cache.json'
     Write-TestJson $cache ([ordered]@{ checked = (Get-Date).ToUniversalTime().ToString('o'); scope = ''; floatAi = [ordered]@{ behind = 0 }; tools = @('gentle-pi'); skills = @() })
-    $run = Invoke-Float $sb -Environment ((Get-Vars $sb) + @{ FLOAT_KEYS = 'Escape'; FLOAT_LINES = '32'; FLOAT_COLUMNS = '110' })
+    $run = Invoke-Float $sb -Environment ((Get-Vars $sb) + @{ FLOAT_KEYS = 'Escape'; FLOAT_LINES = '33'; FLOAT_COLUMNS = '110' })
     $run.Text | Should -Match "Update float-ai\s+$([char] 0x2605) new Gentle Shell"
   }
 
@@ -4733,5 +4734,134 @@ Describe "the gentle-ai command Gentle AI's rules call by name" {
     Set-Content -LiteralPath (Join-Path $other.Shim 'gentle-ai.ps1') -Value 'exit 0'
     (Invoke-Float $other @('install', '-SkipPlugins') -Environment $vars).ExitCode | Should -Be 0
     Join-Path $other.Bin 'gentle-ai.ps1' | Should -Not -Exist
+  }
+}
+
+Describe 'help: every command, with what it does' {
+  BeforeAll {
+    $sb = New-FloatSandbox (Join-Path $TestDrive 'help')
+    # The commands float.ps1 runs: the cases of its main switch.
+    $code = Get-Content -Raw -LiteralPath (Join-Path $RepoRoot 'float.ps1')
+    $main = $code.Substring($code.IndexOf('switch ($Command) {'))
+    $commands = @([regex]::Matches($main, "(?m)^    '([a-z-]+)' \{") | ForEach-Object { $_.Groups[1].Value })
+    # The files under the sandbox's Claude folder, to see that nothing was installed.
+    function Get-Installed { return @(Get-ChildItem -LiteralPath $sb.Home -Recurse -File -Force | ForEach-Object FullName) }
+  }
+
+  It 'names every command float.ps1 runs, and no other, in help, in tab completion and in both READMEs' {
+    $commands.Count | Should -BeGreaterThan 15
+    $run = Invoke-Float $sb @('help')
+    $run.ExitCode | Should -Be 0 -Because $run.Text
+    $named = @([regex]::Matches($run.Text, '(?m)^    ([a-z][a-z-]+)  ') | ForEach-Object { $_.Groups[1].Value })
+    @($named | Sort-Object) | Should -Be @($commands | Sort-Object)
+    $completed = @([regex]::Matches([regex]::Match($code, 'ArgumentCompletions\((.*?)\)\]').Groups[1].Value, "'([^']+)'") | ForEach-Object { $_.Groups[1].Value })
+    @($completed | Sort-Object) | Should -Be @(@($commands) + 'help' | Sort-Object)
+    foreach ($readme in 'README.md', 'README.es.md') {
+      $rows = @((Get-Content -LiteralPath (Join-Path $RepoRoot $readme)) -match '^\| `') -join "`n"
+      foreach ($command in @($commands) + 'help') { $rows | Should -Match "(?m)^\| [^|]*(float-ai|float\.ps1) $command[ ``]" -Because $readme }
+    }
+  }
+
+  It 'explains one command, with examples: every command there is' {
+    foreach ($command in $commands) {
+      $run = Invoke-Float $sb @('help', $command)
+      $run.ExitCode | Should -Be 0 -Because $run.Text
+      $run.Text | Should -Match "(?m)^    float-ai $command\b" -Because $command
+    }
+    $replace = (Invoke-Float $sb @('help', 'replace')).Text
+    $replace | Should -Match 'replace gentle'
+    $replace | Should -Match 'replace all'
+    $replace | Should -Match '-DryRun'
+    $replace | Should -Match 'Replace what is here'
+  }
+
+  It 'answers <typed>, and does not run the command' -TestCases @(
+    @{ typed = '--help'; words = @('--help'); shows = 'upgrade' }
+    @{ typed = '-h'; words = @('-h'); shows = 'upgrade' }
+    @{ typed = 'install --help'; words = @('install', '--help'); shows = '-SkipPlugins' }
+    @{ typed = 'install -h'; words = @('install', '-h'); shows = '-SkipPlugins' }
+    @{ typed = '--help install'; words = @('--help', 'install'); shows = '-SkipPlugins' }
+  ) {
+    $before = Get-Installed
+    $run = Invoke-Float $sb $words
+    $run.ExitCode | Should -Be 0 -Because $run.Text
+    $run.Text | Should -Match $shows
+    Get-Installed | Should -Be $before
+  }
+
+  It 'speaks Spanish with FLOAT_LANG=es' {
+    $es = @{ FLOAT_LANG = 'es' }
+    (Invoke-Float $sb @('help') -Environment $es).Text | Should -Match '(?m)^    replace +deja float-ai'
+    $install = (Invoke-Float $sb @('help', 'install') -Environment $es).Text
+    $install | Should -Match 'Ejemplos'
+    $install | Should -Not -Match 'Examples|changes nothing'
+    # No row says the same in both languages: each text of help has its Spanish.
+    foreach ($topic in @('') + $commands) {
+      $rows = foreach ($language in 'en', 'es') { , @((Invoke-Float $sb @(@('help', $topic) -ne '') -Environment @{ FLOAT_LANG = $language }).Text -split "`n" | ForEach-Object { ($_.Trim() -split '  +', 2)[-1] } | Where-Object { $_ -match ' .* ' -and $_ -notmatch "$([char] 0x25C6)" }) }
+      $rows[0].Count | Should -BeGreaterThan 1
+      @($rows[0] | Where-Object { $rows[1] -ccontains $_ }) | Should -BeNullOrEmpty -Because "help $topic"
+    }
+  }
+
+  It 'says a command does not exist, runs nothing and names the closest one: <typed>' -TestCases @(
+    @{ typed = 'instal'; closest = 'install' }
+    @{ typed = 'repalce'; closest = 'replace' }
+    @{ typed = 'upg'; closest = 'upgrade' }
+    @{ typed = 'uninstall'; closest = '' }
+    @{ typed = 'nope'; closest = '' }
+  ) {
+    foreach ($words in @($typed), @('help', $typed)) {
+      $before = Get-Installed
+      $run = Invoke-Float $sb $words
+      $run.ExitCode | Should -Be 1 -Because $run.Text
+      $run.Text | Should -Match "$typed is not a float-ai command"
+      if ($closest) { $run.Text | Should -Match "Did you mean float-ai $closest\?" } else { $run.Text | Should -Not -Match 'Did you mean' }
+      $run.Text | Should -Match 'float-ai help'
+      $run.Text | Should -Not -Match 'ValidateSet|ParameterBinding'
+      Get-Installed | Should -Be $before
+    }
+  }
+
+  It 'refuses an option that does not exist, runs nothing and names the closest one: <typed>' -TestCases @(
+    @{ typed = 'install --dry-run'; words = @('install', '--dry-run'); closest = '-DryRun' }
+    @{ typed = 'install -DryRum'; words = @('install', '-DryRum'); closest = '-DryRun' }
+    @{ typed = 'replace all --preview'; words = @('replace', 'all', '--preview'); closest = '' }
+    @{ typed = '--dry-run, with no command'; words = @('--dry-run'); closest = '-DryRun' }
+    @{ typed = 'help --version'; words = @('help', '--version'); closest = '' }
+  ) {
+    $before = Get-Installed
+    $run = Invoke-Float $sb $words -Environment @{ FLOAT_KEYS = 'Escape' }
+    $run.ExitCode | Should -Be 1 -Because $run.Text
+    $run.Text | Should -Match "$($words[-1]) is not an option of float-ai"
+    if ($closest) { $run.Text | Should -Match "Did you mean $closest\?" } else { $run.Text | Should -Not -Match 'Did you mean' }
+    Get-Installed | Should -Be $before
+  }
+
+  It 'does not name an option the command does not take, and says -DryRun would be ignored: <_>' -ForEach 'setup', 'models', 'export', 'check-updates' {
+    $state = { @(Get-ChildItem -LiteralPath $sb.Repo -Recurse -File -Force | Get-FileHash | ForEach-Object { "$($_.Path) $($_.Hash)" }) }
+    $before = & $state
+    (Invoke-Float $sb @('help', $_)).Text | Should -Not -Match '-DryRun'
+    $typo = Invoke-Float $sb @($_, '--dry-run') -Environment @{ FLOAT_KEYS = 'Enter,Enter' }
+    $typo.ExitCode | Should -Be 1 -Because $typo.Text
+    $typo.Text | Should -Not -Match 'Did you mean'
+    $real = Invoke-Float $sb @($_, '-DryRun') -Environment @{ FLOAT_KEYS = 'Enter,Enter' }
+    $real.ExitCode | Should -Be 1 -Because $real.Text
+    $real.Text | Should -Match "$_ has no preview: it does not take -DryRun, and nothing was run"
+    & $state | Should -Be $before
+  }
+
+  It 'leaves alone what a program asks: a file whose name starts with a dash' {
+    Set-Content -LiteralPath (Join-Path $sb.Work '-c.json') -Value '{}'
+    $run = Invoke-Float $sb @('api', 'save', '-c.json')
+    $run.ExitCode | Should -Be 0 -Because $run.Text
+    $run.Text | Should -Match '"saved":\s*true'
+  }
+
+  It 'opens the same list from the menu, after the commands of Claude' {
+    $run = Invoke-Float $sb -Environment @{ FLOAT_LINES = '50'; FLOAT_COLUMNS = '110'; FLOAT_KEYS = (Join-Keys @('Down', 9, 'Enter', 'Down', 'Escape', 'Escape')) }
+    $run.ExitCode | Should -Be 0 -Because $run.Text
+    $run.Text | Should -Match "float-ai's commands"
+    $run.Text | Should -Match 'float-ai models'
+    ((Get-MenuFrames $run.Text)[-1] -join "`n") | Should -Match 'What do you want to do'
   }
 }

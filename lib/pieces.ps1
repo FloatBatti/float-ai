@@ -358,6 +358,7 @@ function Get-MainOptions {
     New-Option 'list' (T 'List everything') (T 'what float-ai can install and what is installed') '' $keep
     New-Option 'pieces' (T 'Mods, plugins and skills') (T 'everything installed, from float-ai or yours: see what each one is, update it, turn it off or uninstall it') '' $keep
     New-Option 'commands' (T "Claude's commands") (T 'what you can type in Claude Code after a slash, such as /inventory, and what each one does') '' $keep
+    New-Option 'help' (T "float-ai's commands") (T 'what you can type in a terminal after float-ai, with examples') '' $keep
   )
   $options += New-Option 'claudemd' (T 'CLAUDE.md and backups') (T 'see the .md backups, or tighten your own rules with Claude') '' $more
   if (-not $script:ProjectDir) { $options += New-Option 'replace' (T 'Replace what is here') (T "take out what Gentle AI's own installer or you had for Claude Code, with backups, and leave float-ai in its place") '' $more }
@@ -398,6 +399,7 @@ function Invoke-Menu {
       'skills' { Invoke-SkillsMenu }
       'pieces' { Invoke-PiecesMenu }
       'commands' { Invoke-CommandsMenu }
+      'help' { Invoke-HelpMenu }
       'replace' { Invoke-ReplaceMenu }
       'claudemd' { if (Invoke-ClaudeMdMenu) { continue menu } }
       'link' { $null = Install-Link }
