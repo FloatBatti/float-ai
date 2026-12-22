@@ -188,7 +188,10 @@ function New-GentlePackage([string] $Dir) {
 # settings.json with its hooks.
 function New-GentleAiInstaller([string] $Path) {
   New-Item -ItemType Directory -Force -Path (Split-Path -Parent $Path) | Out-Null
-  Set-Content -LiteralPath $Path -Value @'
+  $manifest = Read-TestJson (Join-Path $PSScriptRoot '../manifest/gentle.json')
+  $sections = @($manifest['installer']['onDemand'] | ForEach-Object { $_['sections'] })
+  $list = "`$sections = @(" + (($sections | ForEach-Object { "'" + $_.Replace("'", "''") + "'" }) -join ', ') + ")`n"
+  Set-Content -LiteralPath $Path -Value ($list + @'
 $log = $env:FLOAT_TEST_GENTLE_AI_LOG
 if ($log) {
   Add-Content -LiteralPath $log -Value ("args=" + ($args -join ' '))
@@ -205,7 +208,14 @@ function Put([string] $Relative, [string] $Text) {
 }
 # FLOAT_TEST_GENTLE_AI_UNMARKED adds text outside its marked sections, as a newer installer may.
 $unmarked = if ($env:FLOAT_TEST_GENTLE_AI_UNMARKED) { "# Gentle AI`r`n`r`nGentle AI's unmarked preface.`r`n`r`n" } else { '' }
-Put 'CLAUDE.md' "$unmarked<!-- gentle-ai:persona -->`r`n## Rules`r`n`r`nGentle AI's $persona rules.`r`n<!-- /gentle-ai:persona -->`r`n`r`n<!-- gentle-ai:orchestrator -->`r`n# Native Compact Review Orchestration`r`n`r`nRun gentle-ai review assess.`r`n<!-- /gentle-ai:orchestrator -->`r`n"
+# The long sections install keeps out of CLAUDE.md, each with a line that names it. The last one
+# holds a fenced block with a line that looks like a heading.
+# FLOAT_TEST_GENTLE_AI_RENAMED names a heading this installer writes another way.
+$long = -join @($sections | ForEach-Object {
+    $heading = if ($_ -ceq $env:FLOAT_TEST_GENTLE_AI_RENAMED) { "$_ (new name)" } else { $_ }
+    "$heading`r`n`r`nThe text of [$_].`r`n`r`n"
+  }) + "``````text`r`n# not a heading`r`n```````r`n`r`n"
+Put 'CLAUDE.md' "$unmarked<!-- gentle-ai:persona -->`r`n## Rules`r`n`r`nGentle AI's $persona rules.`r`n<!-- /gentle-ai:persona -->`r`n`r`n<!-- gentle-ai:orchestrator -->`r`n## Entry rule`r`n`r`nRun gentle-ai review assess.`r`n`r`n$long<!-- /gentle-ai:orchestrator -->`r`n"
 Put 'skills/judgment-day/SKILL.md' "---`nname: judgment-day`ndescription: Judgment day.`n---`n`nGentle AI's Claude Code judgment-day.`n"
 Put 'skills/go-testing/SKILL.md' "---`nname: go-testing`ndescription: Go tests.`n---`n`nGentle AI's go-testing.`n"
 Put 'skills/skill-registry/SKILL.md' "---`nname: skill-registry`ndescription: Skill registry.`n---`n`nGentle AI's skill-registry.`n"
@@ -231,7 +241,7 @@ Put 'settings.json' (@{
 } | ConvertTo-Json -Depth 10)
 if ($env:FLOAT_TEST_GENTLE_AI_BAD_SETTINGS) { Put 'settings.json' '{ "hooks": ' }
 exit 0
-'@
+'@)
 }
 
 # Pins the catalog skill demo at $Ref in the sandbox's manifest/skills.json.
