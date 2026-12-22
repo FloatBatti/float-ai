@@ -103,6 +103,10 @@ A project setup leaves out what Claude Code reads only from your user folder (th
 
 This repository is also my own setup: fork it to change the defaults, the catalog of plugins and skills, or the workflow itself.
 
+## The console
+
+The menu shows its options and, beside them, what the focused one does, in windows at least 88 columns wide; narrower ones keep one column. **Check**, **List everything** and **Show backups** open as sections to move through, starting at the first with something to look at (`PgUp` and `PgDn` read on in a long one). Updates and removals stay on one screen, which ends with what each one went to or why it failed; their full listing is in `~/.claude/float-ai-update.log`.
+
 ## Commands
 
 | Command | What it does |

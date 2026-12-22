@@ -103,6 +103,10 @@ Una configuración de proyecto deja fuera lo que Claude Code lee solo de tu carp
 
 Este repositorio también es mi propia configuración: haz un fork para cambiar los valores predeterminados, el catálogo de plugins y skills, o el flujo de trabajo.
 
+## La consola
+
+El menú muestra sus opciones y, al lado, qué hace la que está marcada, en ventanas de al menos 88 columnas; las más angostas mantienen una sola columna. **Revisar**, **Listar todo** y **Ver copias de seguridad** se abren como secciones para recorrer, empezando por la primera que tiene algo para mirar (`RePág` y `AvPág` siguen leyendo en una larga). Las actualizaciones y las eliminaciones quedan en una sola pantalla, que termina con la versión a la que pasó cada una o por qué falló; su registro completo está en `~/.claude/float-ai-update.log`.
+
 ## Comandos
 
 | Comando | Qué hace |

@@ -24,7 +24,8 @@
            each section, the last lines) and ends with a summary box; the whole listing
            goes to ~/.claude/float-ai-install.log (only you can read it; MCP secrets are
            masked there and on screen). Output that is not a terminal keeps the plain
-           listing. FLOAT_PLAIN=1 always keeps it.
+           listing. FLOAT_PLAIN=1 always keeps it. Updates and removals chosen in the
+           menu use the same screen; their listing goes to ~/.claude/float-ai-update.log.
   export   Copies this machine's state back into the repository (the reverse of install);
            from CLAUDE.md, only float-ai's section.
   doctor   Reports what differs between the repository and this machine. Changes nothing.
@@ -162,6 +163,10 @@ $script:Drift = 0
 
 $Esc = [char] 27
 $script:Color = ($env:FLOAT_COLOR -eq '1') -or (-not [Console]::IsOutputRedirected -and -not $env:NO_COLOR)
+# Marks every font draws one column wide: the warning sign and the heavy check come out as
+# wide emoji in some terminals, over the letter after them.
+$WarnMark = [string] [char] 0x25B2
+$OkMark = [string] [char] 0x2713
 $Palette = @{
   accent = @(192, 132, 252)   # violet
   accent2 = @(56, 214, 238)   # cyan
@@ -223,7 +228,63 @@ function Limit-Text([string] $Text, [int] $Width) {
   return $Text.Substring(0, [Math]::Max(0, $Width - 1)) + [char] 0x2026
 }
 
+# $Text, colors and all, as lines at most $Width wide. It breaks at spaces (a longer word is
+# cut), and the lines after the first start with $Hang spaces.
+function Format-Painted([string] $Text, [int] $Width, [int] $Hang = 0) {
+  $plain = $Text -replace "$Esc\[[0-9;]*m", ''
+  if ($plain.Length -le $Width) { return , [string[]] @($Text) }
+  $Hang = [Math]::Min($Hang, [Math]::Max(0, $Width - 10))
+  # The runs of one color: where each starts in $plain, its color code and its text.
+  $runs = [System.Collections.Generic.List[object]]::new()
+  $code = ''; $at = 0
+  foreach ($piece in [regex]::Split($Text, "($Esc\[[0-9;]*m)")) {
+    if (-not $piece) { continue }
+    if ($piece[0] -eq $Esc) { $code = if ($piece -eq "$Esc[0m") { '' } else { $code + $piece }; continue }
+    $runs.Add([pscustomobject]@{ At = $at; Code = $code; Text = $piece })
+    $at += $piece.Length
+  }
+  $lines = [System.Collections.Generic.List[string]]::new()
+  $from = 0
+  while ($from -lt $plain.Length) {
+    $room = $Width - $(if ($lines.Count) { $Hang } else { 0 })
+    $to = $plain.Length
+    if ($to - $from -gt $room) {
+      $first = $from
+      while ($first -lt $plain.Length -and $plain[$first] -eq ' ') { $first++ }
+      $to = $plain.LastIndexOf(' ', $from + $room, $room + 1)
+      if ($to -le $first) { $to = $from + $room }
+    }
+    $line = if ($lines.Count) { ' ' * $Hang } else { '' }
+    foreach ($run in $runs) {
+      $a = [Math]::Max($from, $run.At); $b = [Math]::Min($to, $run.At + $run.Text.Length)
+      if ($a -ge $b) { continue }
+      $part = $run.Text.Substring($a - $run.At, $b - $a)
+      $line += if ($run.Code) { "$($run.Code)$part$Esc[0m" } else { $part }
+    }
+    $lines.Add($line)
+    $from = $to
+    while ($from -lt $plain.Length -and $plain[$from] -eq ' ') { $from++ }
+  }
+  return , $lines.ToArray()
+}
+
+# $Text cut to $Width visible characters; one that has to be cut loses its colors.
+function Limit-Painted([string] $Text, [int] $Width) {
+  if ((Get-VisibleLength $Text) -le $Width) { return $Text }
+  return Paint muted (Limit-Text ($Text -replace "$Esc\[[0-9;]*m", '') $Width)
+}
+
 # ------------------------------------------------------------------ output
+
+# True while a page's lines are kept for the results screen (Invoke-Page), which wraps them itself.
+$script:Collecting = $false
+
+# One line of a listing. In a terminal a long one wraps under its own text, $Hang columns in;
+# in a file or a pipe it stays whole.
+function Write-Row([string] $Line, [int] $Hang) {
+  if ($script:Collecting -or [Console]::IsOutputRedirected) { Write-Host $Line; return }
+  foreach ($part in (Format-Painted $Line (Get-ScreenWidth) $Hang)) { Write-Host $part }
+}
 
 # The secret values Resolve-Mcp filled in this run, raw and as JSON writes them: whatever
 # shows or logs install's output masks them first. Export marks every env and header value as a
@@ -251,22 +312,22 @@ function Write-Event([string] $Type, [string] $Text) {
 }
 
 # While install draws its live screen ($script:Live), these feed it instead of printing.
-function Say([string] $Text) { $Text = Hide-Secrets (T $Text); if ($script:Events) { if ($Text) { Write-Event 'say' $Text }; return }; if ($script:Live) { Add-LiveLog (Paint muted $Text) $Text; return }; if ($Text) { Write-Host "  $Text" } else { Write-Host '' } }
+function Say([string] $Text) { $Text = Hide-Secrets (T $Text); if ($script:Events) { if ($Text) { Write-Event 'say' $Text }; return }; if ($script:Live) { Add-LiveLog (Paint muted $Text) $Text; return }; if ($Text) { Write-Row "  $Text" 4 } else { Write-Host '' } }
 function Section([string] $Text) { $Text = T $Text; if ($script:Events) { Write-Event 'section' $Text; return }; if ($script:Live) { Enter-LiveSection $Text; return }; Write-Host ''; Write-Host ('  ' + (Paint accent ([string] [char] 0x25C6)) + ' ' + (Paint text $Text -Bold)) }
 function Step([string] $Text) {
   $text = Hide-Secrets $(if ($DryRun) { T 'would {0}' @(T $Text) } else { T $Text })
   if ($script:Events) { Write-Event 'step' $text; return }
   if ($script:Live) { Add-LiveLog ((Paint accent2 ([string] [char] 0x2192)) + ' ' + (Paint text $text)) "-> $text" -Step; return }
-  Write-Host ('    ' + (Paint accent2 ([string] [char] 0x2192)) + ' ' + (Paint text $text))
+  Write-Row ('    ' + (Paint accent2 ([string] [char] 0x2192)) + ' ' + (Paint text $text)) 6
 }
-function Warn([string] $Text) { $Text = Hide-Secrets (T $Text); if ($script:Events) { Write-Event 'warn' $Text; return }; if ($script:Live) { Add-LiveLog (Paint warn "$([char] 0x26A0) $Text") "! $Text" -Warning $Text; return }; Write-Host ('    ' + (Paint warn "$([char] 0x26A0) $Text")) }
-function Drift-Note([string] $Text) { $Text = T $Text; $script:Drift++; if ($script:Events) { Write-Event 'drift' $Text; return }; Write-Host ('    ' + (Paint warn '~') + ' ' + (Paint text $Text)) }
-function Ok([string] $Text) { $Text = Hide-Secrets (T $Text); if ($script:Events) { Write-Event 'ok' $Text; return }; if ($script:Live) { Add-LiveLog ((Paint ok ([string] [char] 0x2713)) + ' ' + (Paint muted $Text)) "ok $Text"; return }; Write-Host ('    ' + (Paint ok ([string] [char] 0x2713)) + ' ' + (Paint muted $Text)) }
-function Done([string] $Text) { $Text = T $Text; if ($script:Events) { Write-Event 'done' $Text; return }; if ($script:Live) { Stop-Live $Text; return }; Write-Host ''; Write-Host ('  ' + (Paint ok "$([char] 0x2714) $Text" -Bold)) }
+function Warn([string] $Text) { $Text = Hide-Secrets (T $Text); if ($script:Events) { Write-Event 'warn' $Text; return }; if ($script:Live) { Add-LiveLog (Paint warn "$WarnMark $Text") "! $Text" -Warning $Text; return }; Write-Row ('    ' + (Paint warn "$WarnMark $Text")) 6 }
+function Drift-Note([string] $Text) { $Text = T $Text; $script:Drift++; if ($script:Events) { Write-Event 'drift' $Text; return }; Write-Row ('    ' + (Paint warn '~') + ' ' + (Paint text $Text)) 6 }
+function Ok([string] $Text) { $Text = Hide-Secrets (T $Text); if ($script:Events) { Write-Event 'ok' $Text; return }; if ($script:Live) { Add-LiveLog ((Paint ok $OkMark) + ' ' + (Paint muted $Text)) "ok $Text" -Result $Text; return }; Write-Row ('    ' + (Paint ok $OkMark) + ' ' + (Paint muted $Text)) 6 }
+function Done([string] $Text) { $Text = T $Text; if ($script:Events) { Write-Event 'done' $Text; return }; if ($script:Live) { Stop-Live $Text; return }; Write-Host ''; Write-Row ('  ' + (Paint ok "$OkMark $Text" -Bold)) 4 }
 # Something newer is out (doctor): a star, the line, and the command that updates it.
 function Update-Note([string] $Text, [string] $Command) {
   if ($script:Events) { Write-Event 'update' "$Text ($Command)"; return }
-  Write-Host ('    ' + (Paint warn ([string] [char] 0x2605)) + ' ' + (Paint text $Text) + ' ' + (Paint muted "($Command)"))
+  Write-Row ('    ' + (Paint warn ([string] [char] 0x2605)) + ' ' + (Paint text $Text) + ' ' + (Paint muted "($Command)")) 6
 }
 # Something the person has to do or know after the run: a plain line, or a line of the live summary box.
 function Note([string] $Text) { $Text = Hide-Secrets (T $Text); if ($script:Events) { Write-Event 'note' $Text; return }; if ($script:Live) { $script:Live.Notes.Add($Text); Add-LiveLog (Paint muted $Text) "   $Text"; return }; Say $Text }
@@ -277,6 +338,8 @@ function Note([string] $Text) { $Text = Hide-Secrets (T $Text); if ($script:Even
 # warning, the backups and what to do next. Output that is not a terminal (a file, another
 # program, the tests) keeps the plain listing. FLOAT_LIVE=1 forces the screen, FLOAT_PLAIN=1
 # turns it off. The whole listing is also written to a log file.
+# The menu's updates and removals draw the same screen (-Task): there each item shows its
+# result, such as the version it went to, instead of how many changes it took.
 
 $script:Live = $null
 $Spinner = [char[]] @(0x280B, 0x2819, 0x2839, 0x2838, 0x283C, 0x2834, 0x2826, 0x2827, 0x2807, 0x280F)
@@ -288,11 +351,11 @@ function Test-LiveWanted {
 }
 
 # Starts the live screen with the sections install expects; others join as they start.
-function Start-Live([string] $Title, [string[]] $Sections) {
+function Start-Live([string] $Title, [string[]] $Sections, [switch] $Task) {
   $items = [System.Collections.Generic.List[object]]::new()
-  foreach ($name in $Sections) { $items.Add([pscustomobject]@{ Label = (T $name); Status = 'pending'; Steps = 0; Warned = $false }) }
+  foreach ($name in $Sections) { $items.Add([pscustomobject]@{ Label = (T $name); Status = 'pending'; Steps = 0; Warned = $false; Result = '' }) }
   $script:Live = [pscustomobject]@{
-    Title = $Title; Items = $items; Current = $null; Spin = 0
+    Title = $Title; Items = $items; Current = $null; Spin = 0; Task = [bool] $Task
     Lines = [System.Collections.Generic.List[string]]::new()
     Plain = [System.Collections.Generic.List[string]]::new()
     Warnings = [System.Collections.Generic.List[string]]::new()
@@ -300,17 +363,29 @@ function Start-Live([string] $Title, [string[]] $Sections) {
     # Redrawn on every line only on a real terminal; elsewhere once per section.
     Terminal = -not [Console]::IsOutputRedirected
     # In the user's own Claude folder, readable only by them: never a shared temp folder.
-    LogPath = Join-Path $GlobalClaudeDir 'float-ai-install.log'
+    LogPath = Join-Path $GlobalClaudeDir $(if ($Task) { 'float-ai-update.log' } else { 'float-ai-install.log' })
   }
   Clear-Screen
   Show-Live
+}
+
+# The next item of a -Task screen; nothing in a plain listing, which names it on its own lines.
+function Enter-LiveItem([string] $Name) { if ($script:Live) { Enter-LiveSection $Name } }
+
+# Runs a program: under the live screen when there is one, else straight on the console.
+# Returns its exit code.
+function Invoke-Program([string[]] $Command) {
+  $rest = [string[]] @($Command | Select-Object -Skip 1)
+  if ($script:Live) { return Invoke-LiveNative $Command[0] $rest }
+  & $Command[0] @rest | Out-Host
+  return $LASTEXITCODE
 }
 
 function Enter-LiveSection([string] $Text) {
   $live = $script:Live
   if ($live.Current) { $live.Current.Status = if ($live.Current.Warned) { 'warned' } else { 'done' } }
   $item = $live.Items | Where-Object { $_.Label -eq $Text -and $_.Status -eq 'pending' } | Select-Object -First 1
-  if (-not $item) { $item = [pscustomobject]@{ Label = $Text; Status = 'pending'; Steps = 0; Warned = $false }; $live.Items.Add($item) }
+  if (-not $item) { $item = [pscustomobject]@{ Label = $Text; Status = 'pending'; Steps = 0; Warned = $false; Result = '' }; $live.Items.Add($item) }
   $item.Status = 'running'
   $live.Current = $item
   $live.Plain.Add('')
@@ -319,19 +394,23 @@ function Enter-LiveSection([string] $Text) {
 }
 
 # One line of what install did: $Line for the screen, $Plain for the log file. -Step counts
-# a change in the current section; -Warning keeps the text for the summary.
-function Add-LiveLog([string] $Line, [string] $Plain, [switch] $Step, [string] $Warning = '') {
+# a change in the current section; -Warning keeps the text for the summary, -Result what the
+# current item ended as.
+function Add-LiveLog([string] $Line, [string] $Plain, [switch] $Step, [string] $Warning = '', [string] $Result = '') {
   $live = $script:Live
   # $Line is already painted, from text its caller masked: masking it again could cut a color code.
   $Plain = Hide-Secrets $Plain; $Warning = Hide-Secrets $Warning
   $live.Lines.Add($Line)
   $live.Plain.Add($Plain)
   if ($Step -and $live.Current) { $live.Current.Steps++ }
+  if ($Result -and $live.Current) { $live.Current.Result = $Result }
   if ($Warning) { $live.Warnings.Add($Warning); if ($live.Current) { $live.Current.Warned = $true } }
   if ($live.Terminal) { Show-Live }
 }
 
-function Show-Live([switch] $Final) {
+# The screen as it is now. -Final, with the summary's lines in $Box, is the last one: the log
+# gives its place to the box, and the list goes too when the window is too short for both.
+function Show-Live([switch] $Final, [string[]] $Box = @()) {
   $live = $script:Live
   $width = Get-ScreenWidth
   $live.Spin++
@@ -339,40 +418,52 @@ function Show-Live([switch] $Final) {
   $finished = @($live.Items | Where-Object { $_.Status -in @('done', 'warned', 'skipped') }).Count
   $percent = if ($Final) { 100 } else { [int] [Math]::Floor(100 * $finished / $total) }
   Add-Line ''
-  Add-Line ('  ' + (Join-Row (Paint accent $live.Title -Bold) (Get-ScopeBadge 30) ($width - 2)))
-  Add-Line ''
+  Add-Line ('  ' + (Join-Row ((Paint accent ([string] [char] 0x25C6)) + ' ' + (Paint text 'float-ai' -Bold) + (Paint faint "  $([char] 0x203A)  ") + (Paint muted $live.Title)) (Get-ScopeBadge 30) ($width - 2)))
+  Add-Line ('  ' + (Paint faint ([string] [char] 0x2500 * ($width - 2))))
   $bar = [Math]::Max(10, [Math]::Min(44, $width - 12))
   $filled = [int] [Math]::Round($bar * $percent / 100)
-  Add-Line ('  ' + (Paint ok ([string] [char] 0x2501 * $filled)) + (Paint faint ([string] [char] 0x2501 * ($bar - $filled))) + '  ' + (Paint warn "$percent%" -Bold))
   $current = if (-not $Final -and $live.Current) { T 'Current: {0}' @($live.Current.Label) } else { '' }
-  Add-Line ('  ' + (Paint muted (Limit-Text $current ($width - 2))))
+  $gauge = (Paint ok ([string] [char] 0x2501 * $filled)) + (Paint faint ([string] [char] 0x2501 * ($bar - $filled))) + '  ' + (Paint warn "$percent%" -Bold)
+  Add-Line ('  ' + (Join-Row $gauge (Paint muted (Limit-Text $current ([Math]::Max(1, $width - $bar - 12)))) ($width - 2)))
   Add-Line ''
   $labelWidth = [Math]::Min(36, [Math]::Max(12, ($live.Items | ForEach-Object { $_.Label.Length } | Measure-Object -Maximum).Maximum + 2))
-  foreach ($item in $live.Items) {
-    $status = if ($Final -and $item.Status -eq 'running') { 'done' } else { $item.Status }
-    $icon, $label = switch ($status) {
-      'done' { (Paint ok ([string] [char] 0x2713)), (Paint text $item.Label) }
-      'warned' { (Paint warn ([string] [char] 0x26A0)), (Paint text $item.Label) }
-      'running' { (Paint warn ([string] $Spinner[$live.Spin % $Spinner.Count])), (Paint text $item.Label -Bold) }
-      'skipped' { (Paint faint '-'), (Paint faint $item.Label) }
-      default { (Paint faint ([string] [char] 0x00B7)), (Paint muted $item.Label) }
-    }
-    $note = if ($item.Steps -gt 0) { Paint faint $(if ($item.Steps -eq 1) { T '1 change' } else { T '{0} changes' @($item.Steps) }) } else { '' }
-    $pad = ' ' * [Math]::Max(1, $labelWidth - $item.Label.Length)
-    Add-Line (Join-Row "  $icon $label$pad$note" '' ($width))
+  $items = @(foreach ($item in $live.Items) {
+      $status = if ($Final -and $item.Status -eq 'running') { 'done' } else { $item.Status }
+      $icon, $label = switch ($status) {
+        'done' { (Paint ok $OkMark), (Paint text $item.Label) }
+        'warned' { (Paint warn $WarnMark), (Paint text $item.Label) }
+        'running' { (Paint warn ([string] $Spinner[$live.Spin % $Spinner.Count])), (Paint text $item.Label -Bold) }
+        'skipped' { (Paint faint '-'), (Paint faint $item.Label) }
+        default { (Paint faint ([string] [char] 0x00B7)), (Paint muted $item.Label) }
+      }
+      $note = if ($live.Task -or $item.Steps -eq 0) { '' } elseif ($item.Steps -eq 1) { T '1 change' } else { T '{0} changes' @($item.Steps) }
+      "$icon $label$(' ' * [Math]::Max(1, $labelWidth - $item.Label.Length))$(Paint faint $note)"
+    })
+  # The lines left below the header (5 lines), keeping one free so the frame never scrolls.
+  $room = (Get-ScreenHeight) - 1 - 5
+  if ($Final) {
+    # Below the last frame come the page's last lines and the way back to the menu.
+    if ($items.Count + 1 + $Box.Count -le $room - 4) { foreach ($line in $items) { Add-Line "  $(Limit-Painted $line ($width - 2))" }; Add-Line '' }
+    foreach ($line in $Box) { Add-Line "  $line" }
+    Show-Frame
+    return
   }
-  # The log: as many of its last lines as the window leaves, at most 8.
-  $used = 7 + $live.Items.Count + 2
-  $room = [Math]::Min(8, (Get-ScreenHeight) - 1 - $used)
-  if ($room -gt 0 -and $live.Lines.Count -gt 0) {
+  # Two columns when they fit: the list, and the last lines of what is being done.
+  $leftWidth = [Math]::Max(34, $labelWidth + 14)
+  $twoColumns = $width -ge $ColumnsFrom
+  $logWidth = if ($twoColumns) { $width - 2 - $leftWidth - 3 } else { $width - 4 }
+  $height = if ($twoColumns) { [Math]::Min($room, [Math]::Max($items.Count, 14)) } else { [Math]::Min(8, $room - $items.Count - 2) }
+  $log = @($live.Lines | Select-Object -Last ([Math]::Max(0, $height)) | ForEach-Object { Limit-Painted $_ $logWidth })
+  if ($twoColumns) {
+    Add-Columns $items $log $leftWidth $height
+    Show-Frame
+    return
+  }
+  foreach ($line in $items) { Add-Line "  $(Limit-Painted $line ($width - 2))" }
+  if ($log.Count -gt 0) {
     Add-Line ''
     Add-Line ('  ' + (Paint accent2 (T 'LOG')) + ' ' + (Paint faint ([string] [char] 0x2500 * [Math]::Max(1, [Math]::Min(40, $width - 6)))))
-    $first = [Math]::Max(0, $live.Lines.Count - $room)
-    for ($i = $first; $i -lt $live.Lines.Count; $i++) {
-      $line = $live.Lines[$i]
-      if ((Get-VisibleLength $line) -gt $width - 4) { $line = Paint faint (Limit-Text ($line -replace "$Esc\[[0-9;]*m", '') ($width - 4)) }
-      Add-Line "  $line"
-    }
+    foreach ($line in $log) { Add-Line "  $line" }
   }
   Show-Frame
 }
@@ -407,22 +498,26 @@ function Invoke-LiveNative([string] $File, [string[]] $Arguments, [string] $Stdi
   return $code
 }
 
-# The end of the live screen: the last frame at 100%, then the summary box. $Text is install's
+# The end of the live screen: the last frame at 100%, with the summary box. $Text is the
 # closing line ("Done. Restart Claude Code..."): its first sentence heads the box, the rest
-# is what to do next.
-function Stop-Live([string] $Text) {
+# is what to do next. -Failed heads it as a warning.
+function Stop-Live([string] $Text, [switch] $Failed) {
   $live = $script:Live
+  # Where the screen is drawn once per section, the last section's lines are still to show.
+  if (-not $live.Terminal) { Show-Live }
   foreach ($item in $live.Items) { if ($item.Status -eq 'pending') { $item.Status = 'skipped' } elseif ($item.Status -eq 'running') { $item.Status = if ($item.Warned) { 'warned' } else { 'done' } } }
-  Show-Live -Final
   $width = [Math]::Min((Get-ScreenWidth) - 4, 84)
   $inner = $width - 4
   $head, $next = $Text -split '(?<=\.)\s+', 2
   $rows = [System.Collections.Generic.List[string]]::new()
-  $rows.Add((Paint ok "$([char] 0x2714) $head" -Bold))
-  $counts = @($live.Items | Where-Object { $_.Steps -gt 0 } | ForEach-Object { "$($_.Label) $($_.Steps)" })
+  if ($Failed) { $rows.Add((Paint warn "$WarnMark $head" -Bold)) } else { $rows.Add((Paint ok "$OkMark $head" -Bold)) }
+  # A task's box says what each item ended as; an install's, how much each section changed.
+  if ($live.Task) { foreach ($item in $live.Items) { if ($item.Result) { foreach ($part in (Format-Painted ((Paint ok $OkMark) + ' ' + (Paint text $item.Result)) $inner 2)) { $rows.Add($part) } } } }
+  $counts = @(if (-not $live.Task) { $live.Items | Where-Object { $_.Steps -gt 0 } | ForEach-Object { "$($_.Label) $($_.Steps)" } })
   $warnings = $live.Warnings.Count
-  $tally = @($counts) + @(if ($warnings -gt 0) { if ($warnings -eq 1) { T '1 warning' } else { T '{0} warnings' @($warnings) } })
-  if ($tally.Count -eq 0) { $tally = @(T 'nothing to change') }
+  # A task names each warning below: counting them adds nothing.
+  $tally = @($counts) + @(if ($warnings -gt 0 -and -not $live.Task) { if ($warnings -eq 1) { T '1 warning' } else { T '{0} warnings' @($warnings) } })
+  if ($tally.Count -eq 0 -and -not $live.Task) { $tally = @(T 'nothing to change') }
   # The tallies wrap whole: "Files 26", "1 warning" never break across lines.
   $line = ''
   foreach ($part in $tally) {
@@ -432,7 +527,7 @@ function Stop-Live([string] $Text) {
   if ($line) { $rows.Add((Paint text $line)) }
   # A path longer than the box breaks across lines instead of losing its end.
   foreach ($warning in $live.Warnings) {
-    foreach ($part in (Format-Wrap "$([char] 0x26A0) $warning" $inner -Break)) { $rows.Add((Paint warn $part)) }
+    foreach ($part in (Format-Painted (Paint warn "$WarnMark $warning") $inner 2)) { $rows.Add($part) }
   }
   foreach ($note in $live.Notes) {
     foreach ($part in (Format-Wrap $note $inner -Break)) { $rows.Add((Paint text $part)) }
@@ -448,9 +543,14 @@ function Stop-Live([string] $Text) {
   if (-not $DryRun -and (Test-Path -LiteralPath $BackupDir)) { & $addPath 'Backups: {0}' (Format-Home $BackupDir) 'muted' }
   if ($next) { foreach ($part in (Format-Wrap $next $inner)) { $rows.Add((Paint muted $part)) } }
   & $addPath 'Full log: {0}' (Format-Home $live.LogPath) 'faint'
+  $box = Format-BoxLines $rows.ToArray() $width $(if ($Failed -or $warnings -gt 0) { 'warn' } else { 'ok' })
+  # In the frame when it fits; a longer one (many warnings) prints below, where it can scroll.
+  $fits = $box.Count -le (Get-ScreenHeight) - 1 - 5 - 4
+  if ($fits) { Show-Live -Final -Box $box } else { Show-Live -Final }
   Exit-Live
+  if ($fits) { return }
   Write-Host ''
-  foreach ($line in (Format-BoxLines $rows.ToArray() $width $(if ($warnings -gt 0) { 'warn' } else { 'ok' }))) { Write-Host "  $line" }
+  foreach ($line in $box) { Write-Host "  $line" }
 }
 
 # Writes $Lines to $Path, created readable and writable by its owner only on Linux and macOS.
@@ -3206,6 +3306,7 @@ function Update-LocalSkills([string[]] $Only) {
   # Whatever happens, an attempted update makes the saved check stale: the menu drops its star.
   try {
     foreach ($name in $Only) {
+      Enter-LiveItem $name
       $entry = $Catalog | Where-Object { $_.name -eq $name } | Select-Object -First 1
       if ($null -eq $entry) { Warn (T '{0} is not a skill in manifest/skills.json' @($name)); $failed++; continue }
       # The catalog's spelling: pins are looked up by it, and case counts there.
@@ -3452,6 +3553,7 @@ function Remove-Extras([string[]] $Only, [switch] $BackupsSaid) {
   $backups = [bool] $BackupsSaid
   $done = [System.Collections.Generic.HashSet[string]]::new([StringComparer]::Ordinal)
   foreach ($name in $Only) {
+    Enter-LiveItem $name
     $kind, $bare = if ($name -match '^(plugin|mcp|skill):(.+)$') { $Matches[1], $Matches[2] } else { '', $name }
     $found = @($extras | Where-Object { $_.Name -eq $bare -and (-not $kind -or $_.Kind -eq $kind) })
     if ($found.Count -eq 0) { Warn (T '{0} is not something float-ai leaves unmanaged here (see float-ai extras)' @($name)); $failed++; continue }
@@ -3704,6 +3806,7 @@ function Update-Tools([string[]] $Only, [switch] $Upgrading) {
   try {
     foreach ($tool in Get-Tools) {
       if ($Only -notcontains $tool.name) { continue }
+      Enter-LiveItem $tool.name
       $command = Get-ToolUpdate $tool
       if (-not (Test-ToolHere $tool)) { Warn (T '{0} is not installed: {1}' @($tool.name, $tool.install)); $failed++; continue }
       if ($null -eq $command) {
@@ -3715,12 +3818,11 @@ function Update-Tools([string[]] $Only, [switch] $Upgrading) {
       Step ($command -join ' ')
       if (Get-ToolClosing $tool) { Warn (T 'this closes {0} in every program that has it open: restart Claude Code and those programs afterwards' @($tool.name)) }
       if ($DryRun) { continue }
-      $rest = @($command | Select-Object -Skip 1)
       $saved = @{}
       foreach ($name in @($GentleAiEnv.Keys)) { $saved[$name] = [Environment]::GetEnvironmentVariable($name); [Environment]::SetEnvironmentVariable($name, $GentleAiEnv[$name]) }
-      try { & $command[0] @rest | Out-Host }
+      try { $code = @(Invoke-Program $command)[-1] }
       finally { foreach ($name in @($saved.Keys)) { [Environment]::SetEnvironmentVariable($name, $saved[$name]) } }
-      if ($LASTEXITCODE -ne 0) { Warn (T '{0} update failed (exit {1})' @($tool.name, $LASTEXITCODE)); $failed++; continue }
+      if ($code -ne 0) { Warn (T '{0} update failed (exit {1})' @($tool.name, $code)); $failed++; continue }
       $after = Get-ToolVersion $tool
       $latest = Get-ToolLatest $tool
       # An updater can exit 0 without updating the copy on the PATH: say so instead of ok.
@@ -3779,7 +3881,7 @@ function Test-All {
     if ($target.Contains('OwnsMode')) {
       $have = if ($machine.Contains('permissions') -and $machine['permissions'] -is [System.Collections.IDictionary] -and $machine['permissions'].Contains('defaultMode')) { $machine['permissions']['defaultMode'] } else { $null }
       $want = if ($wanted.Contains('permissions')) { $wanted['permissions']['defaultMode'] } else { $null }
-      if ($have -ne $want) { Drift-Note "$label.permissions.defaultMode differs" } elseif ($null -ne $want) { Ok "$label.permissions.defaultMode" }
+      if ($have -ne $want) { Drift-Note (T '{0} differs' @("$label.permissions.defaultMode")) } elseif ($null -ne $want) { Ok "$label.permissions.defaultMode" }
     }
     # Gentle Shell's variables: with its package, as install sets them; without it (a run
     # from a terminal), each one set must still name a file that is there.
@@ -3790,7 +3892,7 @@ function Test-All {
         if ($null -ne $target.Env -and $target.Env.Contains($name)) {
           $want = $target.Env[$name]
           if ($null -eq $want -and (Test-Chosen 'components' 'workflow')) { Warn (T 'Gentle Shell has no {0} that Claude Code can use' @($GentleEnv[$name])) }
-          if ($value -ne $want) { Drift-Note "$label.env.$name differs"; continue }
+          if ($value -ne $want) { Drift-Note (T '{0} differs' @("$label.env.$name")); continue }
         }
         if ($null -eq $value) { continue }
         if (Test-Path -LiteralPath $value -PathType Leaf) { Ok "$label.env.$name" }
@@ -3799,19 +3901,19 @@ function Test-All {
       foreach ($name in @($GentleAiEnv.Keys)) {
         if ($null -eq $target.Env -or -not $target.Env.Contains($name)) { continue }
         $value = if ($have.Contains($name)) { [string] $have[$name] } else { $null }
-        if ($value -ne $target.Env[$name]) { Drift-Note "$label.env.$name differs" } else { Ok "$label.env.$name" }
+        if ($value -ne $target.Env[$name]) { Drift-Note (T '{0} differs' @("$label.env.$name")) } else { Ok "$label.env.$name" }
       }
     }
     foreach ($key in $Config.settings.replace) {
       if (-not $wanted.Contains($key)) { continue }
       if ($target.Contains('OwnsMode') -and $key -eq 'permissions') { continue }
-      if (-not $machine.Contains($key) -or -not (Same $machine[$key] $wanted[$key])) { Drift-Note "$label.$key differs" } else { Ok "$label.$key" }
+      if (-not $machine.Contains($key) -or -not (Same $machine[$key] $wanted[$key])) { Drift-Note (T '{0} differs' @("$label.$key")) } else { Ok "$label.$key" }
     }
     foreach ($key in $Config.settings.union) {
       if (-not $wanted.Contains($key)) { continue }
       $have = if ($machine.Contains($key)) { $machine[$key] } else { [ordered]@{} }
       $bad = @($wanted[$key].Keys | Where-Object { -not $have.Contains($_) -or -not (Same $have[$_] $wanted[$key][$_]) })
-      if ($bad.Count -gt 0) { Drift-Note "$label.$key differs: $($bad -join ', ')" } else { Ok "$label.$key" }
+      if ($bad.Count -gt 0) { Drift-Note (T '{0} differs: {1}' @("$label.$key", ($bad -join ', '))) } else { Ok "$label.$key" }
     }
     # A Gentle AI hook whose program is gone: install's copy deleted, or a folder Gentle Shell replaced.
     if ($machine.Contains('hooks')) {
@@ -3879,7 +3981,7 @@ function Test-All {
     $count = T '{0} difference(s).' @($script:Drift)
     $hint = T "'install' brings the machine to the repo; 'export' brings the repo to the machine."
     if ($script:Events) { Write-Event 'done' "$count $hint" }
-    else { Write-Host ''; Write-Host ('  ' + (Paint warn $count -Bold) + ' ' + (Paint muted $hint)) }
+    else { Write-Host ''; Write-Row ('  ' + (Paint warn $count -Bold) + ' ' + (Paint muted $hint)) 2 }
   }
 }
 
@@ -3921,6 +4023,8 @@ function Read-MenuKey {
     'Escape' { return 'Escape' }
     'A' { return 'A' }
     'N' { return 'N' }
+    'PageDown' { return 'PageDown' }
+    'PageUp' { return 'PageUp' }
   }
   return ''
 }
@@ -4277,7 +4381,124 @@ function Add-Keys([string[]] $Pairs) {
   foreach ($line in (Format-Keys $Pairs)) { Add-Line $line }
 }
 
-function Show-Menu([string] $Title, [string[]] $Intro, [object[]] $Options, [int] $Index, $Checked, [string[]] $Keys, [string] $Extra = '') {
+# From this many columns on, a menu shows its options and, beside them, what the focused one is.
+$ColumnsFrom = 86
+
+# $Left and $Right side by side, a line between them, as $Height lines of the frame.
+function Add-Columns([string[]] $Left, [string[]] $Right, [int] $LeftWidth, [int] $Height) {
+  $rule = Paint faint ([string] [char] 0x2502)
+  for ($i = 0; $i -lt $Height; $i++) {
+    $a = if ($i -lt $Left.Count) { Limit-Painted $Left[$i] $LeftWidth } else { '' }
+    $b = if ($i -lt $Right.Count) { " $($Right[$i])" } else { '' }
+    Add-Line ("  $a$(' ' * [Math]::Max(0, $LeftWidth - (Get-VisibleLength $a))) $rule$b")
+  }
+}
+
+# The right column for $Option, as lines $Width wide: its name, its hint whole, and its detail
+# (or the lines it brings, on a results page). Kept, since every key draws the screen again.
+$script:Panels = @{}
+# The furthest the right column drawn last can scroll.
+$script:PanelLast = 0
+function Get-PanelLines($Option, [int] $Width) {
+  $own = $Option.PSObject.Properties['Lines']
+  $key = "$Width`n$($Option.Label)`n$($Option.Hint)`n$($Option.Detail)`n$(if ($own) { $own.Value.GetHashCode() })"
+  if ($script:Panels.ContainsKey($key)) { return , $script:Panels[$key] }
+  $lines = [System.Collections.Generic.List[string]]::new()
+  foreach ($part in (Format-Painted (Paint accent2 $Option.Label.ToUpperInvariant() -Bold) $Width)) { $lines.Add($part) }
+  if ($Option.Hint) { $lines.Add(''); foreach ($part in (Format-Painted (Paint text $Option.Hint) $Width)) { $lines.Add($part) } }
+  if ($Option.Detail) {
+    $lines.Add('')
+    foreach ($paragraph in ($Option.Detail -split "`n")) {
+      if ($paragraph -notmatch [regex]::Escape([string] $Esc)) { $paragraph = Paint muted $paragraph }
+      foreach ($part in (Format-Painted $paragraph $Width)) { $lines.Add($part) }
+    }
+  }
+  if ($own) { $lines.Add(''); foreach ($line in $own.Value) { foreach ($part in (Format-Painted $line $Width 2)) { $lines.Add($part) } } }
+  $script:Panels[$key] = $lines.ToArray()
+  return , $script:Panels[$key]
+}
+
+# Draws the menu in two columns; $false, with nothing drawn, when the window is too small for
+# them. $Scroll is how many lines of the right column are above it. Its height is that of the
+# longest option, so moving through the list never moves the keys.
+function Show-MenuColumns([string] $Heading, [string[]] $IntroLines, [object[]] $Options, [int] $Index, $Checked, [string[]] $Keys, [int] $Scroll) {
+  $width = Get-ScreenWidth
+  if ($width -lt $ColumnsFrom) { return $false }
+  # The left column's lines, and the option each one belongs to (-1: a heading or a blank line).
+  $rows = [System.Collections.Generic.List[string]]::new()
+  $owners = [System.Collections.Generic.List[int]]::new()
+  $mark = if ($null -ne $Checked) { 2 } else { 0 }
+  # The badges line up, after the longest name that has one.
+  $aligned = [int] ($Options | Where-Object Badge | ForEach-Object { $_.Label.Length } | Measure-Object -Maximum).Maximum
+  $need = 0
+  foreach ($option in $Options) { $need = [Math]::Max($need, 4 + $mark + $(if ($option.Badge) { $aligned + 2 + (Get-VisibleLength $option.Badge) } else { $option.Label.Length })) }
+  $leftWidth = [Math]::Min([Math]::Max(30, $need), [int] [Math]::Floor($width * 0.52))
+  $group = $null
+  for ($i = 0; $i -lt $Options.Count; $i++) {
+    $option = $Options[$i]
+    $focused = $i -eq $Index
+    if ($option.Group -and $option.Group -ne $group) {
+      if ($null -ne $group) { $rows.Add(''); $owners.Add(-1) }
+      $rows.Add((Paint accent2 (Limit-Text $option.Group.ToUpperInvariant() $leftWidth))); $owners.Add(-1)
+      $group = $option.Group
+    }
+    $bar = if ($focused) { Paint accent ([string] [char] 0x258C) } else { ' ' }
+    $box = if ($null -eq $Checked) { '' } elseif ($Checked.Contains($option.Value)) { (Paint ok ([string] [char] 0x25C9)) + ' ' } else { (Paint faint ([string] [char] 0x25CB)) + ' ' }
+    $badge = if ($option.Badge) { "$(' ' * ($aligned - $option.Label.Length))  $($option.Badge)" } else { '' }
+    $room = $leftWidth - 4 - $mark - (Get-VisibleLength $badge)
+    if ($room -lt [Math]::Min(12, $option.Label.Length)) { $badge = ''; $room = $leftWidth - 4 - $mark }
+    $text = Limit-Text $option.Label $room
+    $rows.Add("$bar $box$(if ($focused) { Paint text " $text " -Bold -Back selection } else { Paint text " $text " })$badge")
+    $owners.Add($i)
+  }
+  $panelWidth = $width - 2 - $leftWidth - 3
+  $tallest = [Math]::Max($rows.Count, 10)
+  foreach ($option in $Options) { $tallest = [Math]::Max($tallest, (Get-PanelLines $option $panelWidth).Count) }
+  $panel = Get-PanelLines $Options[$Index] $panelWidth
+  $keyLines = Format-Keys $Keys
+  $start = $script:Frame.Length
+  # The logo gives its place to the options when the window cannot hold both.
+  foreach ($compact in @(if ($script:Crumbs.Count -eq 0) { $false, $true } else { $false })) {
+    $script:Frame.Length = $start
+    Add-Header -Compact:$compact
+    Add-Progress
+    Add-Line ''
+    Add-Line "  $Heading"
+    foreach ($line in $IntroLines) { Add-Line $line }
+    Add-Line ''
+    # Less the lines drawn, the rule and the keys under the columns, and the line kept free.
+    $height = (Get-ScreenHeight) - 1 - ([regex]::Matches($script:Frame.ToString($start, $script:Frame.Length - $start), "`n")).Count - 1 - $keyLines.Count
+    if ($height -ge $rows.Count) { break }
+  }
+  if ($height -lt [Math]::Min($rows.Count, 8)) { $script:Frame.Length = $start; return $false }
+  $height = [Math]::Min($height, $tallest)
+  if ($rows.Count -gt $height) {
+    # As many lines as fit around the focused option, with an arrow line where some are left out.
+    $at = $owners.IndexOf($Index)
+    $from = [Math]::Max(0, [Math]::Min($at - [int] [Math]::Floor($height / 2), $rows.Count - $height))
+    $to = $from + $height
+    $view = @($rows.GetRange($from, $height))
+    if ($from -gt 0) { $view[0] = '  ' + (Paint faint ("$([char] 0x2191) " + (T '{0} more' @(@($owners.GetRange(0, $from + 1) | Where-Object { $_ -ge 0 }).Count)))) }
+    if ($to -lt $rows.Count) { $view[-1] = '  ' + (Paint faint ("$([char] 0x2193) " + (T '{0} more' @(@($owners.GetRange($to - 1, $rows.Count - $to + 1) | Where-Object { $_ -ge 0 }).Count)))) }
+  } else { $view = $rows.ToArray() }
+  $script:PanelLast = [Math]::Max(0, $panel.Count - $height)
+  # A panel longer than the column scrolls, its last line saying how much is left.
+  if ($panel.Count -gt $height) {
+    $first = [Math]::Min($Scroll, $panel.Count - $height)
+    $left = $panel.Count - $first - $height
+    $panel = @($panel[$first..($first + $height - 1)])
+    if ($left -gt 0) { $panel[-1] = Paint faint "$([char] 0x2193) $(T '{0} more' @($left + 1))  $([char] 0x00B7)  $(T 'PgDn')" }
+    elseif ($first -gt 0) { $panel[0] = Paint faint "$([char] 0x2191) $(T '{0} more' @($first + 1))  $([char] 0x00B7)  $(T 'PgUp')" }
+  }
+  Add-Columns $view $panel $leftWidth $height
+  Add-Line ('  ' + (Paint faint ([string] [char] 0x2500 * ($width - 2))))
+  foreach ($line in $keyLines) { Add-Line $line }
+  Show-Frame
+  return $true
+}
+
+function Show-Menu([string] $Title, [string[]] $Intro, [object[]] $Options, [int] $Index, $Checked, [string[]] $Keys, [string] $Extra = '', [int] $Scroll = 0) {
+  $script:PanelLast = 0
   $width = Get-ScreenWidth
   # The frame holds at most one line less than the window, so redrawing it never scrolls.
   $limit = (Get-ScreenHeight) - 1
@@ -4330,6 +4551,7 @@ function Show-Menu([string] $Title, [string[]] $Intro, [object[]] $Options, [int
   $extraLength = if ($Extra) { (Get-VisibleLength $Extra) + 2 } else { 0 }
   $heading = Paint accent (Limit-Text $Title ([Math]::Max(1, $width - 2 - $extraLength))) -Bold
   if ($Extra) { $heading += (' ' * [Math]::Max(2, $width - 2 - (Get-VisibleLength $heading) - (Get-VisibleLength $Extra))) + $Extra }
+  if (Show-MenuColumns $heading $introLines.ToArray() $Options $Index $Checked $Keys $Scroll) { return }
   # Ways to draw the screen, richest first: every hint; the focused option's hint only; on the
   # main menu, the one-line header instead of the logo; last, a cut intro. The first way that
   # shows every option wins, else the one that shows the most (ties go to the richer). The
@@ -4415,17 +4637,23 @@ function Show-Menu([string] $Title, [string[]] $Intro, [object[]] $Options, [int
   Show-Frame
 }
 
+# True when the last menu was left with esc: there is no result on the screen to wait on.
+$script:WentBack = $false
+
 # One choice. Returns the chosen option's Value, or $null on esc. $Rebuild, when given, makes
 # the options again when the background update check lands (Read-MenuKey says 'Refresh').
 function Select-One([string] $Title, [object[]] $Options, [string] $Current, [string[]] $Intro = @(), [scriptblock] $Rebuild = $null) {
   $index = [Math]::Max(0, [array]::IndexOf([string[]] @($Options | ForEach-Object Value), $Current))
+  $scroll = 0
   while ($true) {
-    Show-Menu $Title $Intro $Options $index $null @("$([char]0x2191)$([char]0x2193)", 'move', 'enter', 'choose', 'esc', 'back')
+    Show-Menu $Title $Intro $Options $index $null @("$([char]0x2191)$([char]0x2193)", 'move', 'enter', 'choose', 'esc', 'back') '' $scroll
     switch (Read-MenuKey) {
-      'Up' { $index = ($index - 1 + $Options.Count) % $Options.Count }
-      'Down' { $index = ($index + 1) % $Options.Count }
-      'Enter' { return $Options[$index].Value }
-      'Escape' { return $null }
+      'Up' { $index = ($index - 1 + $Options.Count) % $Options.Count; $scroll = 0 }
+      'Down' { $index = ($index + 1) % $Options.Count; $scroll = 0 }
+      'PageDown' { $scroll = [Math]::Min($scroll + 8, $script:PanelLast) }
+      'PageUp' { $scroll = [Math]::Max($scroll - 8, 0) }
+      'Enter' { $script:WentBack = $false; return $Options[$index].Value }
+      'Escape' { $script:WentBack = $true; return $null }
       'Refresh' {
         if ($Rebuild) {
           $value = $Options[$index].Value
@@ -4442,17 +4670,20 @@ function Select-One([string] $Title, [object[]] $Options, [string] $Current, [st
 function Select-Many([string] $Title, [object[]] $Options, [string[]] $Checked, [string[]] $Intro = @()) {
   $marked = [System.Collections.Generic.HashSet[string]]::new([string[]] @($Checked))
   $index = 0
+  $scroll = 0
   while ($true) {
     $count = Paint ok (T '{0} of {1} marked' @($marked.Count, $Options.Count))
-    Show-Menu $Title $Intro $Options $index $marked @("$([char]0x2191)$([char]0x2193)", 'move', 'space', 'mark', 'a', 'all', 'n', 'none', 'enter', 'continue', 'esc', 'back') $count
+    Show-Menu $Title $Intro $Options $index $marked @("$([char]0x2191)$([char]0x2193)", 'move', 'space', 'mark', 'a', 'all', 'n', 'none', 'enter', 'continue', 'esc', 'back') $count $scroll
     switch (Read-MenuKey) {
-      'Up' { $index = ($index - 1 + $Options.Count) % $Options.Count }
-      'Down' { $index = ($index + 1) % $Options.Count }
+      'Up' { $index = ($index - 1 + $Options.Count) % $Options.Count; $scroll = 0 }
+      'Down' { $index = ($index + 1) % $Options.Count; $scroll = 0 }
+      'PageDown' { $scroll = [Math]::Min($scroll + 8, $script:PanelLast) }
+      'PageUp' { $scroll = [Math]::Max($scroll - 8, 0) }
       'Space' { $value = $Options[$index].Value; if (-not $marked.Remove($value)) { [void] $marked.Add($value) } }
       'A' { foreach ($option in $Options) { [void] $marked.Add($option.Value) } }
       'N' { $marked.Clear() }
-      'Enter' { return , [string[]] @($Options | Where-Object { $marked.Contains($_.Value) } | ForEach-Object Value) }
-      'Escape' { return $null }
+      'Enter' { $script:WentBack = $false; return , [string[]] @($Options | Where-Object { $marked.Contains($_.Value) } | ForEach-Object Value) }
+      'Escape' { $script:WentBack = $true; return $null }
     }
   }
 }
@@ -4466,6 +4697,95 @@ function Show-Page([string] $Crumb) {
   Show-Frame
   Show-Cursor
   $script:Crumbs = $was
+}
+
+# Runs $Run, a page that prints a listing (check, list...), and shows what it printed as a
+# screen to move through: its sections, and beside them the lines of the focused one, starting
+# at the first with something to look at. Returns $true once the person is done with it. Where
+# the window is narrow, or there is no terminal, it prints as it always did and returns $false.
+function Invoke-Page([string] $Title, [scriptblock] $Run) {
+  if (-not (Test-LiveWanted) -or (Get-ScreenWidth) -lt $ColumnsFrom) { Show-Page $Title; $null = & $Run; return $false }
+  $was = $script:Crumbs
+  $script:Crumbs = @($Title)
+  $sections = [System.Collections.Generic.List[object]]::new()
+  $lines = [System.Collections.Generic.List[string]]::new()
+  $page = @{ Spin = 0; At = [datetime]::MinValue }
+  try {
+    Clear-Screen
+    $script:Collecting = $true
+    & $Run 6>&1 | ForEach-Object {
+      if ($_ -isnot [System.Management.Automation.InformationRecord]) { return }
+      $line = [string] $_.MessageData
+      $name = [regex]::Match(($line -replace "$Esc\[[0-9;]*m", ''), "^\s*$([char] 0x25C6) (.+)$").Groups[1].Value
+      if ($name) {
+        $lines = [System.Collections.Generic.List[string]]::new()
+        $sections.Add([pscustomobject]@{ Name = $name; Lines = $lines })
+      } else { $lines.Add($line) }
+      if (((Get-Date) - $page.At).TotalMilliseconds -lt 100) { return }
+      $page.At = Get-Date
+      $page.Spin++
+      Add-Header
+      Add-Line ''
+      Add-Line ('  ' + (Paint warn ([string] $Spinner[$page.Spin % $Spinner.Count])) + ' ' + (Paint muted $(if ($sections.Count) { $sections[-1].Name } else { $Title })))
+      Show-Frame
+    }
+  }
+  finally { $script:Collecting = $false; $script:Crumbs = $was }
+  if ($sections.Count -eq 0) { $sections.Add([pscustomobject]@{ Name = $Title; Lines = $lines }) }
+  # The listing's last word (how many differences, in sync) comes after a blank line: it heads the screen.
+  $last = $sections[-1].Lines
+  $summary = @()
+  $blank = $last.LastIndexOf('')
+  if ($blank -ge 0 -and $blank -lt $last.Count - 1) { $summary = @($last.GetRange($blank + 1, $last.Count - $blank - 1) | ForEach-Object { $_ -replace '^ +', '' }); $last.RemoveRange($blank, $last.Count - $blank) }
+  # A section that said nothing is left out, unless none said anything.
+  $sections = @($sections | Where-Object { @($_.Lines | Where-Object { $_ }).Count -gt 0 })
+  if ($sections.Count -eq 0) { $sections = @([pscustomobject]@{ Name = $Title; Lines = @() }) }
+  $intro = @(foreach ($line in $summary) { Format-Painted $line ((Get-ScreenWidth) - 4) })
+  $options = @(for ($n = 0; $n -lt $sections.Count; $n++) {
+      # The listing's own indent is dropped: the column already sets the lines apart.
+      $own = [string[]] @($sections[$n].Lines | Where-Object { $_ -ne '' } | ForEach-Object { $_ -replace '^ {2,4}', '' })
+      $marks = @($own | ForEach-Object { ($_ -replace "$Esc\[[0-9;]*m", '').TrimStart() } | Where-Object { $_ } | ForEach-Object { $_.Substring(0, 1) })
+      $warned = @($marks | Where-Object { $_ -in $WarnMark, '~' }).Count
+      $newer = @($marks | Where-Object { $_ -eq [string] [char] 0x2605 }).Count
+      $badge = @(if ($warned) { Paint warn "$WarnMark $warned" }; if ($newer) { Paint warn "$([char] 0x2605) $newer" }; if (-not $warned -and -not $newer -and $marks -contains $OkMark) { Paint ok $OkMark }) -join ' '
+      $option = New-Option "$n" $sections[$n].Name '' '' '' $badge
+      $option | Add-Member -NotePropertyName Lines -NotePropertyValue $own
+      $option | Add-Member -NotePropertyName Warned -NotePropertyValue $warned
+      $option
+    })
+  $index = 0
+  while ($index -lt $options.Count -and -not $options[$index].Warned) { $index++ }
+  if ($index -eq $options.Count) { $index = 0 }
+  $scroll = 0
+  $script:Crumbs = @($Title)
+  try {
+    while ($true) {
+      Show-Menu $Title $intro $options $index $null @("$([char]0x2191)$([char]0x2193)", 'move', 'PgUp PgDn', 'read on', 'enter', 'back to the menu') '' $scroll
+      switch (Read-MenuKey) {
+        'Up' { $index = ($index - 1 + $options.Count) % $options.Count; $scroll = 0 }
+        'Down' { $index = ($index + 1) % $options.Count; $scroll = 0 }
+        'PageDown' { $scroll = [Math]::Min($scroll + 8, $script:PanelLast) }
+        'PageUp' { $scroll = [Math]::Max($scroll - 8, 0) }
+        'Enter' { return $true }
+        'Escape' { return $true }
+      }
+    }
+  }
+  finally { $script:Crumbs = $was }
+}
+
+# Runs $Run, which updates or removes $Items and returns how many failed, on the live screen
+# when there is a terminal, and closes with $Done or, when some failed, with $Failed (its
+# text with the count in place of {0}).
+function Invoke-Task([string] $Title, [string[]] $Items, [scriptblock] $Run, [string] $Done, [string] $Failed) {
+  Show-Page $Title
+  if (Test-LiveWanted) { Start-Live $Title $Items -Task }
+  try {
+    $count = & $Run
+    if ($script:Live) { if ($count -gt 0) { Stop-Live (T $Failed @($count)) -Failed } else { Stop-Live (T $Done) } }
+    elseif ($count -gt 0) { Warn (T $Failed @($count)) } else { Say (T $Done) }
+  }
+  finally { Exit-Live }
 }
 
 function Wait-Menu {
@@ -4866,7 +5186,7 @@ function Invoke-Setup {
             New-Option 'cancel' (T 'Cancel') (T 'keep the previous choices')
           ) 'install' (Get-Summary $choices)
           if ($null -eq $value) { $step--; continue }
-          if ($value -eq 'cancel') { return }
+          if ($value -eq 'cancel') { $script:WentBack = $true; return }
           $script:Progress = $null
           Show-Page (T 'Set up')
           Save-Choices $choices
@@ -4896,6 +5216,18 @@ function Invoke-ModelsMenu {
   Install-Agents
 }
 
+# What the list says beside a tool or a skill: the version it has, or the one it can go to. Only
+# in two columns: in one, the line under the name says it.
+function Get-StateBadge([string] $Status, [string] $Installed, [string] $Latest) {
+  if ((Get-ScreenWidth) -lt $ColumnsFrom) { return '' }
+  switch ($Status) {
+    'missing' { return Paint warn $WarnMark }
+    { $_ -in 'update', 'replaced' } { return Paint warn "$([char] 0x2605) $Installed $([char] 0x2192) $Latest" }
+    'latest' { return (Paint ok $OkMark) + ' ' + (Paint faint $Installed) }
+    default { return Paint faint $Installed }
+  }
+}
+
 function Invoke-ToolsMenu {
   Show-Page (T 'Update tools')
   Say (Paint muted (T 'Checking versions...'))
@@ -4904,21 +5236,20 @@ function Invoke-ToolsMenu {
       $how = if ($state.Command) { T 'Runs: {0}' @($state.Command -join ' ') }
         elseif ($state.Tool.Contains('updateHint')) { T 'Updated by hand: {0}' @(T $state.Tool.updateHint) }
         else { T 'Updated by hand.' }
-      if ($state.Command -and $state.Closing) { $how += ' ' + (T 'It closes {0} in every program that has it open, so it is not marked: restart Claude Code and those programs afterwards.' @($state.Name)) }
-      New-Option $state.Name $state.Name (Format-ToolState $state) (T 'Needed by {0}. {1}' @((T $state.Tool.neededBy), $how))
+      if ($state.Command -and $state.Closing) { $how += "`n`n" + (T 'It closes {0} in every program that has it open, so it is not marked: restart Claude Code and those programs afterwards.' @($state.Name)) }
+      New-Option $state.Name $state.Name (Format-ToolState $state) ((T 'Needed by {0}.' @(T $state.Tool.neededBy)) + "`n`n" + $how) '' (Get-StateBadge $state.Status $state.Installed $state.Latest)
     })
   $checked = @($states | Where-Object { $_.Status -eq 'update' -and $_.Command -and -not $_.Closing } | ForEach-Object Name)
   $script:Crumbs = @(T 'Update tools')
   try { $chosen = Select-Many (T 'Update tools') $options $checked @(T 'The programs float-ai uses. Marked: the ones with a newer version and an update command.') }
   finally { $script:Crumbs = @() }
   if ($null -eq $chosen) { return }
-  Show-Page (T 'Update tools')
-  if ($chosen.Count -eq 0) { Say (T 'Nothing to update.'); return }
-  $failed = Update-Tools $chosen
-  if ($failed -gt 0) { Warn (T '{0} tool(s) could not be updated' @($failed)) } else { Say (T 'Done. Restart Claude Code so it uses the new versions.') }
+  if ($chosen.Count -eq 0) { Show-Page (T 'Update tools'); Say (T 'Nothing to update.'); return }
+  Invoke-Task (T 'Update tools') $chosen { Update-Tools $chosen } 'Done. Restart Claude Code so it uses the new versions.' '{0} tool(s) could not be updated'
 }
 
 # CLAUDE.md and backups: the .md files float-ai saved.
+# Returns $true when there is nothing left on the screen to read before the main menu.
 function Invoke-ClaudeMdMenu {
   $options = @(
     New-Option 'backups' (T 'Show backups') (T 'the .md files float-ai saved before replacing them, with their paths')
@@ -4927,12 +5258,12 @@ function Invoke-ClaudeMdMenu {
   $script:Crumbs = @(T 'CLAUDE.md and backups')
   try { $choice = Select-One (T 'CLAUDE.md and backups') $options 'backups' }
   finally { $script:Crumbs = @() }
-  if ($null -eq $choice) { return }
-  Show-Page ($options | Where-Object Value -eq $choice | Select-Object -First 1).Label
-  switch ($choice) {
-    'backups' { Show-Backups }
-    'optimize' { $null = Invoke-Optimize }
-  }
+  if ($null -eq $choice) { return $true }
+  $label = ($options | Where-Object Value -eq $choice | Select-Object -First 1).Label
+  if ($choice -eq 'backups') { return Invoke-Page $label { Show-Backups } }
+  Show-Page $label
+  $null = Invoke-Optimize
+  return $false
 }
 
 function Invoke-ExtrasMenu {
@@ -4951,10 +5282,8 @@ function Invoke-ExtrasMenu {
   try { $chosen = Select-Many (T 'Remove extras') $options @() @(T 'Plugins, MCP servers and skills on this machine that float-ai does not manage. They still use context in every session. Mark the ones to remove.') }
   finally { $script:Crumbs = @() }
   if ($null -eq $chosen) { return }
-  Show-Page (T 'Remove extras')
-  if ($chosen.Count -eq 0) { Say (T 'Nothing to remove.'); return }
-  $failed = Remove-Extras $chosen
-  if ($failed -gt 0) { Warn (T '{0} could not be removed' @($failed)) } else { Say (T 'Done. Restart Claude Code so it stops loading them.') }
+  if ($chosen.Count -eq 0) { Show-Page (T 'Remove extras'); Say (T 'Nothing to remove.'); return }
+  Invoke-Task (T 'Remove extras') $chosen { Remove-Extras $chosen } 'Done. Restart Claude Code so it stops loading them.' '{0} could not be removed'
 }
 
 function Invoke-SkillsMenu {
@@ -4963,19 +5292,18 @@ function Invoke-SkillsMenu {
   $states = @(foreach ($entry in $Catalog) { if (Test-SkillWanted $entry) { Get-SkillUpdateState $entry } })
   if ($states.Count -eq 0) { Say (T 'No skill from another repository is selected.'); return }
   $options = @(foreach ($state in $states) {
+      $short = { param($Ref) if ($Ref) { $Ref.Substring(0, [Math]::Min(7, $Ref.Length)) } else { '' } }
       $detail = (T 'Repository: {0}' @($state.Skill.repo -replace '\.git$', '')) + "`n" + (T 'Pinned by float-ai: {0}' @($state.Pinned.Substring(0, 7)))
       if ($state.Local) { $detail += "`n" + (T 'Updated on this machine: {0}' @($state.Skill.ref.Substring(0, 7))) }
-      New-Option $state.Name $state.Name (Format-SkillUpdateState $state) $detail
+      New-Option $state.Name $state.Name (Format-SkillUpdateState $state) $detail '' (Get-StateBadge $state.Status (& $short $state.Installed) (& $short $state.Latest))
     })
   $checked = @($states | Where-Object Status -in @('update', 'replaced') | ForEach-Object Name)
   $script:Crumbs = @(T 'Update skills')
   try { $chosen = Select-Many (T 'Update skills') $options $checked @(T 'Skills installed from their own repositories. Marked: the ones with a newer commit. The update stays on this machine until float-ai pins another commit.') }
   finally { $script:Crumbs = @() }
   if ($null -eq $chosen) { return }
-  Show-Page (T 'Update skills')
-  if ($chosen.Count -eq 0) { Say (T 'Nothing to update.'); return }
-  $failed = Update-LocalSkills $chosen
-  if ($failed -gt 0) { Warn (T '{0} skill(s) could not be updated' @($failed)) } else { Say (T 'Done. Restart Claude Code so it loads the new skills.') }
+  if ($chosen.Count -eq 0) { Show-Page (T 'Update skills'); Say (T 'Nothing to update.'); return }
+  Invoke-Task (T 'Update skills') $chosen { Update-LocalSkills $chosen } 'Done. Restart Claude Code so it loads the new skills.' '{0} skill(s) could not be updated'
 }
 
 # The menu language, saved for this machine. Returns the language, or $null on esc.
@@ -5020,7 +5348,7 @@ function Get-MainOptions {
 }
 
 function Invoke-Menu {
-  while ($true) {
+  :menu while ($true) {
     $script:WatchCache = Start-UpdateCheck
     $options = Get-MainOptions
     $choice = Select-One (T 'What do you want to do?') $options 'setup' @() { Get-MainOptions }
@@ -5028,7 +5356,13 @@ function Invoke-Menu {
     if ($choice -eq 'language') { [void] (Select-Language); continue }
     if ($choice -eq 'project') { Set-Scope $StartDir; continue }
     if ($choice -eq 'global') { Set-Scope ''; continue }
-    if ($choice -in @('upgrade', 'doctor', 'export', 'list', 'link')) { Show-Page ($options | Where-Object Value -eq $choice | Select-Object -First 1).Label }
+    $label = ($options | Where-Object Value -eq $choice | Select-Object -First 1).Label
+    if ($choice -in @('upgrade', 'link')) { Show-Page $label }
+    $pages = @{ doctor = { Test-All }; list = { Show-List }; export = { Export-All } }
+    if ($pages.ContainsKey($choice)) {
+      if (-not (Invoke-Page $label $pages[$choice])) { Wait-Menu }
+      continue
+    }
     switch ($choice) {
       'setup' { Invoke-Setup }
       'models' { Invoke-ModelsMenu }
@@ -5040,13 +5374,10 @@ function Invoke-Menu {
       'tools' { Invoke-ToolsMenu }
       'skills' { Invoke-SkillsMenu }
       'extras' { Invoke-ExtrasMenu }
-      'doctor' { Test-All }
-      'export' { Export-All }
-      'list' { Show-List }
-      'claudemd' { Invoke-ClaudeMdMenu }
+      'claudemd' { if (Invoke-ClaudeMdMenu) { continue menu } }
       'link' { $null = Install-Link }
     }
-    Wait-Menu
+    if (-not $script:WentBack) { Wait-Menu }
   }
 }
 
@@ -5104,7 +5435,8 @@ function Update-GentleShell {
 }
 
 function Invoke-Upgrade {
-  Section 'Update float-ai'
+  $live = -not $Bundled -and -not $DryRun -and (Test-LiveWanted)
+  if ($live) { Start-Live (T 'Update float-ai') @('float-ai', 'gentle-pi') -Task; Enter-LiveItem 'float-ai' } else { Section 'Update float-ai' }
   # The copy that ships with an app is never pulled: the app's own update replaces it.
   if ($Bundled) { Warn (T 'this float-ai ships with the app and updates with it: update the app to get a newer float-ai'); return 1 }
   Step (T '{0} in {1}' @('git pull --ff-only', (Format-Home $Root)))
@@ -5114,17 +5446,21 @@ function Invoke-Upgrade {
     if ($LASTEXITCODE -ne 0 -or $upstream -eq '') {
       $branch = "$(git -C $Root rev-parse --abbrev-ref HEAD 2>$null)".Trim()
       Warn (T 'the float-ai folder is on branch {0}, which follows no remote branch: run git -C "{1}" switch main, then try again' @($branch, $Root))
+      if ($live) { Stop-Live (T 'float-ai was not updated.') -Failed }
       return 1
     }
-    git -C $Root pull --ff-only | Out-Host
-    if ($LASTEXITCODE -ne 0) { Warn (T 'could not pull {0} without a merge: local changes or local commits are in the way (see git''s message above)' @($upstream)); return 1 }
+    $code = @(Invoke-Program @('git', '-C', $Root, 'pull', '--ff-only'))[-1]
+    if ($code -ne 0) { Warn (T 'could not pull {0} without a merge: local changes or local commits are in the way (see git''s message above)' @($upstream)); if ($live) { Stop-Live (T 'float-ai was not updated.') -Failed }; return 1 }
     # The checkout is now at its upstream, whatever the install after it does: the saved check is stale.
     Clear-UpdateCache
   }
   # Before the install, which copies what the package holds. When it cannot be updated, the
   # install goes on with the version that is here, and the upgrade still ends as failed.
   $gentle = Update-GentleShell
-  if (-not $gentle) { Warn (T 'Gentle Shell was not updated: close it and try again, or run {0} in a terminal with permission to write there' @('npm install -g gentle-pi@latest')) }
+  $gentleText = T 'Gentle Shell was not updated: close it and try again, or run {0} in a terminal with permission to write there' @('npm install -g gentle-pi@latest')
+  if (-not $gentle) { Warn $gentleText }
+  # The install draws a screen of its own.
+  if ($live) { Exit-Live }
   $arguments = @('-NoProfile', '-File', (Join-Path $Root 'float.ps1'), 'install')
   if ($script:ProjectDir) { $arguments += @('-Project', $script:ProjectDir) }
   if ($Prune) { $arguments += '-Prune' }
@@ -5145,6 +5481,8 @@ function Invoke-Upgrade {
   # The install wrote float.local.json (its record of what it installed): a menu that stays
   # open must save its next choices over that file, not over what it read before.
   $script:Local = Read-Local $script:LocalPath
+  # Said again below the install's screen, which took the place of the first one.
+  if ($live -and -not $gentle) { Warn $gentleText }
   if ($code -eq 0 -and -not $gentle) { return 1 }
   return $code
 }
