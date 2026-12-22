@@ -227,6 +227,8 @@
     "Its program is updated in Update tools.": "Su programa se actualiza en Actualizar herramientas.",
     "It cannot be updated from here: nothing says where it came from.": "No se puede actualizar desde aquí: nada indica de dónde vino.",
     "{0} was not updated": "{0} no se actualizó",
+    "{0} was not updated: {1}": "{0} no se actualizó: {1}",
+    "It is not selected in float-ai: mark it in Set up to update it.": "No está marcada en float-ai: márcala en Configurar para actualizarla.",
     "{0} is up to date ({1})": "{0} está al día ({1})",
     "{0} was not updated: its marketplace {1} could not be refreshed": "{0} no se actualizó: no se pudo consultar su marketplace {1}",
     "{0} was not updated: run claude plugin update {0} to see why": "{0} no se actualizó: ejecuta claude plugin update {0} para ver por qué",

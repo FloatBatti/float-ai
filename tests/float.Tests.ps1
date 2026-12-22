@@ -1316,6 +1316,72 @@ Describe 'mods, plugins and skills: update or uninstall each one' {
     $kept.Text | Should -Match 'could not be refreshed'
     @((Read-TestJson $file)['plugins']) | Should -Be @('a', 'b', 'mine')
   }
+
+  It 'changes nothing with -DryRun, neither the choices nor any folder' {
+    $sb = New-PiecesSandbox 'dry'
+    # A skill of the person's own that is a clone, with something new to pull.
+    $origin = Join-Path $sb.Root 'skill-origin'
+    New-Item -ItemType Directory -Force -Path $origin | Out-Null
+    Set-Content -LiteralPath (Join-Path $origin 'SKILL.md') -Value "---`nname: cloned`n---"
+    Invoke-TestGit $origin @('init', '-q') | Out-Null
+    Invoke-TestGit $origin @('add', '-A') | Out-Null
+    Invoke-TestGit $origin @('commit', '-q', '-m', 'one') | Out-Null
+    $cloned = Join-Path $sb.Home 'skills/cloned'
+    Invoke-TestGit $sb.Root @('clone', '-q', $origin, $cloned) | Out-Null
+    Set-Content -LiteralPath (Join-Path $origin 'new.md') -Value 'new'
+    Invoke-TestGit $origin @('add', '-A') | Out-Null
+    Invoke-TestGit $origin @('commit', '-q', '-m', 'two') | Out-Null
+    $all = Invoke-Float $sb @('-DryRun') -Environment ($size + @{ FLOAT_KEYS = (Join-PageKeys 0 @('Enter', 'Enter', 'Escape')) })
+    $all.ExitCode | Should -Be 0 -Because $all.Text
+    $all.Text | Should -Not -Match 'is up to date'
+    $all.Text | Should -Match 'Preview done: nothing was changed'
+    Join-Path $cloned 'new.md' | Should -Not -Exist
+    $run = Invoke-Float $sb @('-DryRun') -Environment ($size + @{ FLOAT_KEYS = (Join-PageKeys 1 @('Enter', 'Down', 2, 'Enter', 'Enter', 'Escape')) })
+    $run.Text | Should -Match 'would claude plugin uninstall kit@market'
+    Join-Path $sb.Repo 'float.local.json' | Should -Not -Exist
+    Get-Content $sb.Log -ErrorAction SilentlyContinue | Should -Not -Contain 'plugin uninstall kit@market --scope user --keep-data'
+    # Without it, the same choice does pull.
+    $real = Invoke-Float $sb -Environment ($size + @{ FLOAT_KEYS = (Join-PageKeys 0 @('Enter', 'Enter', 'Escape')) })
+    $real.ExitCode | Should -Be 0 -Because $real.Text
+    Join-Path $cloned 'new.md' | Should -Exist
+  }
+
+  It 'counts one that breaks and goes on with the rest' {
+    $sb = New-PiecesSandbox 'breaks'
+    # The cloned marketplace of kit lost its files; mine is updated after it.
+    Write-TestJson (Join-Path $sb.Repo 'manifest/clones.json') ([ordered]@{ clones = @([ordered]@{ dir = 'gone'; repo = 'x'; marketplacePatch = [ordered]@{ name = 'ours' } }) })
+    $known = Read-TestJson (Join-Path $sb.Home 'plugins/known_marketplaces.json')
+    $known['market'] = [ordered]@{ source = [ordered]@{ source = 'directory'; path = (Join-Path $sb.Home 'local-marketplaces/gone') } }
+    Write-TestJson (Join-Path $sb.Home 'plugins/known_marketplaces.json') $known
+    $run = Invoke-Float $sb -Environment ($size + @{ FLOAT_KEYS = (Join-PageKeys 0 @('Enter', 'Enter', 'Escape')) })
+    $run.ExitCode | Should -Be 0 -Because $run.Text
+    $run.Text | Should -Match 'kit@market was not updated'
+    $run.Text | Should -Match "mine@other 1\.0\.0 $([char] 0x2192) 2\.0\.0"
+    $run.Text | Should -Match '1 could not be updated'
+  }
+
+  It 'reads the version of the scope it works on, stars what has an update, and does not offer one that would fail' {
+    $sb = New-PiecesSandbox 'details'
+    Write-TestJson (Join-Path $sb.Home 'plugins/installed_plugins.json') ([ordered]@{ version = 2; plugins = [ordered]@{
+          'kit@market' = @(
+            [ordered]@{ scope = 'project'; projectPath = $sb.Root; installPath = $sb.Root; version = '0.1.0' }
+            [ordered]@{ scope = 'user'; installPath = (Join-Path $sb.Root 'kit-files'); version = '1.0.0' }
+          )
+        } })
+    # The catalog's skill is here but no longer selected; a server of the person's shares a tool's name.
+    New-Item -ItemType Directory -Force -Path (Join-Path $sb.Home 'skills/demo') | Out-Null
+    Set-Content -LiteralPath (Join-Path $sb.Home 'skills/demo/SKILL.md') -Value "---`nname: demo`n---"
+    Write-TestJson (Join-Path $sb.Repo 'float.local.json') ([ordered]@{ skills = [ordered]@{ demo = $false } })
+    Write-TestJson (Join-Path $sb.Home '.claude.json') ([ordered]@{ mcpServers = [ordered]@{ git = [ordered]@{ command = 'my-git-server' } } })
+    Write-TestJson (Join-Path $sb.Repo 'float.cache.json') ([ordered]@{ checked = (Get-Date).ToUniversalTime().ToString('o'); scope = ''; floatAi = [ordered]@{ behind = 0 }; tools = @(); skills = @('own-one') })
+    $run = Invoke-Float $sb -Environment ($size + @{ FLOAT_KEYS = (Join-PageKeys 5 @('Escape', 'Escape')) })
+    $run.ExitCode | Should -Be 0 -Because $run.Text
+    $right = (@($run.Text -split "`n" | ForEach-Object { ($_ -split [char] 0x2502)[1] }) -join ' ') -replace '\s+', ' '
+    $right | Should -Match 'KIT Draws a thing .*Version: 1\.0\.0'
+    $right | Should -Match 'DEMO .*It is not selected in float-ai'
+    $right | Should -Match 'GIT Runs my-git-server\. It is yours.*It cannot be updated from here'
+    $run.Text | Should -Match "own-one\s+$([char] 0x2605)"
+  }
 }
 
 Describe 'extras in a project' {

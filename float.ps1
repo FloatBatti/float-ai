@@ -3368,6 +3368,15 @@ function Update-LocalSkills([string[]] $Only) {
 
 # The plugins installed for this scope: id -> the scope it was installed with.
 function Get-InstalledPlugins {
+  $out = [ordered]@{}
+  $records = Get-PluginRecords
+  foreach ($id in @($records.Keys)) { $out[$id] = $records[$id].Scope }
+  return $out
+}
+
+# The plugins installed in the scope float-ai works on: id -> Scope, Path and Version. A plugin
+# installed in several scopes has a record for each; only this scope's counts.
+function Get-PluginRecords {
   $installed = Read-Json (Join-Path $PluginsDir 'installed_plugins.json')
   $out = [ordered]@{}
   if (-not $installed.Contains('plugins') -or $installed['plugins'] -isnot [System.Collections.IDictionary]) { return $out }
@@ -3378,7 +3387,9 @@ function Get-InstalledPlugins {
       $here = if ($script:ProjectDir) {
         $scope -ne 'user' -and $isDict -and $entry.Contains('projectPath') -and ([string] $entry['projectPath']).TrimEnd('\', '/') -eq $script:ProjectDir
       } else { $scope -eq 'user' }
-      if ($here) { $out[$id] = $scope; break }
+      if (-not $here) { continue }
+      $out[$id] = [pscustomobject]@{ Scope = $scope; Path = $(if ($isDict) { [string] $entry['installPath'] } else { '' }); Version = $(if ($isDict) { [string] $entry['version'] } else { '' }) }
+      break
     }
   }
   return $out
@@ -3549,9 +3560,6 @@ function Resolve-Dropped {
   $script:PruneFailed += Remove-Extras @($dropped | ForEach-Object { "$($_.Kind):$($_.Name)" }) -BackupsSaid
 }
 
-# Removes each named extra: a plugin is uninstalled (its data kept), an MCP server removed,
-# a skill folder moved to the backups. A name may carry its kind: plugin:, mcp: or skill:.
-# -BackupsSaid: the caller already said where backups go. Returns how many could not be removed.
 # Whether $Item (Kind, Name) is installed here.
 function Test-ItemHere($Item) {
   switch ($Item.Kind) {
@@ -3602,6 +3610,9 @@ function Remove-Installed($Item) {
   return $true
 }
 
+# Removes each named extra: a plugin is uninstalled (its data kept), an MCP server removed,
+# a skill folder moved to the backups. A name may carry its kind: plugin:, mcp: or skill:.
+# -BackupsSaid: the caller already said where backups go. Returns how many could not be removed.
 function Remove-Extras([string[]] $Only, [switch] $BackupsSaid) {
   $extras = Get-Extras
   $managed = Get-ManagedNames
@@ -4803,6 +4814,7 @@ function Show-Reader([string] $Title, [object[]] $Options, [int] $Index = 0, [st
 # when there is a terminal, and closes with $Done or, when some failed, with $Failed (its
 # text with the count in place of {0}).
 function Invoke-Task([string] $Title, [string[]] $Items, [scriptblock] $Run, [string] $Done, [string] $Failed) {
+  if ($DryRun) { $Done = 'Preview done: nothing was changed.' }
   Show-Page $Title
   if (Test-LiveWanted) { Start-Live $Title $Items -Task }
   try {
@@ -5298,8 +5310,8 @@ function Get-ExtraText($Extra) {
   try {
     switch ($Extra.Kind) {
       'plugin' {
-        $entry = @((Read-Json (Join-Path $PluginsDir 'installed_plugins.json'))['plugins'][$Extra.Name])[0]
-        if ($entry['installPath']) { $text = [string] (Read-Json (Join-Path $entry['installPath'] '.claude-plugin/plugin.json'))['description'] }
+        $path = (Get-PluginRecords)[$Extra.Name].Path
+        if ($path) { $text = [string] (Read-Json (Join-Path $path '.claude-plugin/plugin.json'))['description'] }
       }
       'mcp' {
         $server = (Get-MachineMcp)[$Extra.Name]
@@ -5408,22 +5420,20 @@ function Invoke-CommandsMenu {
 function Get-Pieces {
   $out = [System.Collections.Generic.List[object]]::new()
   $managed = Get-ManagedNames
-  $record = (Read-Json (Join-Path $PluginsDir 'installed_plugins.json'))['plugins']
-  $plugins = Get-InstalledPlugins
+  $plugins = Get-PluginRecords
   $add = { param($Kind, $Name, $Scope, $Group, $Own, $On, $Version)
     $item = [pscustomobject]@{ Kind = $Kind; Name = $Name; Scope = $Scope; Group = $Group; Own = $Own; On = $On; Version = $Version; Way = '' }
     $item.Way = Get-UpdateWay $item
     $out.Add($item) }
   $found = @(foreach ($id in @($plugins.Keys | Sort-Object)) {
-      $entry = @($record[$id])[0]
-      $path = if ($entry -is [System.Collections.IDictionary]) { [string] $entry['installPath'] } else { '' }
+      $path = $plugins[$id].Path
       # A mod is a plugin whose hooks file names modules, the code that draws in Claude Code.
       $isMod = $false
       if ($path) { try { $isMod = (Read-Json (Join-Path $path 'hooks/hooks.json')).Contains('modules') } catch { } }
-      [pscustomobject]@{ Id = $id; Mod = $isMod; Version = $(if ($entry -is [System.Collections.IDictionary]) { [string] $entry['version'] } else { '' }) }
+      [pscustomobject]@{ Id = $id; Mod = $isMod }
     })
   foreach ($plugin in @($found | Where-Object Mod) + @($found | Where-Object { -not $_.Mod })) {
-    & $add 'plugin' $plugin.Id $plugins[$plugin.Id] $(if ($plugin.Mod) { 'Mods' } else { 'Plugins' }) ($managed.plugin -cnotcontains $plugin.Id) (Test-PluginOn $plugin.Id) $plugin.Version
+    & $add 'plugin' $plugin.Id $plugins[$plugin.Id].Scope $(if ($plugin.Mod) { 'Mods' } else { 'Plugins' }) ($managed.plugin -cnotcontains $plugin.Id) (Test-PluginOn $plugin.Id) $plugins[$plugin.Id].Version
   }
   $extras = Get-Extras
   foreach ($name in $managed.skill | Where-Object { $_ -notin '_shared', 'synced' } | Sort-Object) {
@@ -5436,7 +5446,8 @@ function Get-Pieces {
 
 # How $Item is updated: 'claude' (its marketplace), 'clone' (a marketplace float-ai cloned),
 # 'skill' (float-ai's catalog, from its repository), 'git' (a skill folder that is a clone);
-# or what brings it: 'float-ai', 'tools'; or '' when nothing says where it came from.
+# or why not here: 'float-ai' or 'tools' bring it, 'unselected' in float-ai, or '' when nothing
+# says where it came from.
 function Get-UpdateWay($Item) {
   switch ($Item.Kind) {
     'plugin' {
@@ -5449,11 +5460,17 @@ function Get-UpdateWay($Item) {
       return ''
     }
     'skill' {
-      if (@($Catalog | ForEach-Object name) -ccontains $Item.Name) { return 'skill' }
+      $entry = $Catalog | Where-Object { $_.name -ceq $Item.Name } | Select-Object -First 1
+      # "Update skills" refuses one that is not selected, so it is not offered.
+      if ($entry) { return $(if (Test-SkillWanted $entry) { 'skill' } else { 'unselected' }) }
       if (@(Get-RepoSkillNames) -ccontains $Item.Name) { return 'float-ai' }
       return $(if (Test-Path -LiteralPath (Join-Path $ClaudeDir "skills/$($Item.Name)/.git")) { 'git' } else { '' })
     }
-    default { return $(if (@(Get-Tools | ForEach-Object { $_.name }) -ccontains $Item.Name) { 'tools' } elseif (@((Get-RepoMcp).Keys) -ccontains $Item.Name) { 'float-ai' } else { '' }) }
+    default {
+      # Only float-ai's own servers: one of the person's may share a tool's name.
+      if (@((Get-RepoMcp).Keys) -cnotcontains $Item.Name) { return '' }
+      return $(if (@(Get-Tools | ForEach-Object { $_.name }) -ccontains $Item.Name) { 'tools' } else { 'float-ai' })
+    }
   }
 }
 $UpdateWays = 'claude', 'clone', 'skill', 'git'
@@ -5503,51 +5520,68 @@ function Update-Clone($Clone) {
   return $code -eq 0
 }
 
-# Updates each of $Items the way it is updated (one of $UpdateWays). Returns how many failed.
+# Updates each of $Items the way it is updated (one of $UpdateWays). Returns how many failed: one
+# that breaks is counted, and the rest go on.
 function Update-Pieces([object[]] $Items) {
   $failed = 0
   # A marketplace several plugins share is refreshed once.
   $fresh = @{}
   foreach ($item in $Items) {
-    # Update-LocalSkills names the skill on the screen itself.
-    if ($item.Way -eq 'skill') { $failed += Update-LocalSkills @($item.Name); continue }
-    Enter-LiveItem $item.Name
-    if ($item.Way -eq 'git') {
-      $dir = Join-Path $ClaudeDir "skills/$($item.Name)"
-      $before = "$(git -C $dir rev-parse --short HEAD 2>$null)".Trim()
-      Step 'git pull --ff-only'
-      if (@(Invoke-Program @('git', '-C', $dir, 'pull', '--ff-only'))[-1] -ne 0) { Warn (T '{0} was not updated' @($item.Name)); $failed++; continue }
-      $after = "$(git -C $dir rev-parse --short HEAD 2>$null)".Trim()
-      Ok $(if ($after -eq $before) { T '{0} is up to date ({1})' @($item.Name, $after) } else { "$($item.Name) $before $([char] 0x2192) $after" })
-      continue
-    }
-    $market = $item.Name.Split('@')[-1]
-    if (-not $fresh.ContainsKey($market)) {
-      if ($item.Way -eq 'clone') {
-        $clone = Get-CloneOf ([string] (Read-Json (Join-Path $PluginsDir 'known_marketplaces.json'))[$market]['source']['path'])
-        Step (T 'update {0}' @($clone.repo))
-        $fresh[$market] = @(Update-Clone $clone)[-1]
-      } else {
-        Invoke-Claude @('plugin', 'marketplace', 'update', $market)
-        $fresh[$market] = $script:ClaudeCode -eq 0
-      }
-    }
-    if (-not $fresh[$market]) { Warn (T '{0} was not updated: its marketplace {1} could not be refreshed' @($item.Name, $market)); $failed++; continue }
-    # Without -y: a marketplace whose install runs a new command is refused here, for the person
-    # to read and accept with claude itself.
-    Invoke-Claude @('plugin', 'update', $item.Name, '--scope', $item.Scope)
-    if ($script:ClaudeCode -ne 0) { Warn (T '{0} was not updated: run claude plugin update {0} to see why' @($item.Name)); $failed++; continue }
-    $now = Get-Pieces | ForEach-Object { $_ } | Where-Object { $_.Kind -eq 'plugin' -and $_.Name -ceq $item.Name } | Select-Object -First 1
-    Ok $(if (-not $now -or $now.Version -eq $item.Version) { T '{0} is up to date ({1})' @($item.Name, $item.Version) } else { "$($item.Name) $($item.Version) $([char] 0x2192) $($now.Version)" })
+    try { $failed += [int] @(Update-Piece $item $fresh)[-1] }
+    catch { Warn (T '{0} was not updated: {1}' @($item.Name, $_.Exception.Message)); $failed++ }
   }
   return $failed
+}
+
+# Updates one. $Fresh remembers which marketplaces were refreshed, and whether that worked.
+# Returns 1 when it failed, else 0.
+function Update-Piece($Item, [hashtable] $Fresh) {
+  # Update-LocalSkills names the skill on the screen itself.
+  if ($Item.Way -eq 'skill') { return Update-LocalSkills @($Item.Name) }
+  Enter-LiveItem $Item.Name
+  if ($Item.Way -eq 'git') {
+    $dir = Join-Path $ClaudeDir "skills/$($Item.Name)"
+    Step 'git pull --ff-only'
+    if ($DryRun) { return 0 }
+    $before = "$(git -C $dir rev-parse --short HEAD 2>$null)".Trim()
+    if (@(Invoke-Program @('git', '-C', $dir, 'pull', '--ff-only'))[-1] -ne 0) { Warn (T '{0} was not updated' @($Item.Name)); return 1 }
+    $after = "$(git -C $dir rev-parse --short HEAD 2>$null)".Trim()
+    Ok $(if ($after -eq $before) { T '{0} is up to date ({1})' @($Item.Name, $after) } else { "$($Item.Name) $before $([char] 0x2192) $after" })
+    return 0
+  }
+  $market = $Item.Name.Split('@')[-1]
+  if (-not $Fresh.ContainsKey($market)) {
+    # Failed until it worked: one that breaks is not tried again for its other plugins.
+    $Fresh[$market] = $false
+    if ($Item.Way -eq 'clone') {
+      $clone = Get-CloneOf ([string] (Read-Json (Join-Path $PluginsDir 'known_marketplaces.json'))[$market]['source']['path'])
+      Step (T 'update {0}' @($clone.repo))
+      $Fresh[$market] = $DryRun -or @(Update-Clone $clone)[-1]
+    } else {
+      Invoke-Claude @('plugin', 'marketplace', 'update', $market)
+      $Fresh[$market] = $script:ClaudeCode -eq 0
+    }
+  }
+  if (-not $Fresh[$market]) { Warn (T '{0} was not updated: its marketplace {1} could not be refreshed' @($Item.Name, $market)); return 1 }
+  # Without -y: a marketplace whose install runs a new command is refused here, for the person
+  # to read and accept with claude itself.
+  Invoke-Claude @('plugin', 'update', $Item.Name, '--scope', $Item.Scope)
+  if ($DryRun) { return 0 }
+  if ($script:ClaudeCode -ne 0) { Warn (T '{0} was not updated: run claude plugin update {0} to see why' @($Item.Name)); return 1 }
+  $now = (Get-PluginRecords)[$Item.Name]
+  Ok $(if (-not $now -or $now.Version -eq $Item.Version) { T '{0} is up to date ({1})' @($Item.Name, $Item.Version) } else { "$($Item.Name) $($Item.Version) $([char] 0x2192) $($now.Version)" })
+  return 0
 }
 
 # Uninstalls $Item. One float-ai manages is deselected too, or the next install would bring it
 # back; only once it is gone, so a removal that failed leaves the choice as it was.
 function Remove-Piece($Item) {
   Enter-LiveItem $Item.Name
+  if (-not $DryRun) { Say (T 'Backups go to {0}' @(Format-Home $BackupDir)) }
   if (-not (@(Remove-Installed $Item)[-1])) { return 1 }
+  if ($DryRun) { return 0 }
+  # The saved check may still name it: the menu would keep a star for something gone.
+  if ($Item.Kind -eq 'skill') { Clear-UpdateCache }
   if (-not $Item.Own) {
     $group = @{ plugin = 'plugins'; mcp = 'mcp'; skill = 'skills' }[$Item.Kind]
     $local = Copy-Dict $script:Local
@@ -5572,7 +5606,9 @@ function Invoke-PiecesMenu {
       $items = Get-Pieces
       if ($items.Count -eq 0) { Show-Page $title; Say (T 'Nothing is installed yet: start with Set up.'); $script:WentBack = $false; return }
       $dropped = Get-Dropped
-      $newer = @(Get-CachedUpdates 'skills')
+      # Its list comes as one object: taken first, then spread.
+      $newer = Get-CachedUpdates 'skills'
+      $newer = @($newer)
       $can = @($items | Where-Object { $_.Way -in $UpdateWays })
       $options = @(
         if ($can.Count -gt 0) { New-Option '*' (T 'Update everything') (T 'looks for a newer version of the {0} that can be updated here, and installs it' @($can.Count)) '' }
@@ -5626,6 +5662,7 @@ function Get-UpdateText($Item) {
     'git' { return T 'Updated with git pull: its folder is a clone.' }
     'float-ai' { return T 'It updates with float-ai: Update float-ai.' }
     'tools' { return T 'Its program is updated in Update tools.' }
+    'unselected' { return T 'It is not selected in float-ai: mark it in Set up to update it.' }
     default { return T 'It cannot be updated from here: nothing says where it came from.' }
   }
 }
