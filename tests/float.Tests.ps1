@@ -2,7 +2,7 @@
 #Requires -Modules @{ ModuleName = 'Pester'; ModuleVersion = '5.5.0' }
 # Tests for float.ps1. Each block runs the script in a fresh pwsh against a sandbox:
 # a copy of the repository, a fake Claude Code home and a claude shim (see TestHelpers.ps1).
-# Run them with: Invoke-Pester tests
+# Run them with: ./tests/run.ps1
 
 BeforeAll {
   . (Join-Path $PSScriptRoot 'TestHelpers.ps1')
