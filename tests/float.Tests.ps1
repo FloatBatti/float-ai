@@ -1948,7 +1948,7 @@ Describe 'replace: float-ai in place of what was here' {
     (Read-TestJson $m.Settings)['permissions']['deny'] | Should -Contain 'Read(mine)'
     foreach ($gone in 'skills/go-testing', 'skills/sdd-apply') { Join-Path $m.Sb.Home $gone | Should -Not -Exist }
     foreach ($kept in 'skills/hand-made/SKILL.md', 'agents/mine.md') { Join-Path $m.Sb.Home $kept | Should -Exist }
-    @(Get-ChildItem -LiteralPath (Join-Path $m.Sb.Home 'backups') -Recurse -Filter 'SKILL.md' | Where-Object { $_.Directory.Name -eq 'sdd-apply' }) | Should -HaveCount 1
+    @(Get-ChildItem -LiteralPath (Join-Path $m.Sb.Home 'backups') -Recurse -Force -Filter 'SKILL.md' | Where-Object { $_.Directory.Name -eq 'sdd-apply' }) | Should -HaveCount 1
     (Invoke-Float $m.Sb @('replace') -Environment $m.With).Text | Should -Not -Match 'Gentle AI [a-z]+:'
     (Invoke-Float $m.Sb @('doctor', '-Offline') -Environment $m.With).Text | Should -Not -Match 'also has the rules'
   }
@@ -4655,7 +4655,7 @@ Describe "Gentle AI's record of the version it set up here" {
     @($state.Keys) | Should -Be @('installed_agents', 'managed_asset_digest', 'persona', 'last_update_check')
     @($state['installed_agents']) | Should -Be @('pi')
     Get-Content -Raw -LiteralPath $m.File | Should -Match '2026-12-07T20:56:29\.786069-03:00'
-    $saved = @(Get-ChildItem -LiteralPath (Join-Path $m.Sb.Home 'backups') -Recurse -File -Filter 'state.json')
+    $saved = @(Get-ChildItem -LiteralPath (Join-Path $m.Sb.Home 'backups') -Recurse -Force -File -Filter 'state.json')
     $saved | Should -HaveCount 1
     (Get-FileHash -LiteralPath $saved[0].FullName).Hash | Should -Be $before
     (Invoke-Float $m.Sb @('doctor', '-Offline') -Environment $m.Vars).Text | Should -Not -Match 'is from another version'
