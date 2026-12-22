@@ -14,11 +14,12 @@ Describe 'the manifest lists the Claude Code mods' {
   It 'enables float-ai''s own mods and the community ones, from marketplaces it adds' {
     $settings = Read-TestJson (Join-Path $RepoRoot 'manifest/settings.json')
     $mods = 'filetree@claude-code-filetree', 'skins@hellosverre-mods', 'reflect-mod@claude-reflect-marketplace', 'next-steps@claude-community',
-      'recording-mode@nateherk-mods', 'flightdeck@claude-flightdeck', 'blast-radius@claude-code-playground-mods', 'replay-theater@claude-code-playground-mods',
+      'recording-mode@nateherk-mods', 'flightdeck@claude-flightdeck', 'blast-radius@claude-code-playground-mods',
       'secret-box@ray-amjad-mods', 'inventory@float-ai', 'prompt-polish@float-ai', 'delegate@float-ai'
     foreach ($id in $mods) { $settings['enabledPlugins'][$id] | Should -BeTrue -Because $id }
-    # The unreal-engine plugin stays out.
+    # The unreal-engine plugin and the replay mod stay out.
     @($settings['enabledPlugins'].Keys) | Should -Not -Contain 'unreal-engine-skills-for-claude-code@claude-plugins-official'
+    @($settings['enabledPlugins'].Keys) | Should -Not -Contain 'replay-theater@claude-code-playground-mods'
     $settings['pluginConfigs']['filetree@claude-code-filetree']['options']['hidden'] | Should -Be 'show'
     $settings['pluginConfigs']['next-steps@claude-community']['options']['suggestSkills'] | Should -BeFalse
     # Every plugin's marketplace is one it adds or Claude Code's own, and every marketplace it adds serves a plugin it lists.

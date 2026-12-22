@@ -326,7 +326,6 @@
     "Shows every time Claude used one of your keys: which one, with what and where it went": "Muestra cada vez que Claude usó una de tus claves: cuál, con qué y a dónde fue",
     "Lists the corrections of yours it found, ready to save to CLAUDE.md": "Muestra las correcciones tuyas que encontró, listas para guardar en CLAUDE.md",
     "Pauses or resumes looking for corrections in your prompts": "Pausa o retoma la búsqueda de correcciones en tus pedidos",
-    "Steps through the file edits of the last turn, one at a time": "Recorre los cambios de archivos del último turno, de a uno",
     "Shows or hides the project's file tree": "Muestra u oculta el árbol de archivos del proyecto",
     "Opens a live board of the agents Claude has working": "Abre un tablero en vivo con los agentes que Claude tiene trabajando",
     "Turn Gentle AI's receipt-driven review on or off, or show whether it is on": "Prende o apaga la revisión de Gentle AI, o dice si está prendida",
