@@ -347,7 +347,7 @@ function Show-Live([switch] $Final) {
   $current = if (-not $Final -and $live.Current) { T 'Current: {0}' @($live.Current.Label) } else { '' }
   Add-Line ('  ' + (Paint muted (Limit-Text $current ($width - 2))))
   Add-Line ''
-  $labelWidth = [Math]::Min(32, [Math]::Max(12, ($live.Items | ForEach-Object { $_.Label.Length } | Measure-Object -Maximum).Maximum + 2))
+  $labelWidth = [Math]::Min(36, [Math]::Max(12, ($live.Items | ForEach-Object { $_.Label.Length } | Measure-Object -Maximum).Maximum + 2))
   foreach ($item in $live.Items) {
     $status = if ($Final -and $item.Status -eq 'running') { 'done' } else { $item.Status }
     $icon, $label = switch ($status) {
@@ -4411,7 +4411,8 @@ function Select-One([string] $Title, [object[]] $Options, [string] $Current, [st
       'Refresh' {
         if ($Rebuild) {
           $value = $Options[$index].Value
-          $Options = @(& $Rebuild)
+          # Each option on its own: Get-MainOptions returns its list as one object.
+          $Options = @(& $Rebuild | ForEach-Object { $_ })
           $index = [Math]::Max(0, [array]::IndexOf([string[]] @($Options | ForEach-Object Value), $value))
         }
       }
@@ -4491,7 +4492,7 @@ function Get-PresetDetail([string] $Name) {
 # One subagent's model as a colored row: label, model and effort.
 function Format-ModelRow([string] $Label, $Model) {
   $effort = if ($Model.effort) { Paint faint "$([char] 0x00B7) $($Model.effort)" } else { '' }
-  return (Paint muted $Label.PadRight(20)) + (Paint text $Model.model -Bold) + ' ' + $effort
+  return (Paint muted $Label.PadRight(26)) + (Paint text $Model.model -Bold) + ' ' + $effort
 }
 
 function Get-AgentIntro {

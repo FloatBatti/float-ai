@@ -353,6 +353,26 @@ Describe 'menus fit the window' {
     (Invoke-Float $sb -Environment @{ FLOAT_KEYS = 'Escape'; FLOAT_LANG = 'es' }).Text | Should -Match 'Qué quieres hacer'
   }
 
+  It 'keeps the menu open, on the same option, when the update check lands' {
+    # Read-MenuKey answers Refresh when the background check saved its result.
+    $run = Invoke-Float $sb -Environment @{ FLOAT_KEYS = 'Down,Down,Refresh,Escape'; FLOAT_LINES = '40'; FLOAT_COLUMNS = '100' }
+    $run.ExitCode | Should -Be 0
+    $frames = Get-MenuFrames $run.Text
+    $frames.Count | Should -Be 4
+    ($frames[3] -join "`n") | Should -Match "$([char] 0x258C)\s+Update float-ai"
+    ($frames[3] -join "`n") | Should -Match 'Quit'
+  }
+
+  It 'keeps a space between a subagent and its model, however long its name' {
+    $keys = Join-Keys @('Enter', 9, 'Escape', 10)
+    foreach ($language in 'en', 'es') {
+      $run = Invoke-Float $sb -Environment @{ FLOAT_KEYS = $keys; FLOAT_LINES = '60'; FLOAT_COLUMNS = '110'; FLOAT_LANG = $language }
+      $rows = @($run.Text -split "`n" | Where-Object { $_ -match "(opus|sonnet|haiku) $([char] 0x00B7) " })
+      $rows.Count | Should -BeGreaterThan 0
+      @($rows | Where-Object { $_ -match '\S(opus|sonnet|haiku) ' }) | Should -BeNullOrEmpty
+    }
+  }
+
   It 'saves setup choices and keeps the language, skill updates and install record already saved' {
     $local = Join-Path $sb.Repo 'float.local.json'
     Write-TestJson $local ([ordered]@{
