@@ -2746,6 +2746,104 @@ Describe "Gentle AI's installer: its Claude Code edition, with float-ai's own on
   }
 }
 
+Describe "Gentle AI's long rules: files Claude reads when they apply" {
+  BeforeAll {
+    $sb = New-FloatSandbox (Join-Path $TestDrive 'rules')
+    $installer = Join-Path $TestDrive 'rules/installer/gentle-ai.ps1'
+    New-GentleAiInstaller $installer
+    $vars = @{ FLOAT_GENTLE_AI = $installer }
+    $onDemand = @((Read-TestJson (Join-Path $sb.Repo 'manifest/gentle.json'))['installer']['onDemand'])
+    $install = Invoke-Float $sb @('install', '-SkipPlugins') -Environment $vars
+    $claudeMd = Get-Content -Raw (Join-Path $sb.Home 'CLAUDE.md')
+    $rules = Join-Path $sb.Home 'float-ai/rules'
+  }
+
+  It 'keeps every listed section out of CLAUDE.md, whole and in one file only' {
+    $install.ExitCode | Should -Be 0 -Because $install.Text
+    $texts = @{}
+    foreach ($entry in $onDemand) { $texts[$entry['file']] = Get-Content -Raw (Join-Path $rules $entry['file']) }
+    foreach ($entry in $onDemand) {
+      foreach ($heading in $entry['sections']) {
+        $claudeMd.Contains("The text of [$heading].") | Should -BeFalse -Because "$heading is read on demand"
+        foreach ($file in $texts.Keys) { $texts[$file].Contains("$heading`n`nThe text of [$heading].") | Should -Be ($file -eq $entry['file']) -Because "$heading in $file" }
+      }
+    }
+  }
+
+  It "keeps what is not listed in CLAUDE.md, with Gentle AI's marks in pairs" {
+    $claudeMd | Should -Match 'Run gentle-ai review assess\.'
+    $claudeMd | Should -Match "Gentle AI's gentleman rules\."
+    foreach ($part in 'persona', 'orchestrator') {
+      [regex]::Matches($claudeMd, "<!-- gentle-ai:$part -->").Count | Should -Be 1
+      [regex]::Matches($claudeMd, "<!-- /gentle-ai:$part -->").Count | Should -Be 1
+    }
+  }
+
+  It 'does not take a line of a fenced block for a heading' {
+    $last = $onDemand[-1]['file']
+    Get-Content -Raw (Join-Path $rules $last) | Should -Match '# not a heading'
+    $claudeMd | Should -Not -Match '# not a heading'
+  }
+
+  It 'says in CLAUDE.md when to read each file, by its full path, above its own rules' {
+    foreach ($entry in $onDemand) {
+      $path = [IO.Path]::GetFullPath((Join-Path $rules $entry['file'])).Replace('\', '/')
+      $row = "| $($entry['when']) | ``$path`` |"
+      $claudeMd.Contains($row) | Should -BeTrue -Because $row
+      $claudeMd.IndexOf($row) | Should -BeLessThan $claudeMd.IndexOf("`n# float-ai")
+    }
+  }
+
+  It 'lets Claude read them without asking' {
+    (Read-TestJson (Join-Path $sb.Home 'settings.json'))['permissions']['allow'] | Should -Contain 'Read(~/.claude/float-ai/rules/**)'
+  }
+
+  It 'changes nothing on a second install, and doctor finds nothing to say about them' {
+    $again = Invoke-Float $sb @('install', '-SkipPlugins') -Environment $vars
+    $again.Text | Should -Not -Match 'float-ai/rules|copy CLAUDE\.md|no longer have these sections'
+    (Invoke-Float $sb @('doctor') -Environment $vars).Text | Should -Not -Match 'float-ai/rules|: CLAUDE\.md|no longer have these sections'
+  }
+
+  It 'names a file that is missing, changed or no longer used in doctor, and install fixes the three' {
+    $files = @($onDemand | ForEach-Object { $_['file'] })
+    Remove-Item -LiteralPath (Join-Path $rules $files[0])
+    Add-Content -LiteralPath (Join-Path $rules $files[1]) -Value 'edited'
+    Set-Content -LiteralPath (Join-Path $rules 'old.md') -Value 'old'
+    $doctor = Invoke-Float $sb @('doctor') -Environment $vars
+    $doctor.ExitCode | Should -Be 1
+    $doctor.Text | Should -Match "missing on this machine: float-ai/rules/$([regex]::Escape($files[0]))"
+    $doctor.Text | Should -Match "differs: float-ai/rules/$([regex]::Escape($files[1]))"
+    $doctor.Text | Should -Match 'only on this machine: float-ai/rules/old\.md'
+    $dry = Invoke-Float $sb @('install', '-SkipPlugins', '-DryRun') -Environment $vars
+    $dry.Text | Should -Match 'delete float-ai/rules/old\.md'
+    Join-Path $rules 'old.md' | Should -Exist
+    Join-Path $rules $files[0] | Should -Not -Exist
+    [void] (Invoke-Float $sb @('install', '-SkipPlugins') -Environment $vars)
+    Join-Path $rules $files[0] | Should -Exist
+    Get-Content -Raw (Join-Path $rules $files[1]) | Should -Not -Match 'edited'
+    Join-Path $rules 'old.md' | Should -Not -Exist
+  }
+
+  It 'keeps a section Gentle AI renamed in CLAUDE.md, and install and doctor name it' {
+    $heading = $onDemand[0]['sections'][0]
+    $other = New-FloatSandbox (Join-Path $TestDrive 'rules-renamed')
+    $renamed = @{ FLOAT_GENTLE_AI = $installer; FLOAT_TEST_GENTLE_AI_RENAMED = $heading }
+    $run = Invoke-Float $other @('install', '-SkipPlugins') -Environment $renamed
+    $run.ExitCode | Should -Be 0 -Because $run.Text
+    $name = [regex]::Escape(($heading -replace '^#+ ', ''))
+    $run.Text | Should -Match "no longer have these sections, which float-ai keeps out of CLAUDE\.md: $name\. "
+    (Get-Content -Raw (Join-Path $other.Home 'CLAUDE.md')).Contains("The text of [$heading].") | Should -BeTrue
+    (Invoke-Float $other @('doctor') -Environment $renamed).Text | Should -Match "no longer have these sections, which float-ai keeps out of CLAUDE\.md: $name\. "
+  }
+
+  It 'leaves the files alone while Gentle AI''s installer fails' {
+    $before = @(Get-ChildItem -LiteralPath $rules | ForEach-Object Name)
+    $run = Invoke-Float $sb @('install', '-SkipPlugins') -Environment @{ FLOAT_GENTLE_AI = $installer; FLOAT_TEST_GENTLE_AI_FAIL = '1' }
+    $run.Text | Should -Not -Match 'float-ai/rules'
+    @(Get-ChildItem -LiteralPath $rules | ForEach-Object Name) | Should -Be $before
+  }
+}
+
 Describe "Gentle AI's installer missing or failing" {
   It "installs float-ai's rules alone and says why, when the package has no installer" {
     $sb = New-FloatSandbox (Join-Path $TestDrive 'no-installer')

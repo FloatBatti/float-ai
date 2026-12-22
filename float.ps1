@@ -617,6 +617,7 @@ $GentleMcpSkip = @(if ($GentleManifest.Contains('mcpSkip')) { $GentleManifest['m
 $GentleInstaller = if ($GentleManifest.Contains('installer')) { $GentleManifest['installer'] } else { [ordered]@{} }
 $GentleInstallerSkills = @(if ($GentleInstaller.Contains('skills')) { $GentleInstaller['skills'] })
 $GentleInstallerAgents = @(if ($GentleInstaller.Contains('agents')) { $GentleInstaller['agents'] })
+$GentleOnDemand = @(if ($GentleInstaller.Contains('onDemand')) { $GentleInstaller['onDemand'] })
 $GentleSkills = @(@($GentleSkills) + @($GentleInstallerSkills | Where-Object { $GentleSkills -notcontains $_ }))
 $GentleAgents = @(@($GentleAgents) + @($GentleInstallerAgents | Where-Object { $GentleAgents -notcontains $_ }))
 
@@ -1659,6 +1660,7 @@ function Install-Files([string] $Only = '') {
   $all = Get-ManagedFiles $RepoClaude
   $repoFiles = @($all | Where-Object { $_.StartsWith($Only) })
   if ($repoFiles -contains 'CLAUDE.md' -and (Test-ClaudeMdBroken)) { Warn $BrokenSection }
+  if ($repoFiles -contains 'CLAUDE.md') { Install-GentleRules }
   $recorded = [System.Collections.Generic.HashSet[string]]::new([StringComparer]::Ordinal)
   foreach ($relative in $repoFiles) {
     if (Test-FileMatches $relative) { continue }
@@ -1690,6 +1692,27 @@ function Install-Files([string] $Only = '') {
     Backup (Join-Path $ClaudeDir $relative)
     Remove-Item -LiteralPath (Join-Path $ClaudeDir $relative) -Force
   }
+}
+
+# The files CLAUDE.md sends Claude to (Get-GentleRuleFiles), written before the CLAUDE.md that
+# names them, and those it no longer names removed.
+function Install-GentleRules {
+  $files = Get-GentleRuleFiles
+  foreach ($relative in @($files.Keys)) {
+    $target = Join-Path $ClaudeDir $relative
+    if ((Test-Path -LiteralPath $target -PathType Leaf) -and (Read-Text $target) -ceq $files[$relative]) { continue }
+    Step (T 'copy {0}' @($relative))
+    if ($DryRun) { continue }
+    Backup $target
+    Write-Text $target $files[$relative]
+  }
+  foreach ($relative in (Get-StaleRuleFiles $files)) {
+    Step (T 'delete {0}' @($relative))
+    if ($DryRun) { continue }
+    Backup (Join-Path $ClaudeDir $relative)
+    Remove-Item -LiteralPath (Join-Path $ClaudeDir $relative) -Force
+  }
+  Show-GentleRulesMissing
 }
 
 # Only the subagents, after their models changed.
@@ -2169,11 +2192,88 @@ function Test-GentleAiWarning {
   return [bool] $script:GentleAiRun.Warning
 }
 
-# Gentle AI's rules, as its installer wrote CLAUDE.md (line endings LF), or $null.
-function Get-GentleAiClaudeMd {
+# Where Gentle AI's long rules go, relative to the Claude Code folder: not rules/, which Claude
+# Code loads whole in every session.
+$GentleRulesDir = 'float-ai/rules'
+
+# Gentle AI's rules, as its installer wrote CLAUDE.md (line endings LF), split so a session loads
+# only what it always needs; $null without them. Text is CLAUDE.md's part: every section but the
+# ones manifest/gentle.json lists (installer.onDemand), then a table that says when to read each
+# file. Files holds those files (relative path -> text), and Missing the listed headings Gentle AI
+# no longer writes. A section runs from its heading to the next one, of any level; a line that
+# opens or closes one of Gentle AI's marked parts always stays in CLAUDE.md.
+function Get-GentleAiRules {
   $dir = Get-GentleAiOutput
   if (-not $dir) { return $null }
-  return ((Read-Text (Join-Path $dir 'CLAUDE.md')) -replace "\r\n", "`n").Trim()
+  $text = ((Read-Text (Join-Path $dir 'CLAUDE.md')) -replace "\r\n", "`n").Trim()
+  $owner = [System.Collections.Generic.Dictionary[string, int]]::new([StringComparer]::Ordinal)
+  $parts = @(for ($i = 0; $i -lt $GentleOnDemand.Count; $i++) {
+      foreach ($heading in $GentleOnDemand[$i]['sections']) { $owner[$heading] = $i }
+      , [System.Collections.Generic.List[string]]::new()
+    })
+  $kept = [System.Collections.Generic.List[string]]::new()
+  $found = [System.Collections.Generic.HashSet[string]]::new([StringComparer]::Ordinal)
+  $into = $kept
+  $fence = $null
+  foreach ($line in $text.Split("`n")) {
+    if ($line -match '^\s*(`{3,}|~{3,})') {
+      if ($null -eq $fence) { $fence = $Matches[1] }
+      elseif ($line.Trim().StartsWith($fence)) { $fence = $null }
+    }
+    elseif ($null -eq $fence -and $line -match '^#{1,6} ') {
+      $heading = $line.TrimEnd()
+      $into = $kept
+      if ($owner.ContainsKey($heading)) { [void] $found.Add($heading); $into = $parts[$owner[$heading]] }
+    }
+    elseif ($null -eq $fence -and $line -match '^<!-- /?gentle-ai:[\w-]+ -->\s*$') { $into = $kept }
+    $into.Add($line)
+  }
+  $files = [ordered]@{}
+  $rows = [System.Collections.Generic.List[string]]::new()
+  for ($i = 0; $i -lt $parts.Count; $i++) {
+    if ($parts[$i].Count -eq 0) { continue }
+    $relative = "$GentleRulesDir/$($GentleOnDemand[$i]['file'])"
+    $files[$relative] = "<!-- float-ai writes this file on install, from Gentle AI's CLAUDE.md. -->`n`n" + ($parts[$i] -join "`n").Trim() + "`n"
+    $path = [IO.Path]::GetFullPath((Join-Path $ClaudeDir $relative)).Replace('\', '/')
+    $rows.Add("| $($GentleOnDemand[$i]['when']) | ``$path`` |")
+  }
+  $body = [regex]::Replace(($kept -join "`n"), '\n{3,}', "`n`n").Trim()
+  if ($rows.Count -gt 0) {
+    $body += "`n`n## Gentle AI's rules kept in files (MANDATORY)`n`nThese files hold the rest of the rules above, as binding as the ones here. A section named above that is not in this file is in one of them. When a row applies, read its file whole with the Read tool before going on, once per session and again after the conversation is compacted; never work from memory of it.`n`n| When | Read |`n| --- | --- |`n" + ($rows -join "`n")
+  }
+  $missing = @($GentleOnDemand | ForEach-Object { $_['sections'] } | Where-Object { -not $found.Contains($_) })
+  return [pscustomobject]@{ Text = $body; Files = $files; Missing = $missing }
+}
+
+# Gentle AI's part of CLAUDE.md, or $null.
+function Get-GentleAiClaudeMd {
+  $rules = Get-GentleAiRules
+  return $(if ($rules) { $rules.Text })
+}
+
+# The files CLAUDE.md sends Claude to, as this machine should have them (relative path -> text):
+# only with float-ai's CLAUDE.md, and none while Gentle AI's rules cannot be read.
+function Get-GentleRuleFiles {
+  if (-not (Test-Selected 'CLAUDE.md')) { return [ordered]@{} }
+  $rules = Get-GentleAiRules
+  return $(if ($rules) { $rules.Files } else { [ordered]@{} })
+}
+
+# The files in that folder on this machine that no rule names any more. The folder is float-ai's
+# own. None while Gentle AI's rules cannot be read: CLAUDE.md may still name them.
+function Get-StaleRuleFiles($Files) {
+  $dir = Join-Path $ClaudeDir $GentleRulesDir
+  if ($Files.Count -eq 0 -or -not (Test-Path -LiteralPath $dir -PathType Container)) { return @() }
+  return @(Get-ChildItem -LiteralPath $dir -File -Force | ForEach-Object { "$GentleRulesDir/$($_.Name)" } | Where-Object { @($Files.Keys) -notcontains $_ })
+}
+
+# Names the sections Gentle AI renamed or dropped: they load in every session again, or are gone.
+function Show-GentleRulesMissing {
+  if (-not (Test-Selected 'CLAUDE.md')) { return }
+  $rules = Get-GentleAiRules
+  if ($rules -and $rules.Missing.Count -gt 0) {
+    Warn (T "Gentle AI's rules no longer have these sections, which float-ai keeps out of CLAUDE.md: {0}. If they were renamed, they load in every session until float-ai is updated" @(($rules.Missing | ForEach-Object { $_ -replace '^#+ ', '' }) -join ', '))
+  }
 }
 
 # The hooks Gentle AI's installer wrote (event -> groups), without its telemetry ones; read
@@ -3623,7 +3723,15 @@ function Test-All {
   foreach ($relative in $machineFiles) {
     if ($repoFiles -notcontains $relative) { Drift-Note (T 'only on this machine: {0}' @($relative)) }
   }
-  Ok (T '{0} files checked' @($repoFiles.Count))
+  $rules = Get-GentleRuleFiles
+  foreach ($relative in @($rules.Keys)) {
+    $target = Join-Path $ClaudeDir $relative
+    if (-not (Test-Path -LiteralPath $target -PathType Leaf)) { Drift-Note (T 'missing on this machine: {0}' @($relative)) }
+    elseif ((Read-Text $target) -cne $rules[$relative]) { Drift-Note (T 'differs: {0}' @($relative)) }
+  }
+  foreach ($relative in (Get-StaleRuleFiles $rules)) { Drift-Note (T 'only on this machine: {0}' @($relative)) }
+  Show-GentleRulesMissing
+  Ok (T '{0} files checked' @($repoFiles.Count + $rules.Count))
 
   Section 'Settings'
   $repo = Get-WantedSettings

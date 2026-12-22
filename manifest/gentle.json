@@ -1,5 +1,5 @@
 {
-  "comment": "What install takes from Gentle Shell, so Claude Code runs the same skills and agents: its version of these skills (with the docs they link) and its workflow and Judgment Day agents, copied into the Claude Code folder from the gentle-pi package (the one npm installed with -g, or the folder FLOAT_GENTLE_PACKAGE names). An agent's tools take Claude Code's names (tools: Gentle Shell's name -> Claude Code's), in its frontmatter and where its text names one in backticks; a tool with no Claude Code name is left out, and an agent whose text still names one gets a warning. claudeTools: tools added to an agent on Claude Code, for the MCP servers float-ai installs (CodeGraph, Engram). agentText: text in an agent replaced before that (Gentle Shell's text -> Claude Code's), for sentences about tools Claude Code lacks. env: variables an agent needs, set in Claude Code's settings (env) to a file of the package, as Gentle Shell sets them for its agents. replaces: float-ai's own agents that Gentle Shell's replace (old -> new): install deletes the old one after a backup, and a model chosen for it becomes the new one's. mcpSkip: MCP servers install leaves out of Gentle Shell's mcp.json because Gentle Shell brings its own (engram comes with its companion setup, gentle-engram). installer: Gentle AI's installer (gentle-ai, in the package's .gentle-ai/v<version>/), which install runs into a staging folder for its Claude Code edition: components is what it asks for; its part of CLAUDE.md and its hooks (but the telemetry ones) are taken, and these skills and agents come from it, as it wrote them, instead of from the package (those listed only here come only from it).",
+  "comment": "What install takes from Gentle Shell, so Claude Code runs the same skills and agents: its version of these skills (with the docs they link) and its workflow and Judgment Day agents, copied into the Claude Code folder from the gentle-pi package (the one npm installed with -g, or the folder FLOAT_GENTLE_PACKAGE names). An agent's tools take Claude Code's names (tools: Gentle Shell's name -> Claude Code's), in its frontmatter and where its text names one in backticks; a tool with no Claude Code name is left out, and an agent whose text still names one gets a warning. claudeTools: tools added to an agent on Claude Code, for the MCP servers float-ai installs (CodeGraph, Engram). agentText: text in an agent replaced before that (Gentle Shell's text -> Claude Code's), for sentences about tools Claude Code lacks. env: variables an agent needs, set in Claude Code's settings (env) to a file of the package, as Gentle Shell sets them for its agents. replaces: float-ai's own agents that Gentle Shell's replace (old -> new): install deletes the old one after a backup, and a model chosen for it becomes the new one's. mcpSkip: MCP servers install leaves out of Gentle Shell's mcp.json because Gentle Shell brings its own (engram comes with its companion setup, gentle-engram). installer: Gentle AI's installer (gentle-ai, in the package's .gentle-ai/v<version>/), which install runs into a staging folder for its Claude Code edition: components is what it asks for; its part of CLAUDE.md and its hooks (but the telemetry ones) are taken, and these skills and agents come from it, as it wrote them, instead of from the package (those listed only here come only from it). onDemand: the long sections of its CLAUDE.md that install keeps out of it, so every session does not load them: each file goes to float-ai/rules/ in the Claude Code folder with these sections (a heading line as Gentle AI writes it, up to the next heading), and CLAUDE.md says when to read it (when). What is not listed stays in CLAUDE.md; a listed heading Gentle AI no longer writes gets a warning.",
   "skills": [
     "branch-pr",
     "chained-pr",
@@ -87,6 +87,52 @@
       "review-readability",
       "review-reliability",
       "review-refuter"
+    ],
+    "onDemand": [
+      {
+        "file": "gentle-review.md",
+        "when": "`gentle-ai review assess` answers `review_due: true`, a Gentle AI hook says a review is pending, or the user asks for Gentle AI's review: before any other `gentle-ai review` command, and until that review ends",
+        "sections": [
+          "#### Native Checking Contract",
+          "#### Review Execution Contract",
+          "# Native Compact Review Orchestration",
+          "## Lens selection",
+          "## Atomic lifecycle",
+          "### Cross-repository lifecycle root",
+          "## Capture and correction",
+          "## Consent and immutable inspection",
+          "### Authority-First Terminal Procedure",
+          "### Continue after a stop reason code",
+          "## Delivery follows ordinary repository policy",
+          "### Concurrent Reviewer Group (MANDATORY)"
+        ]
+      },
+      {
+        "file": "gentle-delegation.md",
+        "when": "you are about to launch an agent with the Agent tool, for ODD or any other work: before writing its prompt",
+        "sections": [
+          "### Delegation Rules",
+          "#### Delegation Triggers",
+          "#### Delegated Verification Gate (MANDATORY)",
+          "#### Cost and Context Balance",
+          "### Work Routing Ladder",
+          "#### 1. Inline Direct",
+          "#### 2. Simple Delegation",
+          "### Canonical Lightweight Workflows",
+          "### Allowed edit surfaces (MANDATORY)",
+          "### Delivery strategy",
+          "### Skill Registry Protocol",
+          "### Delegation Triggers",
+          "### Claude ODD worker assignments"
+        ]
+      },
+      {
+        "file": "gentle-odd.md",
+        "when": "the task is large by the Task Size section, or you resume a feature that has a document in `odd/tasks/`: before the first source write",
+        "sections": [
+          "### Organic Driven Development"
+        ]
+      }
     ]
   }
 }
