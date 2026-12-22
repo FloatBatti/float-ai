@@ -4850,6 +4850,15 @@ Describe 'help: every command, with what it does' {
     & $state | Should -Be $before
   }
 
+  It 'refuses names where the command takes none, and runs nothing: <_>' -ForEach 'setup', 'models', 'install', 'upgrade', 'doctor', 'list', 'commands', 'backups', 'optimize', 'link', 'check-updates', 'export' {
+    $before = Get-Installed
+    $run = Invoke-Float $sb @($_, 'archify') -Environment @{ FLOAT_KEYS = 'Escape' }
+    $run.ExitCode | Should -Be 1 -Because $run.Text
+    $run.Text | Should -Match "$_ takes no names, and got archify: nothing was run"
+    $run.Text | Should -Match "float-ai help $_"
+    Get-Installed | Should -Be $before
+  }
+
   It 'leaves alone what a program asks: a file whose name starts with a dash' {
     Set-Content -LiteralPath (Join-Path $sb.Work '-c.json') -Value '{}'
     $run = Invoke-Float $sb @('api', 'save', '-c.json')
