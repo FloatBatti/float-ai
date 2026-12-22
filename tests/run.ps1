@@ -40,6 +40,8 @@ $groups = @(foreach ($n in 1..($Workers * 3)) { [pscustomobject]@{ Number = $n; 
 $blocks = foreach ($container in $found.Containers) {
   foreach ($block in $container.Blocks) { [pscustomobject]@{ Tests = Get-TestCount $block; Line = "$($container.Item.FullName):$($block.StartLine)" } }
 }
+# A Describe with -ForEach is several blocks on one line: they go together, or each group would run them all.
+$blocks = foreach ($same in ($blocks | Group-Object Line)) { [pscustomobject]@{ Tests = [int] ($same.Group | Measure-Object Tests -Sum).Sum; Line = $same.Name } }
 foreach ($block in ($blocks | Sort-Object Tests -Descending -Stable)) {
   $group = $groups | Sort-Object Tests -Stable | Select-Object -First 1
   $group.Tests += $block.Tests
@@ -69,9 +71,10 @@ $done = @($groups | ForEach-Object -ThrottleLimit $Workers -Parallel {
     $file = if ($using:Results) { Join-Path $using:Results "group-$($_.Number).xml" } else { '' }
     $command = "& { $($using:text) } '$(($using:folder).Replace("'", "''"))' '$(($_.Lines -join '|').Replace("'", "''"))' '$($file.Replace("'", "''"))'"
     $output = @(& pwsh -NoProfile -NonInteractive -EncodedCommand ([Convert]::ToBase64String([Text.Encoding]::Unicode.GetBytes($command))) 2>&1 | ForEach-Object { "$_" })
+    $code = $LASTEXITCODE
     $last = @($output | Where-Object { $_ -match '^##ran ' })[-1]
-    # A group that ended without saying what it ran counts as broken.
-    $counts = if ($last) { @($last.Split(' ') | Select-Object -Skip 1 | ForEach-Object { [int] $_ }) } else { @(0, 0, 0, 1) }
+    # A group that ended without saying what it ran, or with an error, counts as broken.
+    $counts = if ($last -and $code -eq 0) { @($last.Split(' ') | Select-Object -Skip 1 | ForEach-Object { [int] $_ }) } else { @(0, 0, 0, 1) }
     # One write for the whole group, so two that end together do not mix.
     [Console]::Out.WriteLine((@($output | Where-Object { $_ -notmatch '^##ran ' }) -join "`n"))
     [pscustomobject]@{ Passed = $counts[0]; Failed = $counts[1]; Skipped = $counts[2]; Broken = $counts[3] }
