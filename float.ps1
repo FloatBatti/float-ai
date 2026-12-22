@@ -3420,7 +3420,7 @@ function Get-ExtraKind([string] $Kind) {
 }
 
 function Show-Extras {
-  Section 'Not managed by float-ai'
+  Section 'Also on this machine'
   $extras = Get-Extras
   if ($extras.Count -eq 0) { Ok 'nothing: everything here comes from float-ai'; return }
   $dropped = Get-Dropped
@@ -3972,8 +3972,10 @@ function Test-All {
   $extras = Get-Extras
   $extras = @($extras | Where-Object { -not (Test-Dropped $_ $dropped) })
   if ($extras.Count -gt 0) {
-    Section 'Not managed by float-ai'
-    foreach ($extra in $extras) { Say ((Paint muted "  $($extra.Kind) $($extra.Name)") + ' ' + (Paint faint "(float-ai extras $(Format-Argument "$($extra.Kind):$($extra.Name)")$(Get-ProjectArgument))")) }
+    Section 'Also on this machine'
+    # On the menu's page, only what there is; in the listing, the command that removes each one.
+    if ($script:Collecting) { foreach ($extra in $extras) { Say ((Paint muted "  $($extra.Name)") + ' ' + (Paint faint "($(Get-ExtraKind $extra.Kind))")) } }
+    else { foreach ($extra in $extras) { Say ((Paint muted "  $($extra.Kind) $($extra.Name)") + ' ' + (Paint faint "(float-ai extras $(Format-Argument "$($extra.Kind):$($extra.Name)")$(Get-ProjectArgument))")) } }
   }
 
   if ($script:Drift -eq 0) { Done 'In sync.' }
@@ -5266,24 +5268,66 @@ function Invoke-ClaudeMdMenu {
   return $false
 }
 
-function Invoke-ExtrasMenu {
-  Show-Page (T 'Remove extras')
-  $extras = Get-Extras
-  if ($extras.Count -eq 0) { Say (T 'Nothing here is outside float-ai.'); return }
-  $options = @(foreach ($extra in $extras) {
-      $detail = switch ($extra.Kind) {
+# What $Extra is, in its own words: a plugin's or a skill's description, or what runs an MCP
+# server. Only the program or the site: its arguments and address may carry a key.
+function Get-ExtraText($Extra) {
+  $text = ''
+  try {
+    switch ($Extra.Kind) {
+      'plugin' {
+        $entry = @((Read-Json (Join-Path $PluginsDir 'installed_plugins.json'))['plugins'][$Extra.Name])[0]
+        if ($entry['installPath']) { $text = [string] (Read-Json (Join-Path $entry['installPath'] '.claude-plugin/plugin.json'))['description'] }
+      }
+      'mcp' {
+        $server = (Get-MachineMcp)[$Extra.Name]
+        if ($server['url']) { $text = T 'Connects to {0}.' @(([uri] $server['url']).Host) }
+        elseif ($server['command']) { $text = T 'Runs {0}.' @([IO.Path]::GetFileName([string] $server['command'])) }
+      }
+      default {
+        $head = [regex]::Match((Read-Text (Join-Path $ClaudeDir "skills/$($Extra.Name)/SKILL.md")), '(?ms)\A---\s*$(.*?)^---').Groups[1].Value
+        $text = [regex]::Match($head, '(?m)^description:\s*(?:[>|][+-]?\s*\n)?\s*"?(.*?)"?\s*$').Groups[1].Value
+      }
+    }
+  }
+  catch { }
+  return $text
+}
+
+# What this machine has that float-ai does not manage: a list to look through. Choosing one
+# offers to remove it, as a second step that starts on leaving it.
+function Invoke-OthersMenu {
+  $title = T 'Also on this machine'
+  $at = ''
+  $script:Crumbs = @($title)
+  try {
+    while ($true) {
+      $extras = Get-Extras
+      if ($extras.Count -eq 0) { Show-Page $title; Say (T 'Everything here comes from float-ai.'); $script:WentBack = $false; return }
+      $dropped = Get-Dropped
+      $options = @(foreach ($extra in $extras) {
+          $whose = if (Test-Dropped $extra $dropped) { T 'float-ai installed it before, and no longer includes it.' } else { T 'It is yours: float-ai did not install it and leaves it as it is.' }
+          New-Option "$($extra.Kind):$($extra.Name)" $extra.Name (Get-ExtraText $extra) $whose (Get-ExtraKind $extra.Kind)
+        })
+      $at = Select-One $title $options $at @(T 'Plugins, MCP servers and skills that did not come from float-ai. Claude Code loads them in every session too.')
+      if ($null -eq $at) { return }
+      $extra = $extras | Where-Object { "$($_.Kind):$($_.Name)" -ceq $at } | Select-Object -First 1
+      $how = switch ($extra.Kind) {
         'plugin' { T 'Uninstalled with claude plugin uninstall; its data is kept.' }
         'mcp' { T 'Removed from the MCP servers; the file is backed up first.' }
         default { T 'Its folder moves to the backups.' }
       }
-      New-Option "$($extra.Kind):$($extra.Name)" $extra.Name '' $detail (Get-ExtraKind $extra.Kind)
-    })
-  $script:Crumbs = @(T 'Remove extras')
-  try { $chosen = Select-Many (T 'Remove extras') $options @() @(T 'Plugins, MCP servers and skills on this machine that float-ai does not manage. They still use context in every session. Mark the ones to remove.') }
+      $script:Crumbs = @($title, $extra.Name)
+      $choice = Select-One $extra.Name @(
+        New-Option 'keep' (T 'Leave it') (T 'back to the list, changing nothing')
+        New-Option 'remove' (T 'Remove it from this machine') $how
+      ) 'keep'
+      $script:Crumbs = @($title)
+      if ($choice -ne 'remove') { continue }
+      Invoke-Task $title @($at) { Remove-Extras @($at) } 'Done. Restart Claude Code so it stops loading it.' '{0} could not be removed'
+      return
+    }
+  }
   finally { $script:Crumbs = @() }
-  if ($null -eq $chosen) { return }
-  if ($chosen.Count -eq 0) { Show-Page (T 'Remove extras'); Say (T 'Nothing to remove.'); return }
-  Invoke-Task (T 'Remove extras') $chosen { Remove-Extras $chosen } 'Done. Restart Claude Code so it stops loading them.' '{0} could not be removed'
 }
 
 function Invoke-SkillsMenu {
@@ -5333,9 +5377,9 @@ function Get-MainOptions {
     New-Option 'upgrade' (T 'Update float-ai') (T 'get the latest float-ai and Gentle Shell, and reinstall with your choices') '' $keep (Get-UpdateBadge 'floatAi')
     New-Option 'tools' (T 'Update tools') (T 'claude, codegraph, engram, gentle-pi, git, node: see versions and update them') '' $keep (Get-UpdateBadge 'tools')
     New-Option 'skills' (T 'Update skills') (T 'skills from their own repositories: see commits and update them') '' $keep (Get-UpdateBadge 'skills')
-    New-Option 'extras' (T 'Remove extras') (T 'plugins, MCP servers and skills float-ai does not manage') '' $keep
     New-Option 'doctor' (T 'Check') (T 'what differs from your choices') '' $keep
     New-Option 'list' (T 'List everything') (T 'what float-ai can install and what is installed') '' $keep
+    New-Option 'others' (T 'Also on this machine') (T 'the plugins, MCP servers and skills that did not come from float-ai, and what each one is') '' $keep
   )
   $options += New-Option 'claudemd' (T 'CLAUDE.md and backups') (T 'see the .md backups, or tighten your own rules with Claude') '' $more
   if (-not $script:ProjectDir) { $options += New-Option 'export' (T "Save this machine's changes") (T 'copy them into the repository, then review with git diff') '' $more }
@@ -5373,7 +5417,7 @@ function Invoke-Menu {
       }
       'tools' { Invoke-ToolsMenu }
       'skills' { Invoke-SkillsMenu }
-      'extras' { Invoke-ExtrasMenu }
+      'others' { Invoke-OthersMenu }
       'claudemd' { if (Invoke-ClaudeMdMenu) { continue menu } }
       'link' { $null = Install-Link }
     }
