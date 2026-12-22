@@ -28,6 +28,9 @@ Describe 'the manifest lists the Claude Code mods' {
     @($used | Where-Object { $markets -notcontains $_ -and $_ -ne 'anthropic-plugin-directory' }) | Should -BeNullOrEmpty
     @($markets | Where-Object { $used -notcontains $_ }) | Should -BeNullOrEmpty
     $settings['extraKnownMarketplaces']['float-ai']['source']['path'] | Should -Be '{{WORKSPACE}}/mods'
+    # brag's full mode hands its film to Hyperframes. Its repository is large: only the plugin's folders come down.
+    $settings['enabledPlugins']['hyperframes@hyperframes'] | Should -BeTrue
+    $settings['extraKnownMarketplaces']['hyperframes']['source']['sparsePaths'] | Should -Be @('.claude-plugin', 'skills')
     $clones = @((Read-TestJson (Join-Path $RepoRoot 'manifest/clones.json'))['clones'])
     @($clones | ForEach-Object { $_['dir'] }) | Should -Be @('claude-code-playground', 'ray-amjad-claude-code-mods')
     $clones[1]['marketplacePatch']['name'] | Should -Be 'ray-amjad-mods'
@@ -837,6 +840,24 @@ Describe 'the machine interface: api state, api save and JSON events' {
   }
 }
 
+Describe 'a marketplace in a large repository' {
+  It 'is added with only the folders it names' {
+    $sb = New-FloatSandbox (Join-Path $TestDrive 'sparse')
+    $settingsFile = Join-Path $sb.Repo 'manifest/settings.json'
+    $settings = Read-TestJson $settingsFile
+    $settings['enabledPlugins'] = [ordered]@{ 'film@big' = $true; 'tool@small' = $true }
+    $settings['extraKnownMarketplaces'] = [ordered]@{
+      big = [ordered]@{ source = [ordered]@{ source = 'github'; repo = 'a/big'; sparsePaths = @('.claude-plugin', 'skills') } }
+      small = [ordered]@{ source = [ordered]@{ source = 'github'; repo = 'a/small' } }
+    }
+    Write-TestJson $settingsFile $settings
+    $run = Invoke-Float $sb @('install')
+    $run.ExitCode | Should -Be 0 -Because $run.Text
+    Get-Content $sb.Log | Should -Contain 'plugin marketplace add a/big --sparse .claude-plugin skills'
+    Get-Content $sb.Log | Should -Contain 'plugin marketplace add a/small'
+  }
+}
+
 Describe 'setup with no plugins listed' {
   It 'passes over the plugins step, going forward and back' {
     $sb = New-FloatSandbox (Join-Path $TestDrive 'noplugins')
@@ -1175,6 +1196,9 @@ Describe "Claude's commands" {
     }
     $plugins = @((Read-TestJson (Join-Path $RepoRoot 'manifest/settings.json'))['enabledPlugins'].Keys)
     foreach ($command in $listed) { $plugins | Should -Contain $command['plugin'] }
+    @($listed | ForEach-Object { $_['name'] }) | Should -Contain 'secrets'
+    $spanish = (Read-TestJson (Join-Path $RepoRoot 'locales/es.json'))['strings']
+    @($listed | Where-Object { -not $spanish.Contains($_['text']) } | ForEach-Object { $_['name'] }) | Should -BeNullOrEmpty
   }
 }
 
@@ -1692,6 +1716,53 @@ Describe 'the skills record: installing, removing by name, and a move that fails
       Get-Recorded | Should -Contain $name
     }
     Join-Path $sb.Home 'skills/demo/SKILL.md' | Should -Exist
+  }
+}
+
+Describe 'plugins turned off in Claude Code' {
+  BeforeAll {
+    # Three the manifest turns on: one the person turned off, one left on, and one turned off
+    # in the settings but not installed. mine@x is the person's own.
+    function New-OffSandbox([string] $Name) {
+      $sb = New-FloatSandbox (Join-Path $TestDrive "off-$Name")
+      $file = Join-Path $sb.Repo 'manifest/settings.json'
+      $settings = Read-TestJson $file
+      $settings['enabledPlugins'] = [ordered]@{ 'off@m' = $true; 'on@m' = $true; 'gone@m' = $true }
+      Write-TestJson $file $settings
+      Write-TestJson (Join-Path $sb.Home 'plugins/installed_plugins.json') ([ordered]@{ version = 2; plugins = [ordered]@{
+            'off@m' = @([ordered]@{ scope = 'user'; installPath = 'x' })
+            'on@m' = @([ordered]@{ scope = 'user'; installPath = 'x' })
+          } })
+      Write-TestJson (Join-Path $sb.Home 'settings.json') ([ordered]@{ enabledPlugins = [ordered]@{ 'off@m' = $false; 'on@m' = $true; 'gone@m' = $false; 'mine@x' = $false } })
+      return $sb
+    }
+  }
+
+  It 'stay off after an install, which says so, and are no difference for doctor' {
+    $sb = New-OffSandbox 'keep'
+    $run = Invoke-Float $sb @('install')
+    $run.ExitCode | Should -Be 0 -Because $run.Text
+    $run.Text | Should -Match 'left off, as you have it in Claude Code: off@m'
+    $on = (Read-TestJson (Join-Path $sb.Home 'settings.json'))['enabledPlugins']
+    $on['off@m'] | Should -BeFalse
+    $on['on@m'] | Should -BeTrue
+    $on['mine@x'] | Should -BeFalse
+    # Not installed: choosing it in float-ai installs it, turned on.
+    $on['gone@m'] | Should -BeTrue
+    Get-Content $sb.Log | Should -Contain 'plugin install gone@m'
+    Get-Content $sb.Log | Should -Not -Contain 'plugin install off@m'
+    (Invoke-Float $sb @('doctor', '-Offline')).Text | Should -Not -Match 'settings\.enabledPlugins differs'
+  }
+
+  It 'stay off in a project, in the file where they were turned off' {
+    $sb = New-OffSandbox 'project'
+    $project = Join-Path $sb.Root 'app'
+    Write-TestJson (Join-Path $project '.claude/settings.json') ([ordered]@{ enabledPlugins = [ordered]@{ 'off@m' = $false } })
+    $run = Invoke-Float $sb @('install', '-Project', $project)
+    $run.ExitCode | Should -Be 0 -Because $run.Text
+    $on = (Read-TestJson (Join-Path $project '.claude/settings.json'))['enabledPlugins']
+    $on['off@m'] | Should -BeFalse
+    $on['on@m'] | Should -BeTrue
   }
 }
 

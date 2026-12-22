@@ -57,6 +57,7 @@
   "enabledPlugins": {
     "frontend-design@anthropic-plugin-directory": true,
     "logo-design@logo-design-skill": true,
+    "hyperframes@hyperframes": true,
     "playwright@claude-plugins-official": true,
     "filetree@claude-code-filetree": true,
     "skins@hellosverre-mods": true,
@@ -81,6 +82,16 @@
       "source": {
         "source": "github",
         "repo": "kaankiziltug/logo-design-skill"
+      }
+    },
+    "hyperframes": {
+      "source": {
+        "source": "github",
+        "repo": "heygen-com/hyperframes",
+        "sparsePaths": [
+          ".claude-plugin",
+          "skills"
+        ]
       }
     },
     "claude-code-filetree": {

@@ -4,6 +4,7 @@
     { "plugin": "prompt-polish@float-ai", "name": "refine", "args": "<your draft>", "text": "Rewrites a rough prompt into a clearer one and puts it in the prompt box" },
     { "plugin": "skins@hellosverre-mods", "name": "skin", "args": "[name | list | help | off]", "text": "Changes how the conversation looks; on its own, it opens its settings" },
     { "plugin": "recording-mode@nateherk-mods", "name": "rec", "args": "[strict | off | config]", "text": "Before you record your screen: hides keys, personal details and business figures" },
+    { "plugin": "secret-box@ray-amjad-mods", "name": "secrets", "args": "ledger", "text": "Shows every time Claude used one of your keys: which one, with what and where it went" },
     { "plugin": "reflect-mod@claude-reflect-marketplace", "name": "reflect-queue", "text": "Lists the corrections of yours it found, ready to save to CLAUDE.md" },
     { "plugin": "reflect-mod@claude-reflect-marketplace", "name": "reflect-pause", "text": "Pauses or resumes looking for corrections in your prompts" },
     { "plugin": "replay-theater@claude-code-playground-mods", "name": "replay", "text": "Steps through the file edits of the last turn, one at a time" },
