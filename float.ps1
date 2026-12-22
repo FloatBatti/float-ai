@@ -3729,7 +3729,11 @@ function Show-List {
 # manifest/tools.json lists the programs the setup uses, how to read their version,
 # where their newest version is published and how to update them.
 
-function Get-Tools { return @((Read-Json (Join-Path $Root 'manifest/tools.json'))['tools']) }
+# One that only plugins need (plugins) is there while one of them is selected.
+function Get-Tools {
+  $listed = (Get-RepoSettings)['enabledPlugins']
+  return @((Read-Json (Join-Path $Root 'manifest/tools.json'))['tools'] | Where-Object { -not $_.Contains('plugins') -or @($_.plugins | Where-Object { Test-Chosen 'plugins' $_ ([bool] $listed[$_]) }).Count -gt 0 })
+}
 
 # -1, 0 or 1, comparing dotted version numbers part by part.
 function Compare-Version([string] $A, [string] $B) {
@@ -5397,6 +5401,9 @@ function Get-ClaudeCommands {
       if ($entry -isnot [System.Collections.IDictionary] -or -not $entry['installPath']) { continue }
       $plugin = $id.Split('@')[0]
       $names = @(Get-ChildItem -LiteralPath (Join-Path $entry['installPath'] 'skills') -Directory -ErrorAction SilentlyContinue | Where-Object { Test-Path -LiteralPath (Join-Path $_.FullName 'SKILL.md') } | Sort-Object Name | ForEach-Object { "/${plugin}:$($_.Name)" })
+      # A plugin that is one skill keeps it at its own root.
+      $alone = Join-Path $entry['installPath'] 'SKILL.md'
+      if ($names.Count -eq 0 -and (Test-Path -LiteralPath $alone)) { $names = @("/${plugin}:$((Get-FrontMatter $alone 'name') -replace '^$', $plugin)") }
       if ($names.Count -eq 0) { continue }
       # A plugin may bring dozens: one entry, which lists them.
       $text = try { [string] (Read-Json (Join-Path $entry['installPath'] '.claude-plugin/plugin.json'))['description'] } catch { '' }
@@ -5733,7 +5740,7 @@ function Get-MainOptions {
     New-Option 'setup' (T 'Set up') (T 'choose where, persona, components, plugins, skills and models, then install') '' $setUp
     New-Option 'models' (T 'Subagent models') (T 'a preset, or a model and effort per agent') '' $setUp
     New-Option 'upgrade' (T 'Update float-ai') (T 'get the latest float-ai and Gentle Shell, and reinstall with your choices') '' $keep (Get-UpdateBadge 'floatAi')
-    New-Option 'tools' (T 'Update tools') (T 'claude, codegraph, engram, gentle-pi, git, node: see versions and update them') '' $keep (Get-UpdateBadge 'tools')
+    New-Option 'tools' (T 'Update tools') (T 'claude, codegraph, engram, ffmpeg, gentle-pi, git, node: see versions and update them') '' $keep (Get-UpdateBadge 'tools')
     New-Option 'skills' (T 'Update skills') (T 'skills from their own repositories: see commits and update them') '' $keep (Get-UpdateBadge 'skills')
     New-Option 'doctor' (T 'Check') (T 'what differs from your choices') '' $keep
     New-Option 'list' (T 'List everything') (T 'what float-ai can install and what is installed') '' $keep

@@ -1,5 +1,5 @@
 {
-  "comment": "Programs the setup expects. version: the command that prints the installed version. latest: where the newest version is published (npm package or GitHub repository tags). update: the command that updates the program, per platform (windows, other); missing means it is updated by hand (updateHint). package: an npm package installed with -g and no command of its own, found in npm's global folder and optional: install and doctor say on their own what is missing without it.",
+  "comment": "Programs the setup expects. version: the command that prints the installed version. latest: where the newest version is published (npm package or GitHub repository tags). update: the command that updates the program, per platform (windows, other); missing means it is updated by hand (updateHint). package: an npm package installed with -g and no command of its own, found in npm's global folder and optional: install and doctor say on their own what is missing without it. plugins: only those need it, so it is left out when none of them is selected.",
   "tools": [
     {
       "name": "claude",
@@ -53,6 +53,15 @@
       "version": ["node", "--version"],
       "update": { "windows": ["winget", "upgrade", "--id", "OpenJS.NodeJS.LTS", "-e"] },
       "updateHint": "use your package manager or https://nodejs.org"
+    },
+    {
+      "name": "ffmpeg",
+      "plugins": ["watch-video@claude-watch-video", "hyperframes@hyperframes"],
+      "neededBy": "the watch-video and hyperframes plugins",
+      "install": "winget install Gyan.FFmpeg",
+      "version": ["ffmpeg", "-version"],
+      "update": { "windows": ["winget", "upgrade", "--id", "Gyan.FFmpeg", "-e"] },
+      "updateHint": "use your package manager (brew upgrade ffmpeg, apt upgrade ffmpeg)"
     }
   ]
 }

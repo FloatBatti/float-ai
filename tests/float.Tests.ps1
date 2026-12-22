@@ -31,6 +31,10 @@ Describe 'the manifest lists the Claude Code mods' {
     # brag's full mode hands its film to Hyperframes. Its repository is large: only the plugin's folders come down.
     $settings['enabledPlugins']['hyperframes@hyperframes'] | Should -BeTrue
     $settings['extraKnownMarketplaces']['hyperframes']['source']['sparsePaths'] | Should -Be @('.claude-plugin', 'skills')
+    # What the plugins that work on video need besides themselves.
+    $settings['enabledPlugins']['watch-video@claude-watch-video'] | Should -BeTrue
+    $ffmpeg = @((Read-TestJson (Join-Path $RepoRoot 'manifest/tools.json'))['tools'] | Where-Object { $_['name'] -eq 'ffmpeg' })[0]
+    foreach ($id in $ffmpeg['plugins']) { $plugins | Should -Contain $id }
     $clones = @((Read-TestJson (Join-Path $RepoRoot 'manifest/clones.json'))['clones'])
     @($clones | ForEach-Object { $_['dir'] }) | Should -Be @('claude-code-playground', 'ray-amjad-claude-code-mods')
     $clones[1]['marketplacePatch']['name'] | Should -Be 'ray-amjad-mods'
@@ -609,6 +613,27 @@ Describe 'the console: header, update stars, live install and its summary' {
     $upCache | Should -Not -Exist
   }
 
+  It 'asks for a program only plugins need while one of them is chosen' {
+    $toolsFile = Join-Path $sb.Repo 'manifest/tools.json'
+    $settingsFile = Join-Path $sb.Repo 'manifest/settings.json'
+    $choices = Join-Path $sb.Repo 'float.local.json'
+    $saved = @{}
+    foreach ($file in $toolsFile, $settingsFile, $choices) { $saved[$file] = if (Test-Path -LiteralPath $file) { [IO.File]::ReadAllText($file) } else { $null } }
+    $program = [ordered]@{ name = 'float-no-such-program'; plugins = @('video@market', 'other@market'); neededBy = 'tests'; install = 'get-it'; version = @('float-no-such-program', '--version') }
+    Write-TestJson $toolsFile ([ordered]@{ tools = @($program) })
+    $settings = Read-TestJson $settingsFile
+    $settings['enabledPlugins']['video@market'] = $true
+    Write-TestJson $settingsFile $settings
+    try {
+      (Invoke-Float $sb @('tools', '-Offline')).Text | Should -Match 'float-no-such-program +missing'
+      (Invoke-Float $sb @('doctor', '-Offline')).Text | Should -Match 'missing float-no-such-program, needed by tests\. Install: get-it'
+      Write-TestJson $choices ([ordered]@{ plugins = [ordered]@{ 'video@market' = $false } })
+      (Invoke-Float $sb @('tools', '-Offline')).Text | Should -Not -Match 'float-no-such-program'
+      (Invoke-Float $sb @('doctor', '-Offline')).Text | Should -Not -Match 'float-no-such-program'
+    }
+    finally { foreach ($file in $saved.Keys) { if ($null -eq $saved[$file]) { Remove-Item -LiteralPath $file -ErrorAction SilentlyContinue } else { [IO.File]::WriteAllText($file, $saved[$file]) } } }
+  }
+
   It 'forgets the saved check when a tool update stops with an error' {
     $toolsFile = Join-Path $sb.Repo 'manifest/tools.json'
     $saved = [IO.File]::ReadAllText($toolsFile)
@@ -1148,10 +1173,15 @@ Describe "Claude's commands" {
       Set-Content -LiteralPath (Join-Path $tool "skills/$name/SKILL.md") -Value "---`nname: $name`n---"
     }
     Write-TestJson (Join-Path $tool '.claude-plugin/plugin.json') ([ordered]@{ name = 'tool'; description = 'A plugin with skills' })
+    # A plugin that is one skill, at its own root.
+    $solo = Join-Path $sb.Root 'solo-plugin'
+    New-Item -ItemType Directory -Force -Path $solo | Out-Null
+    Set-Content -LiteralPath (Join-Path $solo 'SKILL.md') -Value "---`nname: solo`n---"
     Write-TestJson (Join-Path $sb.Home 'plugins/installed_plugins.json') ([ordered]@{ version = 2; plugins = [ordered]@{
           'inventory@float-ai' = @([ordered]@{ scope = 'user' })
           'filetree@claude-code-filetree' = @([ordered]@{ scope = 'user' })
           'tool@market' = @([ordered]@{ scope = 'user'; installPath = $tool })
+          'solo@market' = @([ordered]@{ scope = 'user'; installPath = $solo })
         } })
     Write-TestJson (Join-Path $sb.Home 'settings.json') ([ordered]@{ enabledPlugins = [ordered]@{ 'inventory@float-ai' = $true; 'filetree@claude-code-filetree' = $false; 'tool@market' = $true } })
     New-Item -ItemType Directory -Force -Path (Join-Path $sb.Home 'commands') | Out-Null
@@ -1171,6 +1201,7 @@ Describe "Claude's commands" {
     $run.Text | Should -Match '/hello \[name\]  Says hello'
     $run.Text | Should -Match '/typed  The typed skill'
     $run.Text | Should -Match '/tool:alpha'
+    $run.Text | Should -Match '/solo:solo'
     $run.Text | Should -Not -Match 'silent'
     # A mod that is not installed adds no command.
     $run.Text | Should -Not -Match '/skin'
