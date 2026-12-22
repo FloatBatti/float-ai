@@ -4,6 +4,8 @@
 
 # What asks for help instead of running a command.
 $HelpFlags = @('-h', '--help', '-help', '-?', '/?')
+# What writes here and has no preview: -DryRun is refused there, as it would be ignored.
+$NoPreview = @('setup', 'models', 'export', 'check-updates')
 
 # The options a command may take, in words; 'command -Option' when it means something else there.
 function Get-HelpOptions {
@@ -12,6 +14,8 @@ function Get-HelpOptions {
     '-Prune' = T 'also removes what float-ai installed and no longer includes, after a backup'
     '-SkipPlugins' = T 'leaves plugins and mods alone'
     '-Offline' = T 'does not look for newer versions'
+    'tools -Offline' = T 'without names: does not look for newer versions'
+    'skills -Offline' = T 'without names: does not look for newer versions'
     'upgrade -Offline' = T 'updates float-ai only, and leaves Gentle Shell as it is'
     '-Project <folder>' = T 'works on one project instead of the whole machine; a dot is this folder'
   }
@@ -32,10 +36,10 @@ function Get-HelpEntries {
     & $entry 'setup' $setUp (T 'chooses what to install, step by step, and installs it') @(
       & $example 'float-ai setup' (T 'the nine steps, for the whole machine')
       & $example 'float-ai setup -Project .' (T 'only for the project in this folder')
-    ) @('-DryRun', '-Project <folder>') -Menu (T 'Set up')
+    ) @('-Project <folder>') -More (T 'Its last step can show what would change before it installs.') -Menu (T 'Set up')
     & $entry 'models' $setUp (T "changes the subagents' models") @(
       & $example 'float-ai models' (T 'a preset, or a model and effort per agent')
-    ) @('-DryRun', '-Project <folder>') -Menu (T 'Subagent models')
+    ) @('-Project <folder>') -Menu (T 'Subagent models')
     & $entry 'install' $setUp (T 'installs what you chose, without the menu') @(
       & $example 'float-ai install -DryRun' (T 'see first what it would change')
       & $example 'float-ai install' (T 'install; what it replaces goes to the backups')
@@ -43,7 +47,7 @@ function Get-HelpEntries {
 
     & $entry 'upgrade' $keep (T 'updates float-ai and Gentle Shell, and reinstalls with your choices') @(
       & $example 'float-ai upgrade' (T 'the one to run from time to time')
-    ) @('-DryRun', '-Offline', '-Project <folder>') -Menu (T 'Update float-ai')
+    ) @('-DryRun', '-Prune', '-SkipPlugins', '-Offline', '-Project <folder>') -Menu (T 'Update float-ai')
     & $entry 'tools' $keep (T 'shows the programs float-ai uses, and updates the ones you name') @(
       & $example 'float-ai tools' (T 'the version of each one, and whether there is a newer one')
       & $example 'float-ai tools codegraph' (T 'updates that one')
@@ -68,14 +72,14 @@ function Get-HelpEntries {
       & $example 'float-ai replace gentle' (T "takes out what Gentle AI's own installer left")
       & $example 'float-ai replace all' (T 'takes out everything, your own skills, plugins, MCP servers, rules, hooks and permissions too')
       & $example 'float-ai replace skill:my-skill' (T 'takes out only that one; the names are those of the list')
-    ) @('-DryRun') (T '[gentle | all | names]') (T 'Each thing goes to the backups first, and float-ai is installed after. Your model, environment variables and other preferences stay. To keep some of yours, use the menu: press a to mark everything, and unmark those.') (T 'Replace what is here')
+    ) @('-DryRun', '-Prune', '-SkipPlugins') (T '[gentle | all | names]') (T 'Each thing goes to the backups first, and float-ai is installed after. Your model, environment variables and other preferences stay. To keep some of yours, use the menu: press a to mark everything, and unmark those.') (T 'Replace what is here')
     & $entry 'extras' $yours (T 'lists the plugins, MCP servers and skills float-ai does not manage, and removes the ones you name') @(
       & $example 'float-ai extras' (T 'lists them, and removes nothing')
       & $example 'float-ai extras skill:my-skill' (T 'removes that one, after a backup')
     ) @('-DryRun', '-Project <folder>') (T '[names]') (T "To see, update, turn off or uninstall float-ai's own ones too, use the menu.") (T 'Mods, plugins and skills')
     & $entry 'backups' $yours (T "lists float-ai's backups, with the .md files each one holds") @(
       & $example 'float-ai backups' (T 'the newest first, with full paths')
-    ) -Menu (T 'CLAUDE.md and backups')
+    ) @('-Project <folder>') -Menu (T 'CLAUDE.md and backups')
     & $entry 'optimize' $yours (T 'asks Claude to tighten your own rules in CLAUDE.md') @(
       & $example 'float-ai optimize' (T 'shows the changes, and writes them only if you answer y')
     ) @('-DryRun') -More (T "It uses your Claude account's usage. float-ai's own rules are never changed.") -Menu (T 'CLAUDE.md and backups')
@@ -85,7 +89,7 @@ function Get-HelpEntries {
     ) @('-DryRun') -Menu (T 'Add the float-ai command')
     & $entry 'check-updates' $other (T 'looks for updates and saves the answer, which the menu shows') @(
       & $example 'float-ai check-updates' (T 'the menu already runs it in the background')
-    ) @('-Offline')
+    )
     & $entry 'export' $other (T "takes this machine's changes back to the float-ai repository") @(
       & $example 'float-ai export' (T 'then review them with git diff')
     ) -Menu (T "Save this machine's changes")
@@ -124,11 +128,12 @@ function Get-ClosestCommand([string] $Typed) {
   return $best
 }
 
-# The option closest to $Typed, or '': the same letters (--dry-run is -DryRun), or one typo away.
-function Get-ClosestOption([string] $Typed) {
+# The option of $Command (any, without one) closest to $Typed, or '': the same letters (--dry-run is -DryRun), or one typo away.
+function Get-ClosestOption([string] $Typed, [string] $Command = '') {
+  $takes = @((Get-HelpEntries) | Where-Object { -not $Command -or $_.Name -eq $Command } | ForEach-Object Options | ForEach-Object { $_.Split(' ')[0].TrimStart('-') } | Select-Object -Unique)
   $bare = ($Typed -replace '-', '').ToLowerInvariant()
   foreach ($allowed in 0, 1) {
-    foreach ($name in 'DryRun', 'Prune', 'SkipPlugins', 'Offline', 'Project') {
+    foreach ($name in $takes) {
       if ((Get-EditDistance $bare $name.ToLowerInvariant()) -eq $allowed) { return "-$name" }
     }
   }
@@ -152,17 +157,21 @@ function Get-EditDistance([string] $A, [string] $B) {
 # Whether what was typed is for help: $null when a command (or the menu) should run. Else the
 # command to explain (Topic, '' for all of them), the one that does not exist (Unknown), or the
 # option that does not (Option): PowerShell hands over as a name what is no option of float.ps1.
-function Get-HelpRequest([string] $Command, [string[]] $Names) {
-  $words = @($Names | Where-Object { $_ -and $HelpFlags -notcontains $_ })
+# Or a $Preview (-DryRun) of a command that has none (NoPreview). api is for programs, and takes
+# a file: nothing of it is refused here.
+function Get-HelpRequest([string] $Command, [string[]] $Names, [bool] $Preview) {
+  $typed = @($Names | Where-Object { $_ -and $HelpFlags -notcontains $_ })
   $asked = @($Names | Where-Object { $HelpFlags -contains $_ }).Count -gt 0
-  $option = "$($words | Where-Object { $_ -match '^--?[a-z]' } | Select-Object -First 1)"
+  $option = if ($Command -ne 'api') { "$($typed | Where-Object { $_ -match '^--?[a-z]' } | Select-Object -First 1)" } else { '' }
+  $words = @($typed | Where-Object { $_ -notmatch '^-' })
+  $Preview = $Preview -and -not $asked -and $NoPreview -contains $Command
   $topic = if ($Command -eq 'help' -or $HelpFlags -contains $Command -or (-not $Command -and $asked)) { "$($words | Select-Object -First 1)" }
     elseif ($Command) { $Command }
     elseif ($option) { '' }
     else { return $null }
   $known = -not $topic -or $topic -eq 'help' -or (Get-HelpEntries).Name -contains $topic
-  if ($known -and $topic -eq $Command -and $topic -and $topic -ne 'help' -and -not $asked -and -not $option) { return $null }
-  return [pscustomobject]@{ Option = $(if ($known -and -not $asked) { $option } else { '' }); Topic = $(if ($known -and $topic -ne 'help') { $topic } else { '' }); Unknown = $(if ($known) { '' } else { $topic }) }
+  if ($known -and $topic -eq $Command -and $topic -and $topic -ne 'help' -and -not $asked -and -not $option -and -not $Preview) { return $null }
+  return [pscustomobject]@{ NoPreview = $Preview; Option = $(if ($known -and -not $asked) { $option } else { '' }); Topic = $(if ($known -and $topic -ne 'help') { $topic } else { '' }); Unknown = $(if ($known) { '' } else { $topic }) }
 }
 
 # A row of help: what to type, and what it does beside it, wrapping under itself.
@@ -181,12 +190,12 @@ function Show-Help($Request) {
     Say (T 'See every command with: float-ai help')
     return 1
   }
-  if ($Request.Option) {
-    $text = T '{0} is not an option of float-ai: nothing was run' @($Request.Option)
+  if ($Request.Option -or $Request.NoPreview) {
+    $text = if ($Request.Option) { T '{0} is not an option of float-ai: nothing was run' @($Request.Option) } else { T '{0} has no preview: it does not take -DryRun, and nothing was run' @($Request.Topic) }
     if ($script:Events) { Write-Event 'error' $text } else { Warn $text }
-    $closest = Get-ClosestOption $Request.Option
+    $closest = if ($Request.Option) { Get-ClosestOption $Request.Option $Request.Topic } else { '' }
     if ($closest) { Say (T 'Did you mean {0}?' @($closest)) }
-    Say (T 'See the options with: float-ai help {0}' @($(if ($Request.Topic) { $Request.Topic } else { 'install' })))
+    Say $(if ($Request.Topic) { T 'See how it is used with: float-ai help {0}' @($Request.Topic) } else { T 'See every command with: float-ai help' })
     return 1
   }
   $entries = Get-HelpEntries

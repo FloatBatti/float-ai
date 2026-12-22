@@ -8,7 +8,9 @@
            check, export or list.
   help     Lists every command with what it does. help <command> (or <command> --help) explains
            one, with its options and examples. A command that does not exist runs nothing, and
-           names the closest one; so does an option that does not exist. The texts are in lib/help.ps1.
+           names the closest one; so does an option that does not exist. -DryRun is refused
+           where there is no preview: setup, models, export and check-updates. The texts are in
+           lib/help.ps1.
   setup    Chooses what to install (persona, components, permissions, plugins, skills,
            models), saves the choices to float.local.json and installs them.
   models   Chooses the subagents' models: a preset, or a model and effort per agent.
@@ -184,7 +186,7 @@ foreach ($part in 'console', 'config', 'choices', 'settings', 'models', 'install
 # ------------------------------------------------------------------ main
 
 # Help, or a command that does not exist: explained below, and nothing runs.
-$HelpRequest = Get-HelpRequest $Command $Names
+$HelpRequest = Get-HelpRequest $Command $Names $DryRun
 try { if ($Project -and -not $HelpRequest) { Set-Scope $Project } }
 catch { if ($script:Events) { Write-Event 'error' $_.Exception.Message } else { Write-Host $_.Exception.Message -ForegroundColor Red }; exit 1 }
 

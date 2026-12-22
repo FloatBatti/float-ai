@@ -4826,6 +4826,7 @@ Describe 'help: every command, with what it does' {
     @{ typed = 'install -DryRum'; words = @('install', '-DryRum'); closest = '-DryRun' }
     @{ typed = 'replace all --preview'; words = @('replace', 'all', '--preview'); closest = '' }
     @{ typed = '--dry-run, with no command'; words = @('--dry-run'); closest = '-DryRun' }
+    @{ typed = 'help --version'; words = @('help', '--version'); closest = '' }
   ) {
     $before = Get-Installed
     $run = Invoke-Float $sb $words -Environment @{ FLOAT_KEYS = 'Escape' }
@@ -4833,6 +4834,26 @@ Describe 'help: every command, with what it does' {
     $run.Text | Should -Match "$($words[-1]) is not an option of float-ai"
     if ($closest) { $run.Text | Should -Match "Did you mean $closest\?" } else { $run.Text | Should -Not -Match 'Did you mean' }
     Get-Installed | Should -Be $before
+  }
+
+  It 'does not name an option the command does not take, and says -DryRun would be ignored: <_>' -ForEach 'setup', 'models', 'export', 'check-updates' {
+    $state = { @(Get-ChildItem -LiteralPath $sb.Repo -Recurse -File -Force | Get-FileHash | ForEach-Object { "$($_.Path) $($_.Hash)" }) }
+    $before = & $state
+    (Invoke-Float $sb @('help', $_)).Text | Should -Not -Match '-DryRun'
+    $typo = Invoke-Float $sb @($_, '--dry-run') -Environment @{ FLOAT_KEYS = 'Enter,Enter' }
+    $typo.ExitCode | Should -Be 1 -Because $typo.Text
+    $typo.Text | Should -Not -Match 'Did you mean'
+    $real = Invoke-Float $sb @($_, '-DryRun') -Environment @{ FLOAT_KEYS = 'Enter,Enter' }
+    $real.ExitCode | Should -Be 1 -Because $real.Text
+    $real.Text | Should -Match "$_ has no preview: it does not take -DryRun, and nothing was run"
+    & $state | Should -Be $before
+  }
+
+  It 'leaves alone what a program asks: a file whose name starts with a dash' {
+    Set-Content -LiteralPath (Join-Path $sb.Work '-c.json') -Value '{}'
+    $run = Invoke-Float $sb @('api', 'save', '-c.json')
+    $run.ExitCode | Should -Be 0 -Because $run.Text
+    $run.Text | Should -Match '"saved":\s*true'
   }
 
   It 'opens the same list from the menu, after the commands of Claude' {
