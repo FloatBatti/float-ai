@@ -30,14 +30,20 @@ function Get-WantedMode($Target) {
   return $Target.Wanted['permissions']['defaultMode']
 }
 
+# Whether the person chose $Key ('persona', 'permissions') in the menu, or with api save, since
+# the last install: that choice is applied over what Claude Code has. Install clears it.
+function Test-JustChosen([string] $Key) { return (Get-InstalledRecord 'chosen') -ccontains $Key }
+
 # float-ai's value for one setting ($Want), or yours ($Mine, $null when it is not set) when you
-# changed it since the last install. $Chosen: you chose $Want in the menu, so a new choice, or
-# the first install, applies it. Otherwise it is only a default: a value already here stays.
-function Select-Setting($Mine, $Want, $Last, [string] $Key, [bool] $Chosen) {
-  if ($null -eq $Mine -or (Same $Mine $Want)) { return $Want }
-  if (-not $Last.Contains($Key)) { if ($Chosen) { return $Want } else { return $Mine } }
-  if (Same $Mine $Last[$Key]) { return $Want }
-  if ($Chosen -and -not (Same $Want $Last[$Key])) { return $Want }
+# changed or removed it since the last install. $Now: it was just chosen in the menu, so it is
+# applied. $First: it also goes over a value the last install did not write.
+function Select-Setting($Mine, $Want, $Last, [string] $Key, [bool] $Now, [bool] $First) {
+  if ($Now -or (Same $Mine $Want)) { return $Want }
+  if ($Last.Contains($Key)) {
+    if (Same $Mine $Last[$Key]) { return $Want }
+    if (Same $Want $Last[$Key]) { return $Mine }
+  }
+  if ($First -or $null -eq $Mine) { return $Want }
   return $Mine
 }
 
@@ -72,43 +78,61 @@ function Get-HookMap($Hooks) {
   return $out
 }
 
-# Your hooks with float-ai's: each of its hooks is there once, as you left it if you changed it;
-# the ones it no longer wants go, Gentle AI's under an older path among them. The rest are yours.
+# Your hooks with float-ai's: each of its hooks is there once, as you left it if you changed it
+# or gave it another matcher; the ones it no longer wants go. The rest are yours. Gentle AI's
+# hooks name its program by a path that may change: one found under an older path gets the new one.
 function Merge-Hooks($Mine, $Wanted, $Repo, $Last) {
   $want = Get-HookMap $Wanted
   $repoHooks = Get-HookMap $Repo
   $lastHooks = Get-HookMap $Last
   $have = [System.Collections.Generic.HashSet[string]]::new([StringComparer]::Ordinal)
+  # Its hooks under a matcher of yours, by event and command.
+  $moved = [System.Collections.Generic.HashSet[string]]::new([StringComparer]::Ordinal)
   $out = [ordered]@{}
   $gentle = Get-GentleAiHooks
-  if ($gentle.Count -gt 0 -and $Mine -is [System.Collections.IDictionary]) { $Mine = Remove-GentleAiDuplicates $Mine $gentle }
-  if ($Mine -is [System.Collections.IDictionary]) {
-    foreach ($event in @($Mine.Keys)) {
-      $groups = [System.Collections.Generic.List[object]]::new()
-      foreach ($group in @($Mine[$event])) {
-        if ($group -isnot [System.Collections.IDictionary] -or -not $group.Contains('hooks')) { $groups.Add($group); continue }
-        $kept = @(foreach ($hook in @($group['hooks'] | Where-Object { $null -ne $_ })) {
-            $key = Get-HookKey $event $group $hook
-            if ($want.ContainsKey($key)) {
-              if (-not $have.Add($key)) { continue }
-              if ($lastHooks.ContainsKey($key) -and (Same $hook $lastHooks[$key])) { $want[$key] } else { $hook }
-              continue
-            }
-            if ($repoHooks.ContainsKey($key) -or $lastHooks.ContainsKey($key)) { continue }
-            if ($hook -is [System.Collections.IDictionary] -and (Test-GentleAiPathCommand ([string] $hook['command']))) { continue }
-            $hook
-          })
-        if ($kept.Count -eq 0) { continue }
-        $copy = Copy-Dict $group
-        $copy['hooks'] = [object[]] $kept
-        $groups.Add($copy)
-      }
-      if ($groups.Count -gt 0) { $out[$event] = $groups.ToArray() }
+  # The command each of Gentle AI's hooks wanted here runs now, by event and arguments.
+  $current = [System.Collections.Generic.Dictionary[string, string]]::new([StringComparer]::Ordinal)
+  foreach ($event in @($Wanted.Keys)) { foreach ($command in (Get-HookCommands ([ordered]@{ $event = $Wanted[$event] }))) { if (Test-GentleAiPathCommand $command) { $current["$event`n$(Get-HookArguments $command)"] = $command } } }
+  if ($Mine -isnot [System.Collections.IDictionary]) { $Mine = [ordered]@{} }
+  $byName = if ($gentle.Count -gt 0) { Remove-GentleAiDuplicates $Mine $gentle } else { $Mine }
+  foreach ($event in @($Mine.Keys)) {
+    if (@($Mine[$event] | Where-Object { $null -ne $_ }).Count -eq 0) { $out[$event] = $Mine[$event]; continue }
+    if (-not $byName.Contains($event)) { continue }
+    $groups = [System.Collections.Generic.List[object]]::new()
+    foreach ($group in @($byName[$event])) {
+      if ($group -isnot [System.Collections.IDictionary] -or @($group['hooks'] | Where-Object { $null -ne $_ }).Count -eq 0) { $groups.Add($group); continue }
+      $kept = @(foreach ($hook in @($group['hooks'] | Where-Object { $null -ne $_ })) {
+          $was = Get-HookKey $event $group $hook
+          $program = if ($hook -is [System.Collections.IDictionary]) { Get-GentleAiHookProgram ([string] $hook['command']) }
+          $now = ''
+          if ($program -and $current.TryGetValue("$event`n$(Get-HookArguments ([string] $hook['command']))", [ref] $now) -and $now -cne [string] $hook['command']) {
+            $hook = Copy-Dict $hook
+            $hook['command'] = $now
+          }
+          $key = Get-HookKey $event $group $hook
+          if ($want.ContainsKey($key)) {
+            if (-not $have.Add($key)) { continue }
+            $before = if ($lastHooks.ContainsKey($was)) { Copy-Dict $lastHooks[$was] }
+            if ($before -and $before.Contains('command') -and $hook.Contains('command')) { $before['command'] = $hook['command'] }
+            if ($before -and (Same $hook $before)) { $want[$key] } else { $hook }
+            continue
+          }
+          if ($repoHooks.ContainsKey($was) -or $lastHooks.ContainsKey($was)) { continue }
+          # An install from before the record: one of Gentle AI's that it no longer has.
+          if ($program -and $null -eq $Last -and -not $now -and (Test-GentleAiOwnProgram $program)) { continue }
+          if ($hook -is [System.Collections.IDictionary] -and $hook.Contains('command')) { [void] $moved.Add("$event`n$($hook['command'])") }
+          $hook
+        })
+      if ($kept.Count -eq 0) { continue }
+      $copy = Copy-Dict $group
+      $copy['hooks'] = [object[]] $kept
+      $groups.Add($copy)
     }
+    if ($groups.Count -gt 0) { $out[$event] = $groups.ToArray() }
   }
   foreach ($event in @($Wanted.Keys)) {
     foreach ($group in @($Wanted[$event])) {
-      $missing = @($group['hooks'] | Where-Object { $have.Add((Get-HookKey $event $group $_)) })
+      $missing = @($group['hooks'] | Where-Object { -not $moved.Contains("$event`n$($_['command'])") -and $have.Add((Get-HookKey $event $group $_)) })
       if ($missing.Count -eq 0) { continue }
       $copy = Copy-Dict $group
       $copy['hooks'] = [object[]] $missing
@@ -118,22 +142,41 @@ function Merge-Hooks($Mine, $Wanted, $Repo, $Last) {
   return $out
 }
 
+# Whether $Program is a gentle-ai float-ai's hooks run: install's copy, or one it recorded.
+function Test-GentleAiOwnProgram([string] $Program) {
+  $path = [IO.Path]::GetFullPath($Program)
+  $bin = [IO.Path]::GetFullPath((Join-Path $GlobalClaudeDir 'float-ai/bin'))
+  $comparison = if ($IsWindows) { [StringComparison]::OrdinalIgnoreCase } else { [StringComparison]::Ordinal }
+  if ([string]::Equals((Split-Path -Parent $path), $bin, $comparison)) { return $true }
+  foreach ($recorded in @(Get-GentleAiRecordedPrograms)) { if ([IO.Path]::IsPathRooted($recorded) -and [string]::Equals($path, [IO.Path]::GetFullPath($recorded), $comparison)) { return $true } }
+  return $false
+}
+
 # The settings $Machine with what float-ai wants in the file of $Target (Get-SettingsTargets),
 # keeping what is yours: what you added to the permissions and the hooks, a preference you
 # changed, and every key float-ai does not manage.
 function Merge-Settings($Machine, $Target) {
   $out = Copy-Dict $Machine
   $wanted = $Target.Wanted
-  $last = Get-SettingsRecord $Target.File
+  # A file with nothing in it starts over, whatever the last install wrote.
+  $last = if ($Machine.Count -eq 0) { [ordered]@{} } else { Get-SettingsRecord $Target.File }
   $repo = Expand-Tokens (Get-RepoSettings)
+  $choose = { param($Name, $Now, $First)
+    $value = Select-Setting $out[$Name] $wanted[$Name] $last $Name $Now $First
+    if ($null -eq $value) { $out.Remove($Name) } else { $out[$Name] = $value }
+  }
   foreach ($key in $Config.settings.replace) {
-    if ($wanted.Contains($key)) { $out[$key] = Select-Setting $out[$key] $wanted[$key] $last $key ($key -ne 'outputStyle' -or $script:Local.Contains('persona')) }
+    if ($wanted.Contains($key)) { & $choose $key ($key -eq 'outputStyle' -and (Test-JustChosen 'persona')) ($key -ne 'outputStyle' -or $script:Local.Contains('persona')) }
   }
   foreach ($key in $Config.settings.defaults) {
-    if ($wanted.Contains($key)) { $out[$key] = Select-Setting $out[$key] $wanted[$key] $last $key $false }
+    if ($wanted.Contains($key)) { & $choose $key $false $false }
+  }
+  # No persona: float-ai's own style goes, unless you set it yourself since.
+  if ($Target.OwnsMode -and -not $wanted.Contains('outputStyle') -and $out['outputStyle'] -cin @('Gentleman', 'Neutral')) {
+    if ((Test-JustChosen 'persona') -or $last.Count -eq 0 -or (Same $out['outputStyle'] $last['outputStyle'])) { $out.Remove('outputStyle') }
   }
   if ($wanted.Contains('hooks')) {
-    $out['hooks'] = Merge-Hooks $out['hooks'] $wanted['hooks'] $repo['hooks'] $last['hooks']
+    $out['hooks'] = Merge-Hooks $out['hooks'] $wanted['hooks'] $repo['hooks'] $(if ($last.Contains('hooks')) { $last['hooks'] })
   }
   if ($wanted.Contains('permissions') -and -not $Target.OnlyMode) {
     $rules = [ordered]@{ allow = @(Get-GentleRulesPermission) }
@@ -141,7 +184,10 @@ function Merge-Settings($Machine, $Target) {
   }
   if ($Target.OwnsMode) {
     $permissions = if ($out['permissions'] -is [System.Collections.IDictionary]) { Copy-Dict $out['permissions'] } else { [ordered]@{} }
-    $mode = Select-Setting $permissions['defaultMode'] (Get-WantedMode $Target) $last 'defaultMode' $script:Local.Contains('permissions')
+    $want = Get-WantedMode $Target
+    # Without a record of what the last install wrote, a mode found here only gives way to asking.
+    $first = $script:Local.Contains('permissions') -and $null -eq $want -and $permissions['defaultMode'] -cnotin @('plan', 'dontAsk')
+    $mode = Select-Setting $permissions['defaultMode'] $want $last 'defaultMode' (Test-JustChosen 'permissions') $first
     if ($null -eq $mode) { $permissions.Remove('defaultMode') } else { $permissions['defaultMode'] = $mode }
     if ($permissions.Count -gt 0) { $out['permissions'] = $permissions } else { $out.Remove('permissions') }
   }
@@ -170,7 +216,7 @@ function Get-KeptSettings($Merged, $Target) {
 function Export-Settings($Machine, $Repo) {
   $out = [ordered]@{}
   $drop = $Config.settings.dropOnExport
-  foreach ($key in @($Config.settings.replace) + @($Config.settings.defaults) + @($Config.settings.merge) + @($Config.settings.union)) {
+  foreach ($key in @($Config.settings.merge) + @($Config.settings.replace) + @($Config.settings.defaults) + @($Config.settings.union)) {
     $isUnion = $Config.settings.union -contains $key
     if (-not $Machine.Contains($key) -and -not ($isUnion -and $Repo.Contains($key))) { continue }
     $value = if ($Machine.Contains($key)) { $Machine[$key] } else { [ordered]@{} }

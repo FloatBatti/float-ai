@@ -110,7 +110,7 @@ function Invoke-Api {
       try {
         $text = if ($Names.Count -gt 1) { [IO.File]::ReadAllText($Names[1]) } else { [Console]::In.ReadToEnd() }
         $given = ConvertFrom-Json -InputObject $text -AsHashtable
-        Save-Choices (Resolve-ApiChoices $given)
+        Save-Choices (Resolve-ApiChoices $given) @('persona', 'permissions' | Where-Object { $given.Contains($_) })
         & $json ([ordered]@{ saved = $true; path = $LocalPath })
         return 0
       }

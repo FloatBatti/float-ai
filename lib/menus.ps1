@@ -881,21 +881,9 @@ function Get-CurrentChoices {
   }
 }
 
-# The install record $Installed without the output style and the permission mode it last wrote:
-# they were just chosen again, so the next install applies them over what Claude Code has.
-function Clear-ChosenSettings($Installed) {
-  if ($Installed -isnot [System.Collections.IDictionary] -or $Installed['settings'] -isnot [System.Collections.IDictionary]) { return $Installed }
-  $out = Copy-Dict $Installed
-  $files = [ordered]@{}
-  foreach ($file in @($Installed['settings'].Keys)) {
-    $files[$file] = Copy-Dict $Installed['settings'][$file]
-    foreach ($key in 'outputStyle', 'defaultMode') { $files[$file].Remove($key) }
-  }
-  $out['settings'] = $files
-  return $out
-}
-
-function Save-Choices($Choices) {
+# Saves $Choices. $Chosen names the ones the person just made among those Claude Code can change
+# too (persona, permissions): the next install applies them over what it finds there.
+function Save-Choices($Choices, [string[]] $Chosen = @('persona', 'permissions')) {
   $mcp = [ordered]@{}
   foreach ($name in @((Get-RepoMcp).Keys)) { $mcp[$name] = $Choices.components -contains "mcp:$name" }
   $plugins = [ordered]@{}
@@ -916,7 +904,12 @@ function Save-Choices($Choices) {
   # Skills updated on this machine stay at the commit chosen.
   if ($script:Local.Contains('skillRefs')) { $local['skillRefs'] = $script:Local['skillRefs'] }
   # What install recorded as its own, so it can still tell what the repository dropped.
-  if ($script:Local.Contains('installed')) { $local['installed'] = Clear-ChosenSettings $script:Local['installed'] }
+  if ($script:Local.Contains('installed')) { $local['installed'] = $script:Local['installed'] }
+  if ($Chosen.Count -gt 0) {
+    $installed = if ($local['installed'] -is [System.Collections.IDictionary]) { Copy-Dict $local['installed'] } else { [ordered]@{} }
+    $installed['chosen'] = [string[]] @(@(Get-InstalledRecord 'chosen') + $Chosen | Sort-Object -Unique -CaseSensitive)
+    $local['installed'] = $installed
+  }
   # The menu language lives in this file too, in global scope: keep it.
   if ($script:Local.Contains('language')) { $local.Insert(0, 'language', $script:Local['language']) }
   Write-Json $LocalPath $local

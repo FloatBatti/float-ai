@@ -69,7 +69,7 @@ function Test-All {
     }
     foreach ($key in @($Config.settings.replace) + @($Config.settings.defaults) + @($Config.settings.merge)) {
       if (-not $wanted.Contains($key) -or ($target.OnlyMode -and $key -eq 'permissions')) { continue }
-      if (-not $machine.Contains($key) -or -not (Same $machine[$key] $merged[$key])) { Drift-Note (T '{0} differs' @("$label.$key")) } else { Ok "$label.$key" }
+      if ($machine.Contains($key) -ne $merged.Contains($key) -or -not (Same $machine[$key] $merged[$key])) { Drift-Note (T '{0} differs' @("$label.$key")) } else { Ok "$label.$key" }
     }
     foreach ($key in $Config.settings.union) {
       if (-not $wanted.Contains($key)) { continue }
@@ -78,8 +78,11 @@ function Test-All {
       if ($bad.Count -gt 0) { Drift-Note (T '{0} differs: {1}' @("$label.$key", ($bad -join ', '))) } else { Ok "$label.$key" }
     }
     # A Gentle AI hook whose program is gone: install's copy deleted, or a folder Gentle Shell replaced.
+    # One an install would leave as it is, and that float-ai never wrote, is yours.
     if ($machine.Contains('hooks')) {
+      $stay = Get-GentleAiHookPrograms $merged['hooks']
       foreach ($program in (Get-GentleAiHookPrograms $machine['hooks'])) {
+        if ($stay -ccontains $program -and -not (Test-GentleAiOwnProgram $program)) { continue }
         if (-not (Test-Path -LiteralPath $program -PathType Leaf)) { Drift-Note (T "Gentle AI's hooks run {0}, which is not there (the next install fixes it)" @(Format-Home $program)) }
       }
     }

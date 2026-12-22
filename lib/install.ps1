@@ -93,6 +93,8 @@ function Install-Settings {
     Save-SettingsRecord $target
   }
   Save-GentleAiHookPrograms
+  # What was chosen in the menu is applied now: a change made in Claude Code from here on stays.
+  if (-not $DryRun -and (Test-InstalledRecord 'chosen')) { Write-InstalledRecord 'chosen' @() }
 }
 
 # The project's local files hold personal choices: make sure git ignores them, through the
