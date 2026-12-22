@@ -13,6 +13,11 @@
       "name": "prompt-polish",
       "source": "./prompt-polish",
       "description": "Rewrite a rough prompt into a clear, structured one before you send it"
+    },
+    {
+      "name": "delegate",
+      "source": "./delegate",
+      "description": "Write the order for another agent with what this conversation knows, to check and copy"
     }
   ]
 }

@@ -1,0 +1,7 @@
+{
+  "name": "delegate",
+  "version": "0.1.0",
+  "description": "A pane that writes the order for another agent (Codex, Copilot, any other) with what this conversation already knows, for you to check and copy.",
+  "types": "./types/index.d.ts",
+  "license": "MIT"
+}

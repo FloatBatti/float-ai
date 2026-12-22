@@ -17,6 +17,7 @@ Son archivos de texto y un script de PowerShell, solo para Claude Code. Con Gent
 - **Tus skills, plugins y mods, reproducibles.** Las skills escritas aquí se guardan en el repositorio. Las skills de terceros se instalan desde sus propios repositorios en un commit fijo, así que solo cambian cuando las actualizas. Los plugins y los marketplaces figuran en un manifiesto.
 - **`/inventory`**, un mod que lista todos tus mods, plugins y skills, explica cualquiera de ellos con Haiku, muestra versiones, y busca y aplica actualizaciones de skills.
 - **prompt-polish**, un mod con un botón **✦ Refine prompt** sobre el cuadro del prompt (y `/refine`) que reescribe un borrador en un prompt claro y estructurado antes de enviarlo, con opción de deshacer (**Undo**).
+- **delegate**, un mod con un botón **⇢ Delegate…** sobre el cuadro del prompt (y `/delegate`) que escribe el pedido para otro agente (Codex, Copilot o cualquier otro) con lo que la conversación ya sabe. Tú lo corriges y lo copias; no ejecuta nada.
 - **`/watch-video`**, un plugin con el que Claude mira un video (un archivo, un enlace o un adjunto de Jira) y responde sobre él. Necesita ffmpeg, que `doctor` revisa, y Python 3.10 o posterior con `faster-whisper` (y `yt-dlp` para los enlaces), que pide el propio plugin.
 - **Copias de seguridad y simulación.** Nada se sobrescribe sin hacer antes una copia, y cada cambio se puede previsualizar. float-ai conserva sus 10 copias más recientes y la primera, la de su primera ejecución: los archivos que esa ejecución cambió, tal como estaban antes.
 
@@ -149,7 +150,7 @@ El menú muestra sus opciones y, al lado, qué hace la que está marcada, en ven
 | `manifest/clones.json` | Marketplaces que se mantienen como clones locales de git |
 | `manifest/tools.json` | Los programas que la configuración espera: cómo leer su versión, dónde se publica la más nueva y cómo actualizarlos |
 | `install.ps1`, `install.sh`, `install.cmd` | Los instaladores de un solo paso |
-| `mods/` | Un marketplace de plugins con los mods hechos aquí: `inventory` y `prompt-polish` |
+| `mods/` | Un marketplace de plugins con los mods hechos aquí: `inventory`, `prompt-polish` y `delegate` |
 | `locales/` | Traducciones del menú: `es.json` asocia cada texto en inglés con su versión en español |
 | `tests/` | Los tests de Pester para `float.ps1`, `run.ps1`, que los ejecuta a la vez, y `Compare-Output.ps1` |
 | `float.json` | Qué archivos y ajustes maneja float-ai, y las descripciones que muestra el menú |

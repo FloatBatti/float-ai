@@ -17,6 +17,7 @@ It is plain files and one PowerShell script, for Claude Code only. With Gentle S
 - **Your skills, plugins and mods, reproducible.** Skills written here are kept in the repository. Third-party skills install from their own repositories at a pinned commit, so they only change when you update them. Plugins and marketplaces are listed in a manifest.
 - **`/inventory`**, a mod that lists every mod, plugin and skill you have, explains any of them with Haiku, shows versions, and checks for and applies skill updates.
 - **prompt-polish**, a mod with a **✦ Refine prompt** button above the prompt box (and `/refine`) that rewrites a rough draft into a clear, structured prompt before you send it, with Undo.
+- **delegate**, a mod with a **⇢ Delegate…** button above the prompt box (and `/delegate`) that writes the order for another agent (Codex, Copilot or any other) with what the conversation already knows. You correct it and copy it; it runs nothing.
 - **`/watch-video`**, a plugin that lets Claude watch a video (a file, a link or a Jira attachment) and answer about it. It needs ffmpeg, which `doctor` checks, and Python 3.10 or later with `faster-whisper` (plus `yt-dlp` for links), which the plugin itself asks for.
 - **Backups and a dry run.** Nothing is overwritten without a copy first, and every change can be previewed. float-ai keeps its 10 newest backups and the first one, from its first run: the files that run changed, as they were before.
 
@@ -150,7 +151,7 @@ The menu shows its options and, beside them, what the focused one does, in windo
 | `manifest/clones.json` | Marketplaces kept as local git clones |
 | `manifest/tools.json` | Programs the setup expects: how to read their version, where the newest one is published and how to update them |
 | `install.ps1`, `install.sh`, `install.cmd` | The one-step installers |
-| `mods/` | A plugin marketplace with the mods made here: `inventory` and `prompt-polish` |
+| `mods/` | A plugin marketplace with the mods made here: `inventory`, `prompt-polish` and `delegate` |
 | `locales/` | Menu translations: `es.json` maps each English text to Spanish |
 | `tests/` | The Pester tests for `float.ps1`, `run.ps1`, which runs them side by side, and `Compare-Output.ps1` |
 | `float.json` | Which files and settings float-ai manages, and the descriptions the menu shows |

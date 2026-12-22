@@ -2,6 +2,7 @@
   "commands": [
     { "plugin": "inventory@float-ai", "name": "inventory", "text": "Opens a panel with your mods, plugins and skills, and asks Haiku to explain one" },
     { "plugin": "prompt-polish@float-ai", "name": "refine", "args": "<your draft>", "text": "Rewrites a rough prompt into a clearer one and puts it in the prompt box" },
+    { "plugin": "delegate@float-ai", "name": "delegate", "args": "[the task]", "text": "Writes the order for another agent (Codex, Copilot...) with what the conversation already knows, for you to check and copy" },
     { "plugin": "skins@hellosverre-mods", "name": "skin", "args": "[name | list | help | off]", "text": "Changes how the conversation looks; on its own, it opens its settings" },
     { "plugin": "recording-mode@nateherk-mods", "name": "rec", "args": "[strict | off | config]", "text": "Before you record your screen: hides keys, personal details and business figures" },
     { "plugin": "secret-box@ray-amjad-mods", "name": "secrets", "args": "ledger", "text": "Shows every time Claude used one of your keys: which one, with what and where it went" },

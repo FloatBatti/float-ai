@@ -15,7 +15,7 @@ Describe 'the manifest lists the Claude Code mods' {
     $settings = Read-TestJson (Join-Path $RepoRoot 'manifest/settings.json')
     $mods = 'filetree@claude-code-filetree', 'skins@hellosverre-mods', 'reflect-mod@claude-reflect-marketplace', 'next-steps@claude-community',
       'recording-mode@nateherk-mods', 'flightdeck@claude-flightdeck', 'blast-radius@claude-code-playground-mods', 'replay-theater@claude-code-playground-mods',
-      'secret-box@ray-amjad-mods', 'inventory@float-ai', 'prompt-polish@float-ai'
+      'secret-box@ray-amjad-mods', 'inventory@float-ai', 'prompt-polish@float-ai', 'delegate@float-ai'
     foreach ($id in $mods) { $settings['enabledPlugins'][$id] | Should -BeTrue -Because $id }
     # The unreal-engine plugin stays out.
     @($settings['enabledPlugins'].Keys) | Should -Not -Contain 'unreal-engine-skills-for-claude-code@claude-plugins-official'
@@ -41,8 +41,8 @@ Describe 'the manifest lists the Claude Code mods' {
     # The mods made here form a marketplace named float-ai, with one folder per plugin.
     $marketplace = Read-TestJson (Join-Path $RepoRoot 'mods/.claude-plugin/marketplace.json')
     $marketplace['name'] | Should -Be 'float-ai'
-    @($marketplace['plugins'] | ForEach-Object { $_['name'] } | Sort-Object) | Should -Be @('inventory', 'prompt-polish')
-    foreach ($name in 'inventory', 'prompt-polish') {
+    @($marketplace['plugins'] | ForEach-Object { $_['name'] } | Sort-Object) | Should -Be @('delegate', 'inventory', 'prompt-polish')
+    foreach ($name in 'inventory', 'prompt-polish', 'delegate') {
       (Read-TestJson (Join-Path $RepoRoot "mods/$name/.claude-plugin/plugin.json"))['name'] | Should -Be $name
     }
   }
@@ -1228,7 +1228,7 @@ Describe "Claude's commands" {
 
   It "names every command float-ai's own mods register, and only mods it lists" {
     $listed = (Read-TestJson (Join-Path $RepoRoot 'manifest/commands.json'))['commands']
-    foreach ($mod in 'inventory', 'prompt-polish') {
+    foreach ($mod in 'inventory', 'prompt-polish', 'delegate') {
       $code = Get-Content -Raw -LiteralPath (Join-Path $RepoRoot "mods/$mod/hooks/register.tsx")
       $names = @([regex]::Matches($code, "command\.register\(\{\s*name: '([^']+)'") | ForEach-Object { $_.Groups[1].Value })
       $names.Count | Should -BeGreaterThan 0
