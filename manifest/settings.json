@@ -29,8 +29,7 @@
       "Read(**/secrets/*)",
       "Edit(**/secrets/*)"
     ],
-    "ask": [],
-    "defaultMode": "bypassPermissions"
+    "ask": []
   },
   "hooks": {
     "UserPromptSubmit": [
@@ -70,7 +69,8 @@
     "replay-theater@claude-code-playground-mods": true,
     "secret-box@ray-amjad-mods": true,
     "inventory@float-ai": true,
-    "prompt-polish@float-ai": true
+    "prompt-polish@float-ai": true,
+    "delegate@float-ai": true
   },
   "extraKnownMarketplaces": {
     "claude-plugins-official": {

@@ -17,6 +17,7 @@ Son archivos de texto y un script de PowerShell, solo para Claude Code. Con Gent
 - **Tus skills, plugins y mods, reproducibles.** Las skills escritas aquí se guardan en el repositorio. Las skills de terceros se instalan desde sus propios repositorios en un commit fijo, así que solo cambian cuando las actualizas. Los plugins y los marketplaces figuran en un manifiesto.
 - **`/inventory`**, un mod que lista todos tus mods, plugins y skills, explica cualquiera de ellos con Haiku, muestra versiones, y busca y aplica actualizaciones de skills.
 - **prompt-polish**, un mod con un botón **✦ Refine prompt** sobre el cuadro del prompt (y `/refine`) que reescribe un borrador en un prompt claro y estructurado antes de enviarlo, con opción de deshacer (**Undo**).
+- **delegate**, un mod con un botón **⇢ Delegate…** sobre el cuadro del prompt (y `/delegate`) que escribe el pedido para otro agente (Codex, Copilot o cualquier otro) con lo que la conversación ya sabe. Tú lo corriges y lo copias; no ejecuta nada.
 - **`/watch-video`**, un plugin con el que Claude mira un video (un archivo, un enlace o un adjunto de Jira) y responde sobre él. Necesita ffmpeg, que `doctor` revisa, y Python 3.10 o posterior con `faster-whisper` (y `yt-dlp` para los enlaces), que pide el propio plugin.
 - **Copias de seguridad y simulación.** Nada se sobrescribe sin hacer antes una copia, y cada cambio se puede previsualizar. float-ai conserva sus 10 copias más recientes y la primera, la de su primera ejecución: los archivos que esa ejecución cambió, tal como estaban antes.
 
@@ -90,7 +91,7 @@ Una configuración hecha cuando el kit se llamaba poly o batrix sigue funcionand
 2. **Persona:** Gentleman (mentor cálido, español rioplatense), Neutral (el mismo mentor, con voz neutra) o ninguna.
 3. **Respuestas:** concisas (sin preámbulo ni resúmenes), normales o detalladas.
 4. **Componentes:** el flujo de trabajo, los temas y cada servidor MCP (memoria Engram, CodeGraph, Context7...).
-5. **Permisos:** preguntar antes de usar herramientas, o usarlas sin preguntar.
+5. **Permisos:** preguntar antes de usar herramientas (lo predeterminado), o usarlas sin preguntar.
 6. **Plugins y mods** para instalar.
 7. **Skills** para instalar.
 8. **Modelos de los subagentes:** un preset (equilibrado, rendimiento, económico) o un modelo y un nivel de esfuerzo por agente. Cada pantalla explica qué hace el agente, para que sepas dónde conviene un modelo potente.
@@ -101,6 +102,8 @@ Tus elecciones se guardan en `float.local.json` (en un proyecto, en su `.claude/
 **Tus propias reglas en `CLAUDE.md` están a salvo.** float-ai guarda sus reglas entre `<!-- float:start -->` y `<!-- float:end -->` y solo reemplaza esa sección; escribe tus reglas fuera de ella. Si ya tenías un `CLAUDE.md`, la primera instalación pone la sección de float-ai arriba y deja tu texto debajo (además, una copia del archivo va a las copias de seguridad). `doctor` y `export` miran solo la sección de float-ai, así que tus reglas nunca llegan al repositorio.
 
 **Lo que apagaste en Claude Code sigue apagado.** `install` y las actualizaciones prenden solo los plugins y mods que instalan: uno que ya está y que apagaste queda como está, e install lo dice (`claude plugin enable <nombre>` lo vuelve a prender). Para apagar un mod, un plugin o una skill sin desinstalarlos, abre **Mods, plugins y skills** en el menú y elige **Prender o apagar**: lo apagado sigue instalado y no ocupa contexto. Una skill apagada es una entrada en `skillOverrides`, un ajuste del propio Claude Code (en un proyecto, en su `.claude/settings.local.json`, así que es solo para ti).
+
+**Dos cosas que vienen de los mods y de Gentle AI.** `skins` y `next-steps` usan la tecla `0`: `/skin compact off` quita el botón de `skins` que la usa. Y Gentle AI guarda un índice de tus skills en una carpeta `.atl/` en cada proyecto: una línea `.atl/` en `~/.config/git/ignore` hace que git no la muestre en ninguno.
 
 Una configuración de proyecto deja fuera lo que Claude Code lee solo de tu carpeta de usuario (temas y opciones de plugins) y las preferencias personales, como tu modelo predeterminado. Su `.claude/settings.json` está pensado para incluirse en el repositorio, así que contiene solo lo que es seguro compartir (permisos sin el modo de permisos, hooks, y plugins de marketplaces de GitHub o git). Tu estilo de salida, tu modo de permisos y los plugins de marketplaces en carpetas locales van a `.claude/settings.local.json`, que Claude Code deja fuera de git (float-ai también agrega ese archivo y `.claude/float.local.json` al `.git/info/exclude` del repositorio cuando todavía no se ignoran; tu `.gitignore` nunca se edita). En `settings.local.json` float-ai solo maneja `permissions.defaultMode`: tus propias entradas de allow y deny se mantienen. Tu carpeta personal nunca se trata como un proyecto: abre float-ai dentro de la carpeta de un proyecto para configurarlo.
 
@@ -147,7 +150,7 @@ El menú muestra sus opciones y, al lado, qué hace la que está marcada, en ven
 | `manifest/clones.json` | Marketplaces que se mantienen como clones locales de git |
 | `manifest/tools.json` | Los programas que la configuración espera: cómo leer su versión, dónde se publica la más nueva y cómo actualizarlos |
 | `install.ps1`, `install.sh`, `install.cmd` | Los instaladores de un solo paso |
-| `mods/` | Un marketplace de plugins con los mods hechos aquí: `inventory` y `prompt-polish` |
+| `mods/` | Un marketplace de plugins con los mods hechos aquí: `inventory`, `prompt-polish` y `delegate` |
 | `locales/` | Traducciones del menú: `es.json` asocia cada texto en inglés con su versión en español |
 | `tests/` | Los tests de Pester para `float.ps1`, `run.ps1`, que los ejecuta a la vez, y `Compare-Output.ps1` |
 | `float.json` | Qué archivos y ajustes maneja float-ai, y las descripciones que muestra el menú |
