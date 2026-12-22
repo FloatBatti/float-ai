@@ -28,6 +28,7 @@ function Install-Files([string] $Only = '') {
     $parts = $relative.Split('/')
     if ($parts[0] -eq 'skills' -and $parts.Count -ge 3 -and $parts[1] -ne '_shared' -and $recorded.Add($parts[1])) { Add-InstalledRecord 'skills' $parts[1] }
   }
+  if ($repoFiles -contains 'CLAUDE.md') { Show-GentleTwice }
   $onMachine = Get-MachineFiles
   foreach ($relative in @($onMachine | Where-Object { $_.StartsWith($Only) })) {
     if ($repoFiles -contains $relative) { continue }
@@ -74,6 +75,7 @@ function Install-Settings {
   # Before the hooks that call it.
   Install-GentleAiCopy
   Install-GentleAiCommand
+  Update-GentleAiRecord
   foreach ($target in (Get-SettingsTargets)) {
     $path = Join-Path $ClaudeDir $target.File
     $machine = Read-Json $path

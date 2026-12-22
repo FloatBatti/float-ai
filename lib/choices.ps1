@@ -274,7 +274,19 @@ function Test-ClaudeMdBroken {
 function Remove-GentleAiRules([string] $Content) {
   $heading = [regex]::Match($Content, '(?mi)^# (float-ai|polymate|batrix-ai)[ \t]*\r?$')
   if ($heading.Success) { return $Content.Substring($heading.Index) }
-  return ([regex]::Replace($Content, '(?s)<!-- gentle-ai:([\w-]+) -->.*?<!-- /gentle-ai:\1 -->\s*', '')).TrimStart()
+  return (Remove-GentleAiSections $Content).TrimStart()
+}
+
+# One of the sections Gentle AI's installer marks in a CLAUDE.md, from the last opening mark
+# before the closing one, with the blank lines after it.
+$GentleSection = '(?s)<!-- gentle-ai:([\w-]+) -->(?:(?!<!-- gentle-ai:\1 -->).)*?<!-- /gentle-ai:\1 -->(?:[ \t]*(?:\r?\n|\z))*'
+function Remove-GentleAiSections([string] $Text) { return [regex]::Replace($Text, $GentleSection, '') }
+
+# Says when CLAUDE.md also has, outside float-ai's section, the rules Gentle AI's own installer wrote.
+function Show-GentleTwice {
+  if ($script:ProjectDir -or $script:TakingRules) { return }
+  $rest = Get-ClaudeMdRest
+  if ($rest -and $rest.Section -and $rest.HasGentle) { Warn (T "CLAUDE.md also has the rules Gentle AI's own installer wrote, so Claude reads them twice: 'float-ai replace gentle' takes them out, after a backup") }
 }
 
 # The content of float-ai's section in $Text, as claude/CLAUDE.md holds it; $null without one.

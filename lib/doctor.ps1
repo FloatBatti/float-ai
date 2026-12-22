@@ -15,6 +15,7 @@ function Test-All {
   $repoFiles = Get-ManagedFiles $RepoClaude
   $machineFiles = Get-MachineFiles
   if ($repoFiles -contains 'CLAUDE.md' -and (Test-ClaudeMdBroken)) { Drift-Note $BrokenSection }
+  if ($repoFiles -contains 'CLAUDE.md') { Show-GentleTwice }
   foreach ($relative in $repoFiles) {
     $target = Join-Path $ClaudeDir $relative
     if (-not (Test-Path -LiteralPath $target)) { Drift-Note (T 'missing on this machine: {0}' @($relative)); continue }
@@ -90,6 +91,8 @@ function Test-All {
     if (-not $script:ProjectDir -and (Get-GentleAiOutput) -and -not (Get-Command 'gentle-ai' -CommandType Application, ExternalScript -ErrorAction SilentlyContinue)) {
       Warn (T "gentle-ai is not on your PATH, so Gentle AI's review cannot run: add {0} to it, or run float-ai install" @((Get-LinkTarget).Bin))
     }
+    try { $old = Get-GentleAiOldRecord; if ($old) { Drift-Note (T "Gentle AI's record {0} is from another version, so Gentle AI's review does not start (the next install brings it up to date)" @(Format-Home $old.File)) } }
+    catch { Drift-Note (T "could not read Gentle AI's record or bring it up to date, so its review may not start: {0}" @($_.Exception.Message)) }
     # Without install's copy, Gentle AI's hooks call the installer itself (Get-GentleAiOutput).
     if ((Get-GentleAiOutput) -and $script:GentleAiRun.Bin) {
       $copy = Get-GentleAiCopyPath $script:GentleAiRun.Bin

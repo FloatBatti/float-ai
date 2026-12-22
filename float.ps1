@@ -40,6 +40,14 @@
            float-ai does not manage. With names, removes those, with backups: extras
            higgsfield skill:my-skill. A removed one is dropped from float-ai's install record,
            so a later one of that name is yours and never pruned.
+  replace  Leaves float-ai in place of what else Claude Code has here: Gentle AI set up by its
+           own installer (its rules in CLAUDE.md, hooks, skills, agents), or what is yours.
+           Without names it lists it. replace gentle takes out what Gentle AI's installer left,
+           replace all everything (your own rules, hooks, permissions, plugins, MCP servers and
+           skills too), and names of the list only those: replace skill:my-skill. Each goes to
+           the backups (a plugin is uninstalled, its data kept), and then float-ai is installed.
+           Your model, environment variables and other preferences stay.
+           -DryRun shows it and changes nothing. Whole machine only.
   commands Lists what can be typed in Claude Code after a slash here: the mods' commands
            (manifest/commands.json), the skills and the plugins' skills. Changes nothing.
   optimize Asks Claude (claude -p, which uses your Claude account's usage) to say your own part of
@@ -93,6 +101,8 @@
   installer) and its hooks but the telemetry ones are installed too (whole machine only,
   not -Project). Those hooks call that gentle-ai by
   its full path, and settings.json's env gets DO_NOT_TRACK=1 and GENTLE_AI_NO_SELF_UPDATE=1.
+  A record of an earlier version in ~/.gentle-ai/state.json gets this one's, after a backup, as
+  Gentle AI's review does not start with it.
   The installer is stopped after 120 seconds; FLOAT_GENTLE_AI_TIMEOUT=<seconds> sets another
   limit.
 
@@ -114,7 +124,7 @@
 [CmdletBinding()]
 param(
   [Parameter(Position = 0)]
-  [ValidateSet('', 'setup', 'models', 'install', 'export', 'doctor', 'list', 'update', 'upgrade', 'link', 'tools', 'skills', 'extras', 'commands', 'backups', 'optimize', 'check-updates', 'api')]
+  [ValidateSet('', 'setup', 'models', 'install', 'export', 'doctor', 'list', 'update', 'upgrade', 'link', 'tools', 'skills', 'extras', 'replace', 'commands', 'backups', 'optimize', 'check-updates', 'api')]
   [string] $Command = '',
   # Show what install would change, and change nothing.
   [switch] $DryRun,
@@ -128,7 +138,7 @@ param(
   # Work on a project instead of the whole machine: its .claude folder and .mcp.json.
   # '.' is the current folder.
   [string] $Project,
-  # For extras: what to remove. For update and skills: the catalog skills to update (update: default all of them). For tools: the tools to update.
+  # For extras: what to remove. For replace: gentle, all, or names of its list. For update and skills: the catalog skills to update (update: default all of them). For tools: the tools to update.
   [Parameter(Position = 1, ValueFromRemainingArguments)]
   [string[]] $Names
 )
@@ -162,7 +172,7 @@ $script:Drift = 0
 # The rest of the script, by part, in lib/. All of it is read before anything runs, so an upgrade
 # that replaces these files does not change the run it started from. The order matters: a part may
 # use, as it loads, what an earlier one defines.
-foreach ($part in 'console', 'config', 'choices', 'settings', 'models', 'install', 'skills', 'gentle', 'extras', 'copilot', 'dropped', 'tools', 'doctor', 'menus', 'setup', 'commands', 'pieces', 'upgrade') {
+foreach ($part in 'console', 'config', 'choices', 'settings', 'models', 'install', 'skills', 'gentle', 'extras', 'copilot', 'dropped', 'tools', 'doctor', 'menus', 'setup', 'commands', 'pieces', 'replace', 'upgrade') {
   . (Join-Path $PSScriptRoot "lib/$part.ps1")
 }
 
@@ -205,6 +215,7 @@ try {
     'link' { exit (Install-Link) }
     'tools' { if ($Names) { exit ([int] ((Update-Tools $Names) -gt 0)) } else { Show-Tools } }
     'extras' { if ($Names) { exit ([int] ((Remove-Extras $Names) -gt 0)) } else { Show-Extras } }
+    'replace' { exit (Invoke-Replace $Names) }
     'skills' {
       if (-not $Names) { Show-Skills }
       else { exit ([int] ((Update-LocalSkills $Names) -gt 0)) }

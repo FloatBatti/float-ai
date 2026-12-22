@@ -113,6 +113,7 @@ function New-FloatSandbox([string] $Path, [string] $Ref, $SkillFrom) {
     Work = Join-Path $Path 'work'
     Shim = Join-Path $Path 'shim'
     Bin = Join-Path $Path 'bin'
+    GentleAiHome = Join-Path $Path 'gentle-ai-home'
     Log = Join-Path $Path 'claude.log'
     SkillRepo = Join-Path $Path 'skill-demo'
     # The gentle-pi package Invoke-Float names in FLOAT_GENTLE_PACKAGE.
@@ -263,6 +264,11 @@ Put 'settings.json' (@{
   }
 } | ConvertTo-Json -Depth 10)
 if ($env:FLOAT_TEST_GENTLE_AI_BAD_SETTINGS) { Put 'settings.json' '{ "hooks": ' }
+# Its record, with what stands for the files this version writes.
+if ($env:GENTLE_AI_HOME) {
+  New-Item -ItemType Directory -Force -Path $env:GENTLE_AI_HOME | Out-Null
+  [IO.File]::WriteAllText((Join-Path $env:GENTLE_AI_HOME 'state.json'), '{ "installed_agents": ["claude-code"], "managed_asset_digest": "sha256:new" }')
+}
 exit 0
 '@)
 }
@@ -280,6 +286,8 @@ function Set-SkillPin($Sandbox, [string] $Ref) {
 function Invoke-Float($Sandbox, [string[]] $Arguments = @(), [hashtable] $Environment = @{}, [string] $In, [switch] $PipedInput) {
   $values = [ordered]@{
     CLAUDE_CONFIG_DIR = $Sandbox.Home
+    # Gentle AI's own folder: the sandbox's, never this machine's ~/.gentle-ai.
+    GENTLE_AI_HOME = $Sandbox.GentleAiHome
     FLOAT_AI_BIN = $Sandbox.Bin
     FLOAT_LANG = 'en'
     FLOAT_TEST_CLAUDE_LOG = $Sandbox.Log
