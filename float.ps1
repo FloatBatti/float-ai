@@ -101,6 +101,8 @@
   installer) and its hooks but the telemetry ones are installed too (whole machine only,
   not -Project). Those hooks call that gentle-ai by
   its full path, and settings.json's env gets DO_NOT_TRACK=1 and GENTLE_AI_NO_SELF_UPDATE=1.
+  A record of an earlier version in ~/.gentle-ai/state.json gets this one's, after a backup, as
+  Gentle AI's review does not start with it.
   The installer is stopped after 120 seconds; FLOAT_GENTLE_AI_TIMEOUT=<seconds> sets another
   limit.
 

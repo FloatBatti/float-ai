@@ -1,6 +1,9 @@
 {
   "comment": "Spanish for the float-ai menus. Keys are the English text; a missing key shows the English.",
   "strings": {
+    "bring Gentle AI's record up to date, so its review starts: {0}": "poner al día el registro de Gentle AI, para que su revisión arranque: {0}",
+    "could not read Gentle AI's record or bring it up to date, so its review may not start: {0}": "no se pudo leer el registro de Gentle AI o ponerlo al día, así que su revisión puede no arrancar: {0}",
+    "Gentle AI's record {0} is from another version, so Gentle AI's review does not start (the next install brings it up to date)": "el registro de Gentle AI {0} es de otra versión, así que la revisión de Gentle AI no arranca (la próxima instalación lo pone al día)",
     "Gentle AI's rules in CLAUDE.md: float-ai already brings them, so Claude reads them twice": "las reglas de Gentle AI en CLAUDE.md: float-ai ya las trae, así que Claude las lee dos veces",
     "your own rules in CLAUDE.md": "tus propias reglas en CLAUDE.md",
     "hooks Gentle AI's installer wrote, its usage reports among them": "los hooks que escribió el instalador de Gentle AI, entre ellos los que informan su uso",

@@ -359,6 +359,38 @@ function Install-GentleAiCommand {
   catch { Warn (T 'could not write the gentle-ai command {0}: {1}' @((Format-Home $file), $_.Exception.Message)) }
 }
 
+# Gentle AI's record of what it set up on this machine (state.json in its own folder) when it
+# names another version than the one float-ai installs: File, State and Digest, this version's.
+# Its review then does not start and asks for 'gentle-ai sync', which would write its own files
+# beside float-ai's. $null when there is nothing to bring up to date: no record, one that names
+# no version, or a gentle-ai of the user's own that runs the review. Throws when it cannot be read.
+function Get-GentleAiOldRecord {
+  $stage = Get-GentleAiOutput
+  if ($script:ProjectDir -or -not $stage) { return $null }
+  $file = Join-Path $(if ($env:GENTLE_AI_HOME) { $env:GENTLE_AI_HOME } else { Join-Path $HomeDir '.gentle-ai' }) 'state.json'
+  if (-not (Test-Path -LiteralPath $file -PathType Leaf)) { return $null }
+  $called = Get-Command 'gentle-ai' -CommandType Application, ExternalScript -ErrorAction SilentlyContinue | Select-Object -First 1
+  if ($called -and -not (Test-SameProgram $called.Source $script:GentleAiRun.Bin)) { return $null }
+  $digest = [string] (Read-Json (Join-Path (Split-Path -Parent $stage) 'state/state.json'))['managed_asset_digest']
+  $state = Read-Json $file
+  if (-not $digest -or -not $state['managed_asset_digest'] -or $state['managed_asset_digest'] -ceq $digest) { return $null }
+  return [pscustomobject]@{ File = $file; State = $state; Digest = $digest }
+}
+
+# Brings that record up to date, after a backup: only the version, the rest is Gentle AI's.
+function Update-GentleAiRecord {
+  try {
+    $old = Get-GentleAiOldRecord
+    if (-not $old) { return }
+    Step (T "bring Gentle AI's record up to date, so its review starts: {0}" @(Format-Home $old.File))
+    if ($DryRun) { return }
+    Backup $old.File
+    $old.State['managed_asset_digest'] = $old.Digest
+    Write-Json $old.File $old.State
+  }
+  catch { Warn (T "could not read Gentle AI's record or bring it up to date, so its review may not start: {0}" @($_.Exception.Message)) }
+}
+
 # Install's copy of the gentle-ai that ran (Get-GentleAiCopyPath), written only when its size
 # or SHA-256 differ from the installer's, executable on Linux and macOS, and written whole: to a
 # temporary file beside it, then renamed over it, so a hook never runs half a copy. A copy that

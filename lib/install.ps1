@@ -75,6 +75,7 @@ function Install-Settings {
   # Before the hooks that call it.
   Install-GentleAiCopy
   Install-GentleAiCommand
+  Update-GentleAiRecord
   foreach ($target in (Get-SettingsTargets)) {
     $path = Join-Path $ClaudeDir $target.File
     $machine = Read-Json $path

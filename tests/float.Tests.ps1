@@ -4623,6 +4623,71 @@ exit 0
   }
 }
 
+Describe "Gentle AI's record of the version it set up here" {
+  BeforeAll {
+    # A machine where an earlier Gentle Shell left its record.
+    function New-RecordMachine([string] $Name, [string] $Digest = 'sha256:old') {
+      $sb = New-FloatSandbox (Join-Path $TestDrive "record-$Name")
+      $installer = Join-Path $sb.Root 'installer/gentle-ai.ps1'
+      New-GentleAiInstaller $installer
+      $file = Join-Path $sb.GentleAiHome 'state.json'
+      $state = [ordered]@{ installed_agents = @('pi') }
+      if ($Digest) { $state['managed_asset_digest'] = $Digest }
+      $state['persona'] = 'gentleman'
+      $state['last_update_check'] = '2026-12-07T20:56:29.786069-03:00'
+      Write-TestJson $file $state
+      return [pscustomobject]@{ Sb = $sb; File = $file; Installer = $installer; Vars = @{ FLOAT_GENTLE_AI = $installer } }
+    }
+  }
+
+  It 'is brought up to date by install, after a backup, and doctor says when it is behind' {
+    $m = New-RecordMachine 'old'
+    $before = (Get-FileHash -LiteralPath $m.File).Hash
+    $run = Invoke-Float $m.Sb @('install', '-SkipPlugins', '-DryRun') -Environment $m.Vars
+    $run.Text | Should -Match "bring Gentle AI's record up to date"
+    (Get-FileHash -LiteralPath $m.File).Hash | Should -Be $before
+    (Invoke-Float $m.Sb @('doctor', '-Offline') -Environment $m.Vars).Text | Should -Match "is from another version, so Gentle AI's review does not start"
+    $run = Invoke-Float $m.Sb @('install', '-SkipPlugins') -Environment $m.Vars
+    $run.ExitCode | Should -Be 0 -Because $run.Text
+    $state = Read-TestJson $m.File
+    $state['managed_asset_digest'] | Should -Be 'sha256:new'
+    # The rest is as it was.
+    @($state.Keys) | Should -Be @('installed_agents', 'managed_asset_digest', 'persona', 'last_update_check')
+    @($state['installed_agents']) | Should -Be @('pi')
+    Get-Content -Raw -LiteralPath $m.File | Should -Match '2026-12-07T20:56:29\.786069-03:00'
+    $saved = @(Get-ChildItem -LiteralPath (Join-Path $m.Sb.Home 'backups') -Recurse -File -Filter 'state.json')
+    $saved | Should -HaveCount 1
+    (Get-FileHash -LiteralPath $saved[0].FullName).Hash | Should -Be $before
+    (Invoke-Float $m.Sb @('doctor', '-Offline') -Environment $m.Vars).Text | Should -Not -Match 'is from another version'
+    (Invoke-Float $m.Sb @('install', '-SkipPlugins') -Environment $m.Vars).Text | Should -Not -Match "Gentle AI's record"
+  }
+
+  It 'is left alone when it is not there, names no version, or a gentle-ai of yours runs the review' {
+    $m = New-RecordMachine 'none'
+    Remove-Item -LiteralPath $m.File
+    (Invoke-Float $m.Sb @('install', '-SkipPlugins') -Environment $m.Vars).ExitCode | Should -Be 0
+    $m.File | Should -Not -Exist
+    Write-TestJson $m.File ([ordered]@{ installed_agents = @('pi') })
+    $before = (Get-FileHash -LiteralPath $m.File).Hash
+    (Invoke-Float $m.Sb @('install', '-SkipPlugins') -Environment $m.Vars).ExitCode | Should -Be 0
+    (Get-FileHash -LiteralPath $m.File).Hash | Should -Be $before
+    $m = New-RecordMachine 'own'
+    Set-Content -LiteralPath (Join-Path $m.Sb.Shim 'gentle-ai.ps1') -Value 'exit 0'
+    (Invoke-Float $m.Sb @('install', '-SkipPlugins') -Environment $m.Vars).ExitCode | Should -Be 0
+    (Read-TestJson $m.File)['managed_asset_digest'] | Should -Be 'sha256:old'
+  }
+
+  It 'does not stop install when it cannot be read' {
+    $m = New-RecordMachine 'broken'
+    Set-Content -LiteralPath $m.File -Value '{ "managed_asset_digest": '
+    $run = Invoke-Float $m.Sb @('install', '-SkipPlugins') -Environment $m.Vars
+    $run.ExitCode | Should -Be 0 -Because $run.Text
+    $run.Text | Should -Match "could not read Gentle AI's record"
+    Get-Content -Raw -LiteralPath $m.File | Should -Match '^\{ "managed_asset_digest": \s*$'
+    Join-Path $m.Sb.Home 'settings.json' | Should -Exist
+  }
+}
+
 Describe "the gentle-ai command Gentle AI's rules call by name" {
   BeforeAll {
     $sb = New-FloatSandbox (Join-Path $TestDrive 'gentle-command')
