@@ -1241,6 +1241,7 @@ function Get-WantedSettings {
 # is one file. A project splits in two: settings.json is committed and shared, so it gets
 # no personal or machine-specific value; settings.local.json (kept out of git by Claude
 # Code) gets the output style, the permission mode and marketplaces that point at a local folder.
+# OwnsMode: float-ai sets the permission mode there. OnlyMode: and no other permission.
 function Test-DirectoryMarket($Market) {
   return ($Market -is [System.Collections.IDictionary] -and $Market.Contains('source') -and $Market['source'].source -eq 'directory')
 }
@@ -1249,7 +1250,7 @@ function Get-SettingsTargets {
   $wanted = Get-WantedSettings
   # Paths on this machine: in a project, they go to settings.local.json.
   $gentleEnv = Get-ProfileEnv
-  if (-not $script:ProjectDir) { return , @(Set-PluginsLeftOff ([ordered]@{ File = 'settings.json'; Wanted = $wanted; Env = (Add-ModsLanguage $gentleEnv) })) }
+  if (-not $script:ProjectDir) { return , @(Set-PluginsLeftOff ([ordered]@{ File = 'settings.json'; Wanted = $wanted; OwnsMode = $true; OnlyMode = $false; Env = (Add-ModsLanguage $gentleEnv) })) }
   $shared = [ordered]@{}
   $local = [ordered]@{}
   if ($wanted.Contains('outputStyle')) { $local['outputStyle'] = $wanted['outputStyle'] }
@@ -1282,8 +1283,8 @@ function Get-SettingsTargets {
   if ($localPlugins.Count -gt 0) { $local['enabledPlugins'] = $localPlugins }
   if ($localMarkets.Count -gt 0) { $local['extraKnownMarketplaces'] = $localMarkets }
   return , @(
-    (Set-PluginsLeftOff ([ordered]@{ File = 'settings.json'; Wanted = $shared }))
-    (Set-PluginsLeftOff ([ordered]@{ File = 'settings.local.json'; Wanted = $local; OwnsMode = $true; Env = $gentleEnv }))
+    (Set-PluginsLeftOff ([ordered]@{ File = 'settings.json'; Wanted = $shared; OwnsMode = $false; OnlyMode = $false }))
+    (Set-PluginsLeftOff ([ordered]@{ File = 'settings.local.json'; Wanted = $local; OwnsMode = $true; OnlyMode = $true; Env = $gentleEnv }))
   )
 }
 
@@ -1358,18 +1359,6 @@ function Set-GentleEnv($Settings, $Env) {
   $vars = if ($out.Contains('env') -and $out['env'] -is [System.Collections.IDictionary]) { Copy-Dict $out['env'] } else { [ordered]@{} }
   foreach ($name in @($Env.Keys)) { if ($null -eq $Env[$name]) { $vars.Remove($name) } else { $vars[$name] = $Env[$name] } }
   if ($vars.Count -gt 0) { $out['env'] = $vars } else { $out.Remove('env') }
-  return $out
-}
-
-# For the local target, permissions belong to Claude Code too (allow/deny entries): float-ai
-# only owns permissions.defaultMode, set for bypass and removed otherwise.
-function Merge-LocalSettings($Machine, $Wanted) {
-  $rest = Copy-Dict $Wanted
-  $rest.Remove('permissions')
-  $out = Merge-Settings $Machine $rest
-  $permissions = if ($out.Contains('permissions') -and $out['permissions'] -is [System.Collections.IDictionary]) { Copy-Dict $out['permissions'] } else { [ordered]@{} }
-  if ($Wanted.Contains('permissions')) { $permissions['defaultMode'] = $Wanted['permissions']['defaultMode'] } else { $permissions.Remove('defaultMode') }
-  if ($permissions.Count -gt 0) { $out['permissions'] = $permissions } else { $out.Remove('permissions') }
   return $out
 }
 
@@ -1558,18 +1547,167 @@ function Invoke-Claude([string[]] $Arguments, [string] $Stdin) {
 
 function Get-RepoSettings { return Read-Json (Join-Path $Root 'manifest/settings.json') }
 
-function Merge-Settings($Machine, $Repo) {
+# What the last install wrote in the settings file $File for the keys a person may also change
+# (float.json: replace, defaults and merge), kept in float.local.json (installed.settings).
+# With it an install tells what you changed from what float-ai did; empty without one.
+function Get-SettingsRecord([string] $File) {
+  $record = Get-Choice 'installed' $null
+  if ($record -isnot [System.Collections.IDictionary] -or $record['settings'] -isnot [System.Collections.IDictionary]) { return [ordered]@{} }
+  $values = $record['settings'][$File]
+  if ($values -isnot [System.Collections.IDictionary]) { return [ordered]@{} }
+  return $values
+}
+
+function Save-SettingsRecord($Target) {
+  if ($DryRun) { return }
+  $values = [ordered]@{}
+  foreach ($key in @($Config.settings.replace) + @($Config.settings.defaults) + @($Config.settings.merge)) { if ($Target.Wanted.Contains($key)) { $values[$key] = $Target.Wanted[$key] } }
+  # The mode is kept even when it is Claude Code's own ($null): a mode found later is yours.
+  if ($Target.OwnsMode) { $values['defaultMode'] = Get-WantedMode $Target }
+  $record = Get-Choice 'installed' $null
+  $files = if ($record -is [System.Collections.IDictionary] -and $record['settings'] -is [System.Collections.IDictionary]) { Copy-Dict $record['settings'] } else { [ordered]@{} }
+  $files[$Target.File] = $values
+  Write-InstalledValue 'settings' $files
+}
+
+function Get-WantedMode($Target) {
+  if (-not $Target.Wanted.Contains('permissions')) { return $null }
+  return $Target.Wanted['permissions']['defaultMode']
+}
+
+# float-ai's value for one setting ($Want), or yours ($Mine, $null when it is not set) when you
+# changed it since the last install. $Chosen: you chose $Want in the menu, so a new choice, or
+# the first install, applies it. Otherwise it is only a default: a value already here stays.
+function Select-Setting($Mine, $Want, $Last, [string] $Key, [bool] $Chosen) {
+  if ($null -eq $Mine -or (Same $Mine $Want)) { return $Want }
+  if (-not $Last.Contains($Key)) { if ($Chosen) { return $Want } else { return $Mine } }
+  if (Same $Mine $Last[$Key]) { return $Want }
+  if ($Chosen -and -not (Same $Want $Last[$Key])) { return $Want }
+  return $Mine
+}
+
+# Your permissions with float-ai's: its rules are added to yours, and the ones it no longer wants
+# ($Known holds the repository's and the last install's) go. Any other key is yours.
+function Merge-Permissions($Mine, $Wanted, $Known) {
+  $out = if ($Mine -is [System.Collections.IDictionary]) { Copy-Dict $Mine } else { [ordered]@{} }
+  foreach ($list in 'allow', 'deny', 'ask') {
+    $want = @($Wanted[$list] | Where-Object { $null -ne $_ })
+    $stale = @($Known | ForEach-Object { if ($_ -is [System.Collections.IDictionary]) { $_[$list] } } | Where-Object { $null -ne $_ -and $want -cnotcontains $_ })
+    $kept = @($out[$list] | Where-Object { $null -ne $_ -and $stale -cnotcontains $_ })
+    if ($Wanted.Contains($list) -or $out.Contains($list)) { $out[$list] = [object[]] @($kept + @($want | Where-Object { $kept -cnotcontains $_ })) }
+  }
+  return $out
+}
+
+# The hooks of a settings value (event -> groups -> hooks), each under what makes it the same
+# hook: its event, its matcher and the command it runs (all of it, when it is not a command).
+function Get-HookKey([string] $Event, $Group, $Hook) {
+  $what = if ($Hook -is [System.Collections.IDictionary] -and $Hook.Contains('command')) { [string] $Hook['command'] } else { ConvertTo-JsonText (Sort-Keys $Hook) -Compress }
+  return "$Event`n$([string] $Group['matcher'])`n$what"
+}
+function Get-HookMap($Hooks) {
+  $out = [System.Collections.Generic.Dictionary[string, object]]::new([StringComparer]::Ordinal)
+  if ($Hooks -isnot [System.Collections.IDictionary]) { return $out }
+  foreach ($event in @($Hooks.Keys)) {
+    foreach ($group in @($Hooks[$event])) {
+      if ($group -isnot [System.Collections.IDictionary]) { continue }
+      foreach ($hook in @($group['hooks'] | Where-Object { $null -ne $_ })) { $out[(Get-HookKey $event $group $hook)] = $hook }
+    }
+  }
+  return $out
+}
+
+# Your hooks with float-ai's: each of its hooks is there once, as you left it if you changed it;
+# the ones it no longer wants go, Gentle AI's under an older path among them. The rest are yours.
+function Merge-Hooks($Mine, $Wanted, $Repo, $Last) {
+  $want = Get-HookMap $Wanted
+  $repoHooks = Get-HookMap $Repo
+  $lastHooks = Get-HookMap $Last
+  $have = [System.Collections.Generic.HashSet[string]]::new([StringComparer]::Ordinal)
+  $out = [ordered]@{}
+  $gentle = Get-GentleAiHooks
+  if ($gentle.Count -gt 0 -and $Mine -is [System.Collections.IDictionary]) { $Mine = Remove-GentleAiDuplicates $Mine $gentle }
+  if ($Mine -is [System.Collections.IDictionary]) {
+    foreach ($event in @($Mine.Keys)) {
+      $groups = [System.Collections.Generic.List[object]]::new()
+      foreach ($group in @($Mine[$event])) {
+        if ($group -isnot [System.Collections.IDictionary] -or -not $group.Contains('hooks')) { $groups.Add($group); continue }
+        $kept = @(foreach ($hook in @($group['hooks'] | Where-Object { $null -ne $_ })) {
+            $key = Get-HookKey $event $group $hook
+            if ($want.ContainsKey($key)) {
+              if (-not $have.Add($key)) { continue }
+              if ($lastHooks.ContainsKey($key) -and (Same $hook $lastHooks[$key])) { $want[$key] } else { $hook }
+              continue
+            }
+            if ($repoHooks.ContainsKey($key) -or $lastHooks.ContainsKey($key)) { continue }
+            if ($hook -is [System.Collections.IDictionary] -and (Test-GentleAiPathCommand ([string] $hook['command']))) { continue }
+            $hook
+          })
+        if ($kept.Count -eq 0) { continue }
+        $copy = Copy-Dict $group
+        $copy['hooks'] = [object[]] $kept
+        $groups.Add($copy)
+      }
+      if ($groups.Count -gt 0) { $out[$event] = $groups.ToArray() }
+    }
+  }
+  foreach ($event in @($Wanted.Keys)) {
+    foreach ($group in @($Wanted[$event])) {
+      $missing = @($group['hooks'] | Where-Object { $have.Add((Get-HookKey $event $group $_)) })
+      if ($missing.Count -eq 0) { continue }
+      $copy = Copy-Dict $group
+      $copy['hooks'] = [object[]] $missing
+      $out[$event] = [object[]] @(@($out[$event] | Where-Object { $null -ne $_ }) + $copy)
+    }
+  }
+  return $out
+}
+
+# The settings $Machine with what float-ai wants in the file of $Target (Get-SettingsTargets),
+# keeping what is yours: what you added to the permissions and the hooks, a preference you
+# changed, and every key float-ai does not manage.
+function Merge-Settings($Machine, $Target) {
   $out = Copy-Dict $Machine
+  $wanted = $Target.Wanted
+  $last = Get-SettingsRecord $Target.File
+  $repo = Expand-Tokens (Get-RepoSettings)
   foreach ($key in $Config.settings.replace) {
-    if ($Repo.Contains($key)) { $out[$key] = $Repo[$key] }
+    if ($wanted.Contains($key)) { $out[$key] = Select-Setting $out[$key] $wanted[$key] $last $key ($key -ne 'outputStyle' -or $script:Local.Contains('persona')) }
+  }
+  foreach ($key in $Config.settings.defaults) {
+    if ($wanted.Contains($key)) { $out[$key] = Select-Setting $out[$key] $wanted[$key] $last $key $false }
+  }
+  if ($wanted.Contains('hooks')) {
+    $out['hooks'] = Merge-Hooks $out['hooks'] $wanted['hooks'] $repo['hooks'] $last['hooks']
+  }
+  if ($wanted.Contains('permissions') -and -not $Target.OnlyMode) {
+    $rules = [ordered]@{ allow = @(Get-GentleRulesPermission) }
+    $out['permissions'] = Merge-Permissions $out['permissions'] $wanted['permissions'] @($repo['permissions'], $last['permissions'], $rules)
+  }
+  if ($Target.OwnsMode) {
+    $permissions = if ($out['permissions'] -is [System.Collections.IDictionary]) { Copy-Dict $out['permissions'] } else { [ordered]@{} }
+    $mode = Select-Setting $permissions['defaultMode'] (Get-WantedMode $Target) $last 'defaultMode' $script:Local.Contains('permissions')
+    if ($null -eq $mode) { $permissions.Remove('defaultMode') } else { $permissions['defaultMode'] = $mode }
+    if ($permissions.Count -gt 0) { $out['permissions'] = $permissions } else { $out.Remove('permissions') }
   }
   foreach ($key in $Config.settings.union) {
-    if (-not $Repo.Contains($key)) { continue }
+    if (-not $wanted.Contains($key)) { continue }
     $merged = if ($out.Contains($key) -and $out[$key] -is [System.Collections.IDictionary]) { Copy-Dict $out[$key] } else { [ordered]@{} }
-    foreach ($entry in @($Repo[$key].Keys)) { $merged[$entry] = $Repo[$key][$entry] }
+    foreach ($entry in @($wanted[$key].Keys)) { $merged[$entry] = $wanted[$key][$entry] }
     $out[$key] = $merged
   }
   return $out
+}
+
+# The preferences in $Merged (Merge-Settings) that stay as you set them, not as float-ai would.
+function Get-KeptSettings($Merged, $Target) {
+  return @(
+    foreach ($key in @($Config.settings.replace) + @($Config.settings.defaults)) { if ($Target.Wanted.Contains($key) -and -not (Same $Merged[$key] $Target.Wanted[$key])) { $key } }
+    if ($Target.OwnsMode) {
+      $mode = if ($Merged['permissions'] -is [System.Collections.IDictionary]) { $Merged['permissions']['defaultMode'] } else { $null }
+      if ($mode -ne (Get-WantedMode $Target)) { 'permissions.defaultMode' }
+    }
+  )
 }
 
 # The machine's values for the managed keys. For union keys, entries only the repo has
@@ -1577,7 +1715,7 @@ function Merge-Settings($Machine, $Repo) {
 function Export-Settings($Machine, $Repo) {
   $out = [ordered]@{}
   $drop = $Config.settings.dropOnExport
-  foreach ($key in @($Config.settings.replace) + @($Config.settings.union)) {
+  foreach ($key in @($Config.settings.replace) + @($Config.settings.defaults) + @($Config.settings.merge) + @($Config.settings.union)) {
     $isUnion = $Config.settings.union -contains $key
     if (-not $Machine.Contains($key) -and -not ($isUnion -and $Repo.Contains($key))) { continue }
     $value = if ($Machine.Contains($key)) { $Machine[$key] } else { [ordered]@{} }
@@ -1883,17 +2021,20 @@ function Install-Settings {
   foreach ($target in (Get-SettingsTargets)) {
     $path = Join-Path $ClaudeDir $target.File
     $machine = Read-Json $path
-    $merged = if ($target.Contains('OwnsMode')) { Merge-LocalSettings $machine $target.Wanted } else { Merge-Settings $machine $target.Wanted }
+    $merged = Merge-Settings $machine $target
+    $kept = @(Get-KeptSettings $merged $target)
     if ($target.Contains('Env')) {
       $merged = Set-GentleEnv $merged $target.Env
       if ($null -ne $target.Env -and (Test-Chosen 'components' 'workflow')) { foreach ($name in @($target.Env.Keys)) { if ($null -eq $target.Env[$name]) { Warn (T 'Gentle Shell has no {0} that Claude Code can use' @($GentleEnv[$name])) } } }
     }
     foreach ($id in $target.LeftOff) { Ok (T 'left off, as you have it in Claude Code: {0}' @($id)) }
-    if (Same $machine $merged) { Ok $target.File; continue }
+    if ($kept.Count -gt 0) { Ok (T 'left as you have it in Claude Code: {0}' @($kept -join ', ')) }
+    if (Same $machine $merged) { Ok $target.File; Save-SettingsRecord $target; continue }
     Step (T 'update {0}' @($target.File))
     if ($DryRun) { continue }
     Backup $path
     Write-Json $path $merged
+    Save-SettingsRecord $target
   }
   Save-GentleAiHookPrograms
 }
@@ -3507,12 +3648,12 @@ function Get-InstalledRecord([string] $Kind) {
 
 # Writes $Kind's record, read again from the file first, so a record another process wrote
 # (the install an upgrade starts) is kept.
-function Write-InstalledRecord([string] $Kind, [string[]] $Names) {
+function Write-InstalledRecord([string] $Kind, [string[]] $Names) { Write-InstalledValue $Kind ([string[]] @($Names | Sort-Object -Unique -CaseSensitive)) }
+function Write-InstalledValue([string] $Kind, $Value) {
   $local = Read-Local $LocalPath
   $record = if ($local.Contains('installed') -and $local['installed'] -is [System.Collections.IDictionary]) { Copy-Dict $local['installed'] } else { [ordered]@{} }
-  $value = [string[]] @($Names | Sort-Object -Unique -CaseSensitive)
-  if ($record.Contains($Kind) -and (Same $record[$Kind] $value)) { $script:Local = $local; return }
-  $record[$Kind] = $value
+  if ($record.Contains($Kind) -and (Same $record[$Kind] $Value)) { $script:Local = $local; return }
+  $record[$Kind] = $Value
   $local['installed'] = $record
   Write-Json $LocalPath $local
   $script:Local = Read-Local $LocalPath
@@ -3951,10 +4092,12 @@ function Test-All {
     $machine = Read-Json (Join-Path $ClaudeDir $target.File)
     $wanted = $target.Wanted
     $label = if ($script:ProjectDir) { $target.File -replace '\.json$', '' } else { 'settings' }
-    if ($target.Contains('OwnsMode')) {
-      $have = if ($machine.Contains('permissions') -and $machine['permissions'] -is [System.Collections.IDictionary] -and $machine['permissions'].Contains('defaultMode')) { $machine['permissions']['defaultMode'] } else { $null }
-      $want = if ($wanted.Contains('permissions')) { $wanted['permissions']['defaultMode'] } else { $null }
-      if ($have -ne $want) { Drift-Note (T '{0} differs' @("$label.permissions.defaultMode")) } elseif ($null -ne $want) { Ok "$label.permissions.defaultMode" }
+    # What an install would leave there, so what is yours is no difference.
+    $merged = Merge-Settings $machine $target
+    if ($target.OnlyMode) {
+      $mode = { param($Settings) if ($Settings['permissions'] -is [System.Collections.IDictionary]) { $Settings['permissions']['defaultMode'] } }
+      $want = & $mode $merged
+      if ((& $mode $machine) -ne $want) { Drift-Note (T '{0} differs' @("$label.permissions.defaultMode")) } elseif ($null -ne $want) { Ok "$label.permissions.defaultMode" }
     }
     # Gentle Shell's variables: with its package, as install sets them; without it (a run
     # from a terminal), each one set must still name a file that is there.
@@ -3977,10 +4120,9 @@ function Test-All {
         if ($value -ne $target.Env[$name]) { Drift-Note (T '{0} differs' @("$label.env.$name")) } else { Ok "$label.env.$name" }
       }
     }
-    foreach ($key in $Config.settings.replace) {
-      if (-not $wanted.Contains($key)) { continue }
-      if ($target.Contains('OwnsMode') -and $key -eq 'permissions') { continue }
-      if (-not $machine.Contains($key) -or -not (Same $machine[$key] $wanted[$key])) { Drift-Note (T '{0} differs' @("$label.$key")) } else { Ok "$label.$key" }
+    foreach ($key in @($Config.settings.replace) + @($Config.settings.defaults) + @($Config.settings.merge)) {
+      if (-not $wanted.Contains($key) -or ($target.OnlyMode -and $key -eq 'permissions')) { continue }
+      if (-not $machine.Contains($key) -or -not (Same $machine[$key] $merged[$key])) { Drift-Note (T '{0} differs' @("$label.$key")) } else { Ok "$label.$key" }
     }
     foreach ($key in $Config.settings.union) {
       if (-not $wanted.Contains($key)) { continue }
@@ -4943,6 +5085,20 @@ function Get-CurrentChoices {
   }
 }
 
+# The install record $Installed without the output style and the permission mode it last wrote:
+# they were just chosen again, so the next install applies them over what Claude Code has.
+function Clear-ChosenSettings($Installed) {
+  if ($Installed -isnot [System.Collections.IDictionary] -or $Installed['settings'] -isnot [System.Collections.IDictionary]) { return $Installed }
+  $out = Copy-Dict $Installed
+  $files = [ordered]@{}
+  foreach ($file in @($Installed['settings'].Keys)) {
+    $files[$file] = Copy-Dict $Installed['settings'][$file]
+    foreach ($key in 'outputStyle', 'defaultMode') { $files[$file].Remove($key) }
+  }
+  $out['settings'] = $files
+  return $out
+}
+
 function Save-Choices($Choices) {
   $mcp = [ordered]@{}
   foreach ($name in @((Get-RepoMcp).Keys)) { $mcp[$name] = $Choices.components -contains "mcp:$name" }
@@ -4964,7 +5120,7 @@ function Save-Choices($Choices) {
   # Skills updated on this machine stay at the commit chosen.
   if ($script:Local.Contains('skillRefs')) { $local['skillRefs'] = $script:Local['skillRefs'] }
   # What install recorded as its own, so it can still tell what the repository dropped.
-  if ($script:Local.Contains('installed')) { $local['installed'] = $script:Local['installed'] }
+  if ($script:Local.Contains('installed')) { $local['installed'] = Clear-ChosenSettings $script:Local['installed'] }
   # The menu language lives in this file too, in global scope: keep it.
   if ($script:Local.Contains('language')) { $local.Insert(0, 'language', $script:Local['language']) }
   Write-Json $LocalPath $local

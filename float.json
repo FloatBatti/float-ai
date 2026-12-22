@@ -18,12 +18,16 @@
   ],
   "settings": {
     "replace": [
-      "permissions",
-      "hooks",
-      "outputStyle",
+      "outputStyle"
+    ],
+    "defaults": [
       "autoUpdatesChannel",
       "agentPushNotifEnabled",
       "tui"
+    ],
+    "merge": [
+      "permissions",
+      "hooks"
     ],
     "union": [
       "enabledPlugins",
