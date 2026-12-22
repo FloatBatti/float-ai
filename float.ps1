@@ -1249,7 +1249,7 @@ function Get-SettingsTargets {
   $wanted = Get-WantedSettings
   # Paths on this machine: in a project, they go to settings.local.json.
   $gentleEnv = Get-ProfileEnv
-  if (-not $script:ProjectDir) { return , @([ordered]@{ File = 'settings.json'; Wanted = $wanted; Env = $gentleEnv }) }
+  if (-not $script:ProjectDir) { return , @(Set-PluginsLeftOff ([ordered]@{ File = 'settings.json'; Wanted = $wanted; Env = $gentleEnv })) }
   $shared = [ordered]@{}
   $local = [ordered]@{}
   if ($wanted.Contains('outputStyle')) { $local['outputStyle'] = $wanted['outputStyle'] }
@@ -1281,7 +1281,25 @@ function Get-SettingsTargets {
   $shared['extraKnownMarketplaces'] = $sharedMarkets
   if ($localPlugins.Count -gt 0) { $local['enabledPlugins'] = $localPlugins }
   if ($localMarkets.Count -gt 0) { $local['extraKnownMarketplaces'] = $localMarkets }
-  return , @([ordered]@{ File = 'settings.json'; Wanted = $shared }, [ordered]@{ File = 'settings.local.json'; Wanted = $local; OwnsMode = $true; Env = $gentleEnv })
+  return , @(
+    (Set-PluginsLeftOff ([ordered]@{ File = 'settings.json'; Wanted = $shared }))
+    (Set-PluginsLeftOff ([ordered]@{ File = 'settings.local.json'; Wanted = $local; OwnsMode = $true; Env = $gentleEnv }))
+  )
+}
+
+# $Target with each plugin that is installed, and that the person turned off in this same
+# settings file, wanted off: an install turns on only what it installs. LeftOff names them.
+function Set-PluginsLeftOff($Target) {
+  $Target['LeftOff'] = @()
+  $on = (Read-Json (Join-Path $ClaudeDir $Target.File))['enabledPlugins']
+  if (-not $Target.Wanted.Contains('enabledPlugins') -or $on -isnot [System.Collections.IDictionary]) { return $Target }
+  $plugins = Copy-Dict $Target.Wanted['enabledPlugins']
+  $Target['LeftOff'] = @($plugins.Keys | Where-Object { $plugins[$_] -and $on.Contains($_) -and $on[$_] -is [bool] -and -not $on[$_] -and (Test-PluginInstalled $_) })
+  if ($Target.LeftOff.Count -eq 0) { return $Target }
+  foreach ($id in $Target.LeftOff) { $plugins[$id] = $false }
+  $Target['Wanted'] = Copy-Dict $Target.Wanted
+  $Target.Wanted['enabledPlugins'] = $plugins
+  return $Target
 }
 
 # The variables Gentle Shell's agents need (manifest/gentle.json env), each set to its file
@@ -1849,6 +1867,7 @@ function Install-Settings {
       $merged = Set-GentleEnv $merged $target.Env
       if ($null -ne $target.Env -and (Test-Chosen 'components' 'workflow')) { foreach ($name in @($target.Env.Keys)) { if ($null -eq $target.Env[$name]) { Warn (T 'Gentle Shell has no {0} that Claude Code can use' @($GentleEnv[$name])) } } }
     }
+    foreach ($id in $target.LeftOff) { Ok (T 'left off, as you have it in Claude Code: {0}' @($id)) }
     if (Same $machine $merged) { Ok $target.File; continue }
     Step (T 'update {0}' @($target.File))
     if ($DryRun) { continue }

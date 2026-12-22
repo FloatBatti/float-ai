@@ -419,6 +419,7 @@
     "take {0}": "tomar {0}",
     "unknown model preset '{0}' in float.local.json; using '{1}'": "preset de modelos desconocido, '{0}', en float.local.json; se usa '{1}'",
     "unknown tool: {0}": "herramienta desconocida: {0}",
+    "left off, as you have it in Claude Code: {0}": "sigue apagado, como lo tienes en Claude Code: {0}",
     "update {0}": "actualizar {0}",
     "update {0}: {1} {2} {3}": "actualizar {0}: {1} {2} {3}",
     "would {0}": "vista previa: {0}",
