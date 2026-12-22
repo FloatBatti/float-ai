@@ -663,7 +663,7 @@ Describe 'the console in two columns' {
     [IO.File]::WriteAllText($skill, 'changed here')
     try {
       # Main menu: Check; then its first section, read on; back; quit.
-      $keys = Join-Keys @('Down', 6, 'Enter', 'Up', 'PageDown', 'Enter', 'Escape')
+      $keys = Join-Keys @('Down', 5, 'Enter', 'Up', 'PageDown', 'Enter', 'Escape')
       $run = Invoke-Float $sb -Environment @{ FLOAT_KEYS = $keys; FLOAT_LIVE = '1'; FLOAT_COLUMNS = '110'; FLOAT_LINES = '24' }
       $run.ExitCode | Should -Be 0 -Because $run.Text
       $page = @((Get-MenuFrames $run.Text) | Where-Object { ($_ -join "`n") -match 'PgUp PgDn' })
@@ -721,7 +721,7 @@ Describe 'the console output speaks the menu language' {
     $sb = New-FloatSandbox (Join-Path $TestDrive 'spanish')
     $es = @{ FLOAT_LANG = 'es' }
     # The section names install, doctor and list print in English.
-    $english = @('Models', 'Files', 'Settings', 'MCP servers', 'Skills from their repositories', 'Not managed by float-ai', 'Tools', 'Plugins and mods', 'Subagent models')
+    $english = @('Models', 'Files', 'Settings', 'MCP servers', 'Skills from their repositories', 'Also on this machine', 'Tools', 'Plugins and mods', 'Subagent models')
     function Get-Sections([string] $Text) { return @([regex]::Matches($Text, "(?m)^\s*$([char] 0x25C6) (.+?)\s*$") | ForEach-Object { $_.Groups[1].Value }) }
   }
 
@@ -900,7 +900,7 @@ Describe 'extras: what float-ai does not manage' {
   It 'shows a plugin and an MCP server in doctor without counting them as differences' {
     $doctor = Invoke-Float $sb @('doctor', '-Offline')
     $doctor.ExitCode | Should -Be 0 -Because $doctor.Text
-    $doctor.Text | Should -Match 'Not managed by float-ai'
+    $doctor.Text | Should -Match 'Also on this machine'
     $doctor.Text | Should -Match 'float-ai extras mcp:higgsfield'
   }
 
@@ -1115,18 +1115,39 @@ Describe 'extras: what float-ai does not manage' {
     @($files | Where-Object { $_ -match '^settings-\d+\.json$' }).Count | Should -Be 0
   }
 
-  It 'removes only what is marked in the menu' {
+  It 'shows in the menu what each one is, and removes one only as a second step' {
     foreach ($name in 'first', 'second') {
       New-Item -ItemType Directory -Force -Path (Join-Path $sb.Home "skills/$name") | Out-Null
-      Set-Content -LiteralPath (Join-Path $sb.Home "skills/$name/SKILL.md") -Value "---`nname: $name`n---"
+      Set-Content -LiteralPath (Join-Path $sb.Home "skills/$name/SKILL.md") -Value "---`nname: $name`ndescription: The $name helper`n---"
     }
-    # Main menu: down to "Remove extras"; mark the first; continue; back to the menu; quit.
-    $keys = Join-Keys @('Down', 5, 'Enter', 'Space', 'Enter', 'Enter', 'Escape')
-    $run = Invoke-Float $sb -Environment @{ FLOAT_KEYS = $keys; FLOAT_LINES = '40'; FLOAT_COLUMNS = '100' }
+    $size = @{ FLOAT_LINES = '40'; FLOAT_COLUMNS = '110' }
+    # Main menu: "Also on this machine"; open the first; leave it; back; quit.
+    $look = Invoke-Float $sb -Environment ($size + @{ FLOAT_KEYS = (Join-Keys @('Down', 7, 'Enter', 'Enter', 'Enter', 'Escape', 'Escape')) })
+    $look.ExitCode | Should -Be 0 -Because $look.Text
+    $look.Text | Should -Match 'Also on this machine'
+    $look.Text | Should -Match 'The first helper'
+    $look.Text | Should -Match 'It is yours: float-ai did not install it'
+    Join-Path $sb.Home 'skills/first/SKILL.md' | Should -Exist
+    # The same, but "Remove it from this machine"; back to the menu; quit.
+    $run = Invoke-Float $sb -Environment ($size + @{ FLOAT_KEYS = (Join-Keys @('Down', 7, 'Enter', 'Enter', 'Down', 'Enter', 'Enter', 'Escape')) })
     $run.ExitCode | Should -Be 0 -Because $run.Text
-    $run.Text | Should -Match 'Remove extras'
     Join-Path $sb.Home 'skills/first' | Should -Not -Exist
     Join-Path $sb.Home 'skills/second/SKILL.md' | Should -Exist
+  }
+}
+
+Describe 'what the list says of an MCP server' {
+  It 'names its program or its site, never its arguments or its whole address' {
+    $sb = New-FloatSandbox (Join-Path $TestDrive 'extras-text')
+    Write-TestJson (Join-Path $sb.Home '.claude.json') ([ordered]@{ mcpServers = [ordered]@{
+          local = [ordered]@{ command = 'runner'; args = @('--key', 'args-secret-value') }
+          remote = [ordered]@{ type = 'http'; url = 'https://mcp.example.com/v1?key=url-secret-value' }
+        } })
+    $run = Invoke-Float $sb -Environment @{ FLOAT_KEYS = (Join-Keys @('Down', 7, 'Enter', 'Down', 'Escape', 'Escape')); FLOAT_LINES = '40'; FLOAT_COLUMNS = '110' }
+    $run.ExitCode | Should -Be 0 -Because $run.Text
+    $run.Text | Should -Match 'Runs runner\.'
+    $run.Text | Should -Match 'Connects to mcp\.example\.com\.'
+    $run.Text | Should -Not -Match 'secret-value'
   }
 }
 
