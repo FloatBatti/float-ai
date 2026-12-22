@@ -58,6 +58,15 @@ Describe 'install and doctor, global scope' {
     $install.ExitCode | Should -Be 0
   }
 
+  It 'asks before acting until the person chooses otherwise, and keeps that choice' {
+    (Read-TestJson (Join-Path $sb.Home 'settings.json'))['permissions'].Contains('defaultMode') | Should -BeFalse
+    $free = New-FloatSandbox (Join-Path $TestDrive 'global-bypass')
+    Write-TestJson (Join-Path $free.Repo 'float.local.json') ([ordered]@{ permissions = 'bypass' })
+    (Invoke-Float $free @('install', '-SkipPlugins')).ExitCode | Should -Be 0
+    (Read-TestJson (Join-Path $free.Home 'settings.json'))['permissions']['defaultMode'] | Should -Be 'bypassPermissions'
+    (Invoke-Float $free @('doctor')).ExitCode | Should -Be 0
+  }
+
   It 'copies the files under claude/ into the Claude Code home' {
     Join-Path $sb.Home 'CLAUDE.md' | Should -Exist
     Join-Path $sb.Home 'skills/own-one/SKILL.md' | Should -Exist

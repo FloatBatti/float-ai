@@ -29,8 +29,7 @@
       "Read(**/secrets/*)",
       "Edit(**/secrets/*)"
     ],
-    "ask": [],
-    "defaultMode": "bypassPermissions"
+    "ask": []
   },
   "hooks": {
     "UserPromptSubmit": [
