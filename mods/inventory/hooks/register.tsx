@@ -2,9 +2,10 @@ import { atom, read, update } from 'claude-code'
 import type { EngineInterface, Register } from 'claude-code'
 
 import type { Explanation, Item, Kind, Source, Update, View } from '../types'
+import { chosenLanguage } from './language'
+import { texts } from './texts'
 
 const PANE = 'inventory'
-const TITLE = 'Inventory'
 const DOC_BYTES = 12_000
 
 // Bump a shape tag when that value's fields change: a reload keeps what an
@@ -210,7 +211,7 @@ async function explain($: EngineInterface, item: Item, language: string) {
     .catch((error: unknown) => ({ isAnswered: false as const, error: String(error) }))
 
   if (!reply.isAnswered || reply.text.trim() === '') {
-    return finish({ status: 'error', text: 'Haiku could not answer. Try again in a moment.' })
+    return finish({ status: 'error', text: (await texts($)).noAnswer })
   }
   await $.store.set(cacheKey, reply.text.trim())
   return finish({ status: 'done', text: reply.text.trim() })
@@ -231,6 +232,7 @@ async function setUpdate($: EngineInterface, ids: string[], value: Update) {
 /** Asks each skill's repository for its newest commit: one `git ls-remote` per repository. */
 async function checkUpdates($: EngineInterface, tracked: Item[]) {
   await setUpdate($, tracked.map(one => one.id), { status: 'checking' })
+  const t = await texts($)
   const repos = [...new Set(tracked.map(one => one.source!.repo))]
   await Promise.all(
     repos.map(async repo => {
@@ -242,7 +244,7 @@ async function checkUpdates($: EngineInterface, tracked: Item[]) {
       for (const one of ids) {
         const state: Update =
           latest === ''
-            ? { status: 'error', text: `Could not reach ${repo}` }
+            ? { status: 'error', text: t.notReached(repo) }
             : latest === one.source!.ref
               ? { status: 'current' }
               : { status: 'available', latest }
@@ -255,6 +257,7 @@ async function checkUpdates($: EngineInterface, tracked: Item[]) {
 /** Runs `float.ps1 skills <names>` in the checkout that installed them (the new commit is kept
  * for this machine in float.local.json), then reads the setup again. */
 async function runUpdate($: EngineInterface, chosen: Item[]) {
+  const t = await texts($)
   const byWorkspace = new Map<string, Item[]>()
   for (const one of chosen) {
     const list = byWorkspace.get(one.source!.workspace) ?? []
@@ -276,14 +279,14 @@ async function runUpdate($: EngineInterface, chosen: Item[]) {
       continue
     }
     // One exit code covers the whole group: each skill's own marker says whether it moved.
-    const last = `${run.stderr}\n${run.stdout}`.trim().split(/\r?\n/).filter(Boolean).pop() ?? 'unknown error'
+    const last = `${run.stderr}\n${run.stdout}`.trim().split(/\r?\n/).filter(Boolean).pop() ?? t.unknown
     for (const one of group) {
       const now = await sourceOf($, one.path)
       if (now !== null && now.ref !== one.source!.ref) {
         await setUpdate($, [one.id], { status: 'current' })
         updated++
       } else {
-        await setUpdate($, [one.id], { status: 'error', text: `float.ps1 skills failed: ${last}` })
+        await setUpdate($, [one.id], { status: 'error', text: t.updateFailed(last) })
       }
     }
   }
@@ -291,15 +294,15 @@ async function runUpdate($: EngineInterface, chosen: Item[]) {
   const failed = chosen.length - updated
   $.ui.toast(
     failed === 0
-      ? 'Skills updated. Restart Claude Code so it loads them.'
+      ? t.allUpdated
       : updated === 0
-        ? 'No skill was updated: open one to see why.'
-        : `${updated} of ${chosen.length} skills updated: open the others to see why. Restart Claude Code so it loads the new ones.`,
+        ? t.noneUpdated
+        : t.someUpdated(updated, chosen.length),
   )
 }
 
-const badge = (state: Update | undefined) =>
-  state?.status === 'available' ? ' ↑ update' : state?.status === 'updating' ? ' … updating' : ''
+const badge = (state: Update | undefined, t: Awaited<ReturnType<typeof texts>>) =>
+  state?.status === 'available' ? ` ↑ ${t.badgeUpdate}` : state?.status === 'updating' ? ` … ${t.badgeUpdating}` : ''
 
 // ---------------------------------------------------------------- drawing
 
@@ -307,21 +310,23 @@ const cut = (text: string, room: number) =>
   room <= 1 ? '' : text.length <= room ? text : `${text.slice(0, room - 1)}…`
 
 export const register: Register = (on, options) => {
-  const language = typeof options?.language === 'string' && options.language ? options.language : 'Spanish'
+  // The mod's own option wins; without one, Haiku writes in the language the mod speaks for.
+  const fixed = typeof options?.language === 'string' ? options.language.trim() : ''
 
   on('session.start', async ($, e, next) => {
     await $.command.register({
       name: 'inventory',
-      description: 'Browse your mods, plugins and skills, and ask Haiku to explain one',
+      description: (await texts($)).command,
     })
     void refresh($).catch(() => undefined)
     return next(e)
   })
 
   on('command.run', { command: 'inventory' }, async $ => {
+    const t = await texts($)
     await refresh($)
-    await $.ui.open({ id: PANE, title: TITLE, focus: true })
-    return { text: 'Inventory opened.' }
+    await $.ui.open({ id: PANE, title: t.title, focus: true })
+    return { text: t.opened }
   })
 
   on('ui.render', { component: 'Pane', requestId: PANE }, async ($, e) => {
@@ -330,6 +335,7 @@ export const register: Register = (on, options) => {
     const state = await read($, view)
     const notes = await read($, explanations)
     const news = await read($, updates)
+    const t = await texts($)
     const columns = Math.max(20, e.props.bodyColumns)
     const setView = (patch: Partial<View>) => update($, view, now => ({ ...now, ...patch }))
 
@@ -338,18 +344,18 @@ export const register: Register = (on, options) => {
       const note = notes[item.id]
       return (
         <Box flexDirection="column" gap={1}>
-          <Box flexDirection="row" gap={2}>
+          <Box flexDirection="row" flexWrap="wrap" columnGap={2}>
             <Button key="back" hotkey="b" onPress={() => setView({ selected: null })}>
-              Back
+              {t.back}
             </Button>
             {item.source !== null && news[item.id]?.status !== 'checking' && news[item.id]?.status !== 'updating' && (
               <Button key="check-one" hotkey="c" onPress={() => checkUpdates($, [item])}>
-                Check for updates
+                {t.check}
               </Button>
             )}
             {news[item.id]?.status === 'available' && (
               <Button key="update-one" hotkey="u" variant="primary" onPress={() => runUpdate($, [item])}>
-                Update
+                {t.update}
               </Button>
             )}
             {note?.status !== 'loading' && (
@@ -357,9 +363,9 @@ export const register: Register = (on, options) => {
                 key="explain"
                 hotkey="e"
                 variant="primary"
-                onPress={() => explain($, item, language)}
+                onPress={async () => explain($, item, fixed || (await chosenLanguage($)) || 'English')}
               >
-                {note?.status === 'done' ? 'Explain again' : 'Explain with Haiku'}
+                {note?.status === 'done' ? t.explainAgain : t.explain}
               </Button>
             )}
           </Box>
@@ -369,20 +375,20 @@ export const register: Register = (on, options) => {
               {[item.kind, item.origin, item.version && `v${item.version}`, item.source && 'float-ai'].filter(Boolean).join(' · ')}
             </Text>
           </Box>
-          <Markdown text={item.description || '_No description._'} />
+          <Markdown text={item.description || t.noDescription} />
           {item.source !== null && (
             <Box flexDirection="column">
               <Text dimColor>{cut(`commit ${short(item.source.ref)} · ${item.source.repo.replace(/\.git$/, '')}`, columns)}</Text>
-              {news[item.id]?.status === 'checking' && <Text dimColor>Checking for a newer commit…</Text>}
-              {news[item.id]?.status === 'current' && <Text dimColor>Up to date.</Text>}
-              {news[item.id]?.status === 'updating' && <Text dimColor>Updating…</Text>}
+              {news[item.id]?.status === 'checking' && <Text dimColor>{t.checking}</Text>}
+              {news[item.id]?.status === 'current' && <Text dimColor>{t.current}</Text>}
+              {news[item.id]?.status === 'updating' && <Text dimColor>{t.updating}</Text>}
               {news[item.id]?.status === 'error' && <Text dimColor>{(news[item.id] as { text: string }).text}</Text>}
               {news[item.id]?.status === 'available' && (
-                <Text>{`Update available: ${short(item.source.ref)} → ${short((news[item.id] as { latest: string }).latest)}`}</Text>
+                <Text>{t.available(short(item.source.ref), short((news[item.id] as { latest: string }).latest))}</Text>
               )}
             </Box>
           )}
-          {note?.status === 'loading' && <Text dimColor>Haiku is reading it…</Text>}
+          {note?.status === 'loading' && <Text dimColor>{t.reading}</Text>}
           {note?.status === 'done' && <Markdown text={note.text} />}
           {note?.status === 'error' && <Text dimColor>{note.text}</Text>}
           <Text dimColor>{cut(item.path, columns)}</Text>
@@ -401,7 +407,7 @@ export const register: Register = (on, options) => {
 
     return (
       <Box flexDirection="column" gap={1}>
-        <Box flexDirection="row" gap={2}>
+        <Box flexDirection="row" flexWrap="wrap" columnGap={2}>
           {TABS.map(tab => (
             <Button
               key={`tab-${tab.kind}`}
@@ -413,29 +419,29 @@ export const register: Register = (on, options) => {
             </Button>
           ))}
           <Button key="refresh" hotkey="r" onPress={() => refresh($)}>
-            Refresh
+            {t.refresh}
           </Button>
         </Box>
         {state.tab === 'skill' && tracked.length > 0 && (
-          <Box flexDirection="row" gap={2}>
+          <Box flexDirection="row" flexWrap="wrap" columnGap={2}>
             {!busy && (
               <Button key="check" hotkey="c" onPress={() => checkUpdates($, tracked)}>
-                {`Check for updates (${tracked.length})`}
+                {`${t.check} (${tracked.length})`}
               </Button>
             )}
             {!busy && available.length > 0 && (
               <Button key="update-all" hotkey="u" variant="primary" onPress={() => runUpdate($, available)}>
-                {`Update ${available.length}`}
+                {`${t.update} ${available.length}`}
               </Button>
             )}
-            {busy && <Text dimColor>Working…</Text>}
+            {busy && <Text dimColor>{t.working}</Text>}
           </Box>
         )}
         <Box flexDirection="column">
-          {all.length === 0 && <Text dimColor>Reading your setup…</Text>}
-          {all.length > 0 && rows.length === 0 && <Text dimColor>Nothing here.</Text>}
+          {all.length === 0 && <Text dimColor>{t.scanning}</Text>}
+          {all.length > 0 && rows.length === 0 && <Text dimColor>{t.nothing}</Text>}
           {rows.map(one => {
-            const label = `${one.name}${one.version ? ` v${one.version}` : one.source ? ` @${short(one.source.ref)}` : ''}${badge(news[one.id])}`
+            const label = `${one.name}${one.version ? ` v${one.version}` : one.source ? ` @${short(one.source.ref)}` : ''}${badge(news[one.id], t)}`
             const room = columns - label.length - 2
             return (
               <Button key={one.id} plain onPress={() => setView({ selected: one.id })}>
@@ -446,17 +452,17 @@ export const register: Register = (on, options) => {
           })}
         </Box>
         {pages > 1 && (
-          <Box flexDirection="row" gap={2}>
+          <Box flexDirection="row" flexWrap="wrap" columnGap={2}>
             <Button key="prev" hotkey="[" onPress={() => setView({ page: Math.max(0, page - 1) })}>
-              Prev
+              {t.prev}
             </Button>
             <Text dimColor>{`${page + 1}/${pages}`}</Text>
             <Button key="next" hotkey="]" onPress={() => setView({ page: Math.min(pages - 1, page + 1) })}>
-              Next
+              {t.next}
             </Button>
           </Box>
         )}
-        <Text dimColor>Pick a row to see it · Esc returns to the prompt</Text>
+        <Text dimColor>{t.hint}</Text>
       </Box>
     )
   })

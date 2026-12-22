@@ -1,0 +1,76 @@
+import type { EngineInterface } from 'claude-code'
+
+import { chosenLanguage, isSpanish } from './language'
+
+const EN = {
+  command: 'Write the order for another agent (Codex, Copilot...) with what this conversation knows: /delegate <the task>',
+  title: 'Delegate',
+  opened: 'Delegate pane opened.',
+  typeTask: 'Type the task after the command: /delegate <the task>',
+  onItsWay: 'Writing the order: it will be in the Delegate pane.',
+  button: '⇢ Delegate…',
+  buttonWriting: '⇢ Writing the order…',
+  buttonReady: '⇢ Order ready',
+  writing: 'Claude is writing the order with what this conversation knows…',
+  cancel: 'Cancel',
+  ready: 'This is all the other agent will know. Correct it here, then copy it.',
+  keep: 'keep',
+  copy: 'Copy',
+  copied: 'Copied. Paste it in the other agent.',
+  notCopied: 'It could not be copied from here: select the text and copy it.',
+  changeTask: 'Change task',
+  newOne: 'New one',
+  what: 'What to hand over',
+  placeholder: 'One sentence is enough: Claude adds what this conversation knows',
+  write: 'Write the order',
+  enter: 'write the order',
+  tryAgain: 'Try again',
+  empty: 'Write what to hand over first: one sentence is enough.',
+  reach: 'The other agent may',
+  mayWrite: 'Change files, without committing',
+  mayRead: 'Only look and answer',
+  failed: (why: string) => `Could not write the order: ${why}.`,
+  noResponse: 'the API sent no response',
+  rateLimit: 'the usage limit is reached, try again when it resets',
+  login: 'the login failed, run /login',
+  nothingBack: 'the model sent back nothing',
+}
+
+const ES: typeof EN = {
+  command: 'Escribe el pedido para otro agente (Codex, Copilot...) con lo que sabe esta conversación: /delegate <la tarea>',
+  title: 'Delegar',
+  opened: 'Se abrió el panel Delegar.',
+  typeTask: 'Escribe la tarea después del comando: /delegate <la tarea>',
+  onItsWay: 'Escribiendo el pedido: estará en el panel Delegar.',
+  button: '⇢ Delegar…',
+  buttonWriting: '⇢ Escribiendo el pedido…',
+  buttonReady: '⇢ Pedido listo',
+  writing: 'Claude está escribiendo el pedido con lo que sabe esta conversación…',
+  cancel: 'Cancelar',
+  ready: 'Esto es todo lo que sabrá el otro agente. Corrígelo aquí y luego cópialo.',
+  keep: 'guardar',
+  copy: 'Copiar',
+  copied: 'Copiado. Pégalo en el otro agente.',
+  notCopied: 'No se pudo copiar desde aquí: selecciona el texto y cópialo.',
+  changeTask: 'Cambiar tarea',
+  newOne: 'Otro pedido',
+  what: 'Qué quieres delegar',
+  placeholder: 'Basta con una frase: Claude agrega lo que sabe esta conversación',
+  write: 'Escribir el pedido',
+  enter: 'escribir el pedido',
+  tryAgain: 'Reintentar',
+  empty: 'Primero escribe qué quieres delegar: basta con una frase.',
+  reach: 'El otro agente puede',
+  mayWrite: 'Cambiar archivos, sin hacer commit',
+  mayRead: 'Solo mirar y responder',
+  failed: why => `No se pudo escribir el pedido: ${why}.`,
+  noResponse: 'la API no respondió',
+  rateLimit: 'llegaste al límite de uso, reintenta cuando se renueve',
+  login: 'falló el inicio de sesión, ejecuta /login',
+  nothingBack: 'el modelo no devolvió nada',
+}
+
+/** What the mod says, in the person's language. */
+export async function texts($: EngineInterface) {
+  return isSpanish(await chosenLanguage($)) ? ES : EN
+}

@@ -18,6 +18,7 @@ It is plain files and one PowerShell script, for Claude Code only. With Gentle S
 - **`/inventory`**, a mod that lists every mod, plugin and skill you have, explains any of them with Haiku, shows versions, and checks for and applies skill updates.
 - **prompt-polish**, a mod with a **✦ Refine prompt** button above the prompt box (and `/refine`) that rewrites a rough draft into a clear, structured prompt before you send it, with Undo.
 - **delegate**, a mod with a **⇢ Delegate…** button above the prompt box (and `/delegate`) that writes the order for another agent (Codex, Copilot or any other) with what the conversation already knows. You correct it and copy it; it runs nothing.
+- These three mods speak Spanish or English: the language chosen in Claude Code (`language` in its settings) when there is one, else the one of float-ai's menus. The mods other people make keep their own.
 - **`/watch-video`**, a plugin that lets Claude watch a video (a file, a link or a Jira attachment) and answer about it. It needs ffmpeg, which `doctor` checks, and Python 3.10 or later with `faster-whisper` (plus `yt-dlp` for links), which the plugin itself asks for.
 - **Backups and a dry run.** Nothing is overwritten without a copy first, and every change can be previewed. float-ai keeps its 10 newest backups and the first one, from its first run: the files that run changed, as they were before.
 

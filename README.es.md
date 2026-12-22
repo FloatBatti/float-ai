@@ -16,8 +16,9 @@ Son archivos de texto y un script de PowerShell, solo para Claude Code. Con Gent
 - **Subagentes con el modelo que elijas.** El explorador, el ejecutor y el verificador de Gentle Shell para ODD, los lentes de revisión y el refutador de Gentle AI, y los jueces y el corrector de Judgment Day. Elige un preset (equilibrado, rendimiento, económico) o un modelo y un nivel de esfuerzo por agente desde el menú.
 - **Tus skills, plugins y mods, reproducibles.** Las skills escritas aquí se guardan en el repositorio. Las skills de terceros se instalan desde sus propios repositorios en un commit fijo, así que solo cambian cuando las actualizas. Los plugins y los marketplaces figuran en un manifiesto.
 - **`/inventory`**, un mod que lista todos tus mods, plugins y skills, explica cualquiera de ellos con Haiku, muestra versiones, y busca y aplica actualizaciones de skills.
-- **prompt-polish**, un mod con un botón **✦ Refine prompt** sobre el cuadro del prompt (y `/refine`) que reescribe un borrador en un prompt claro y estructurado antes de enviarlo, con opción de deshacer (**Undo**).
-- **delegate**, un mod con un botón **⇢ Delegate…** sobre el cuadro del prompt (y `/delegate`) que escribe el pedido para otro agente (Codex, Copilot o cualquier otro) con lo que la conversación ya sabe. Tú lo corriges y lo copias; no ejecuta nada.
+- **prompt-polish**, un mod con un botón **✦ Mejorar pedido** sobre el cuadro del prompt (y `/refine`) que reescribe un borrador en un prompt claro y estructurado antes de enviarlo, con opción de deshacer (**Deshacer**).
+- **delegate**, un mod con un botón **⇢ Delegar…** sobre el cuadro del prompt (y `/delegate`) que escribe el pedido para otro agente (Codex, Copilot o cualquier otro) con lo que la conversación ya sabe. Tú lo corriges y lo copias; no ejecuta nada.
+- Estos tres mods hablan español o inglés: el idioma elegido en Claude Code (`language` en su configuración) si hay uno, o si no el de los menús de float-ai. Los mods de otras personas conservan el suyo.
 - **`/watch-video`**, un plugin con el que Claude mira un video (un archivo, un enlace o un adjunto de Jira) y responde sobre él. Necesita ffmpeg, que `doctor` revisa, y Python 3.10 o posterior con `faster-whisper` (y `yt-dlp` para los enlaces), que pide el propio plugin.
 - **Copias de seguridad y simulación.** Nada se sobrescribe sin hacer antes una copia, y cada cambio se puede previsualizar. float-ai conserva sus 10 copias más recientes y la primera, la de su primera ejecución: los archivos que esa ejecución cambió, tal como estaban antes.
 
@@ -136,7 +137,7 @@ El menú muestra sus opciones y, al lado, qué hace la que está marcada, en ven
 | `./float.ps1 link` | Agrega el comando `float-ai` a tu PATH. Cada instalación ya lo hace cuando falta. Termina con código 3 cuando escribió el comando pero su carpeta no está en tu PATH, y muestra la línea que tienes que agregar. |
 | `-Project <carpeta>` | Hace que `setup`, `models`, `install`, `doctor`, `list`, `skills` y `extras` trabajen sobre un proyecto en lugar de toda la máquina, por ejemplo `float-ai install -Project .` |
 | `/inventory` | Dentro de Claude Code: recorre tus mods, plugins y skills, mira sus versiones, pregúntale a Haiku qué hace uno, y busca y aplica actualizaciones de skills. Teclas: `m` `p` `s` cambian de pestaña, `c` busca actualizaciones, `u` actualiza, `e` explica, `b` vuelve atrás. |
-| `/refine <borrador>` | Dentro de Claude Code: reescribe un borrador en un prompt claro y estructurado y lo pone en el cuadro del prompt para que lo revises. El botón **✦ Refine prompt** sobre el cuadro hace lo mismo con lo que escribiste; **Undo** te devuelve el borrador. |
+| `/refine <borrador>` | Dentro de Claude Code: reescribe un borrador en un prompt claro y estructurado y lo pone en el cuadro del prompt para que lo revises. El botón **✦ Mejorar pedido** sobre el cuadro hace lo mismo con lo que escribiste; **Deshacer** te devuelve el borrador. |
 
 ## Cómo está organizado
 

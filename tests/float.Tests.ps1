@@ -81,6 +81,37 @@ Describe 'install and doctor, global scope' {
     (Read-TestJson (Join-Path $own.Repo 'manifest/settings.json')).Contains('modelSettings') | Should -BeFalse
   }
 
+  It 'tells the mods the language chosen for the menus, and leaves the rest of env alone' {
+    $spanish = New-FloatSandbox (Join-Path $TestDrive 'global-language')
+    $file = Join-Path $spanish.Home 'settings.json'
+    Write-TestJson $file ([ordered]@{ env = [ordered]@{ MINE = '1' } })
+    # Nothing chosen yet: nothing is said for the person.
+    (Invoke-Float $spanish @('install', '-SkipPlugins')).ExitCode | Should -Be 0
+    (Read-TestJson $file)['env'].Contains('FLOAT_MODS_LANG') | Should -BeFalse
+    Write-TestJson (Join-Path $spanish.Repo 'float.local.json') ([ordered]@{ language = 'es' })
+    (Invoke-Float $spanish @('install', '-SkipPlugins')).ExitCode | Should -Be 0
+    $vars = (Read-TestJson $file)['env']
+    $vars['FLOAT_MODS_LANG'] | Should -Be 'es'
+    $vars['MINE'] | Should -Be '1'
+    (Invoke-Float $spanish @('doctor', '-Offline')).ExitCode | Should -Be 0
+    # Another language in the menu reaches the mods without an install: Language is the last but one, open on English.
+    [void] (Invoke-Float $spanish -Environment @{ FLOAT_KEYS = 'Up,Up,Enter,Enter,Escape'; FLOAT_LINES = '40'; FLOAT_COLUMNS = '100' })
+    (Read-TestJson (Join-Path $spanish.Repo 'float.local.json'))['language'] | Should -Be 'en'
+    $vars = (Read-TestJson $file)['env']
+    $vars['FLOAT_MODS_LANG'] | Should -Be 'en'
+    $vars['MINE'] | Should -Be '1'
+    # Check says so when it is no longer the one chosen.
+    Write-TestJson (Join-Path $spanish.Repo 'float.local.json') ([ordered]@{ language = 'es' })
+    $check = Invoke-Float $spanish @('doctor', '-Offline')
+    $check.ExitCode | Should -Not -Be 0
+    $check.Text | Should -Match 'settings\.env\.FLOAT_MODS_LANG'
+  }
+
+  It 'gives every mod made here the same way to know the language' {
+    $texts = @(foreach ($name in 'inventory', 'prompt-polish', 'delegate') { Get-Content -Raw -LiteralPath (Join-Path $RepoRoot "mods/$name/hooks/language.ts") })
+    @($texts | Select-Object -Unique).Count | Should -Be 1
+  }
+
   It 'copies the files under claude/ into the Claude Code home' {
     Join-Path $sb.Home 'CLAUDE.md' | Should -Exist
     Join-Path $sb.Home 'skills/own-one/SKILL.md' | Should -Exist

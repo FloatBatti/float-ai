@@ -10,6 +10,8 @@ Install it with float-ai: pick **prompt-polish** in the **Plugins and mods** ste
 
 What the rewrite does: it keeps your language and intent, states the goal first, then adds context, constraints and what "done" looks like only where your draft implies them. It replaces vague references ("this", "lo de antes") with the names they point to in the current conversation, adds no requirements of its own, and keeps a one-line ask short.
 
+It speaks Spanish or English: the language chosen in Claude Code (`language` in its settings) when there is one, else the one of float-ai's menus.
+
 Safe by design: if you edit the draft while it is being refined, your edit wins and nothing is replaced. **Cancel** stops a refinement in progress.
 
 Cost: each refinement is one model call on your Claude usage. It runs on the current conversation at low effort, reusing its prompt cache, so it can resolve what your draft refers to. Before the first reply of a session, or while Claude is working, it uses Haiku on the draft alone. Nothing runs until you press the button or type `/refine`.

@@ -2,6 +2,7 @@ import { atom, read, update } from 'claude-code'
 import type { EngineInterface, Register } from 'claude-code'
 
 import type { PolishStatus } from '../types'
+import { texts } from './texts'
 
 const status = atom({ plugin: 'prompt-polish', key: 'status' } as const, 'idle' as PolishStatus)
 const original = atom({ plugin: 'prompt-polish', key: 'original' } as const, null as string | null)
@@ -34,6 +35,7 @@ type Polished = { text: string } | { error: string }
 // "this" points to; before the first turn ends (or during one) there is none, and a small
 // model works alone.
 async function polish($: EngineInterface, draft: string, signal?: AbortSignal): Promise<Polished> {
+  const t = await texts($)
   let reply = await $.model.fork({ prompt: `${RULES}\n\nThe draft:\n<draft>\n${draft}\n</draft>`, effort: 'low' })
   if (!reply.isAnswered && reply.reason === 'nothing-to-fork') {
     reply = await $.model.complete(
@@ -42,20 +44,20 @@ async function polish($: EngineInterface, draft: string, signal?: AbortSignal): 
     )
   }
   if (!reply.isAnswered) {
-    if (reply.reason === 'aborted') return { error: 'Cancelled.' }
+    if (reply.reason === 'aborted') return { error: t.cancelled }
     if (reply.reason === 'api-error') {
       // The kind and status say whether waiting helps: a rate limit is the account's usage limit.
-      if (reply.status === null) return { error: 'Could not refine the prompt: the API sent no response. Try again.' }
-      const why = reply.error === 'rate_limit' ? 'the usage limit is reached, try again when it resets'
-        : reply.error === 'overloaded' ? 'the API is overloaded, try again in a moment'
-        : reply.error === 'authentication_failed' ? 'the login failed, run /login'
+      if (reply.status === null) return { error: t.noResponse }
+      const why = reply.error === 'rate_limit' ? t.rateLimit
+        : reply.error === 'overloaded' ? t.overloaded
+        : reply.error === 'authentication_failed' ? t.login
         : reply.error
-      return { error: `Could not refine the prompt: ${why} (API error ${reply.status}).` }
+      return { error: t.apiError(why, reply.status) }
     }
-    return { error: `Could not refine the prompt (${reply.reason}).` }
+    return { error: t.failedWhy(reply.reason) }
   }
   const text = clean(reply.text)
-  return text === '' ? { error: 'The model sent back an empty prompt.' } : { text }
+  return text === '' ? { error: t.empty } : { text }
 }
 
 // Back to the Refine button, with no draft to restore and no error.
@@ -73,7 +75,7 @@ export const register: Register = on => {
   on('session.start', async ($, e, next) => {
     await $.command.register({
       name: 'refine',
-      description: 'Rewrite a rough prompt into a clearer one and put it in the prompt box: /refine <your draft>',
+      description: (await texts($)).command,
     })
     return next(e)
   })
@@ -81,16 +83,17 @@ export const register: Register = on => {
   // `/refine <draft>` works where the prompt box cannot be read, as in the desktop app.
   on('command.run', { command: 'refine' }, async ($, e) => {
     const draft = e.args.trim()
+    const t = await texts($)
     if (draft.length < MIN_LENGTH) {
-      return { text: 'Type your draft after the command: /refine <your draft>', isTextDisplayOnly: true }
+      return { text: t.typeDraft, isTextDisplayOnly: true }
     }
     const result = await polish($, draft)
     if ('error' in result) return { text: result.error, isTextDisplayOnly: true }
     const filled = await $.prompt.fill({ text: result.text, mode: 'replace' })
     return {
       text: filled.isFilled
-        ? 'Refined prompt put in the prompt box. Review it, then send.'
-        : `Refined prompt (copy it into the box):\n\n${result.text}`,
+        ? t.inTheBox
+        : t.copyIt(result.text),
       isTextDisplayOnly: true,
     }
   })
@@ -125,6 +128,7 @@ export const register: Register = on => {
     if (e.props.hasSurvey) return next(e)
     const state = await read($, status)
     const problem = await read($, error)
+    const t = await texts($)
     const { Box, Button, Text } = $.ui.resolve(e)
 
     const fail = async (message: string) => {
@@ -136,7 +140,7 @@ export const register: Register = on => {
       const box = await $.prompt.read()
       const draft = box.text
       if (draft.trim().length < MIN_LENGTH) {
-        await fail('Nothing to refine yet: write a longer draft, or type /refine followed by it.')
+        await fail(t.tooShort)
         return
       }
       const mine = ++run
@@ -154,12 +158,12 @@ export const register: Register = on => {
       // Never overwrite what the person typed while the model worked.
       const now = await $.prompt.read()
       if (now.text !== draft) {
-        await fail('The draft changed while refining, so it was left as it is.')
+        await fail(t.changed)
         return
       }
       const filled = await $.prompt.fill({ text: result.text, mode: 'replace' })
       if (!filled.isFilled) {
-        await fail('The prompt box did not take the refined text.')
+        await fail(t.notTaken)
         return
       }
       await update($, status, () => 'done' as PolishStatus)
@@ -187,29 +191,29 @@ export const register: Register = on => {
     if (state === 'working') {
       return (
         <Box>
-          <Text dimColor>Refining… </Text>
-          <Button key="cancel" label="Cancel" onPress={cancel} />
+          <Text dimColor>{`${t.working} `}</Text>
+          <Button key="cancel" label={t.cancel} onPress={cancel} />
         </Box>
       )
     }
     if (state === 'done') {
       return (
         <Box>
-          <Text dimColor>Prompt refined. </Text>
-          <Button key="undo" label="Undo" onPress={undo} />
+          <Text dimColor>{`${t.done} `}</Text>
+          <Button key="undo" label={t.undo} onPress={undo} />
           <Text> </Text>
-          <Button key="keep" label="Keep" onPress={keep} />
+          <Button key="keep" label={t.keep} onPress={keep} />
         </Box>
       )
     }
     if (state === 'failed') {
       return (
         <Box>
-          <Text color="yellow">{problem ?? 'Could not refine the prompt.'} </Text>
-          <Button key="dismiss" label="Dismiss" onPress={keep} />
+          <Text color="yellow">{problem ?? t.failed} </Text>
+          <Button key="dismiss" label={t.dismiss} onPress={keep} />
         </Box>
       )
     }
-    return <Button key="refine" label="✦ Refine prompt" onPress={refine} />
+    return <Button key="refine" label={t.button} onPress={refine} />
   })
 }

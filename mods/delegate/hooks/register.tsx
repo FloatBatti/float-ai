@@ -2,6 +2,7 @@ import { atom, read, update } from 'claude-code'
 import type { EngineInterface, Register } from 'claude-code'
 
 import type { DelegateReach, DelegateStep } from '../types'
+import { texts } from './texts'
 
 const PANE = 'delegate'
 
@@ -33,6 +34,7 @@ type Written = { text: string } | { error: string }
 // The order for $what. The session's own transcript first, for what is already known; before
 // the first turn ends (or during one) there is none, and a small model works from the task alone.
 async function write($: EngineInterface, what: string, may: DelegateReach, signal: AbortSignal): Promise<Written> {
+  const t = await texts($)
   const ask = `${LIMITS[may]}\n\nThe task:\n<task>\n${what}\n</task>`
   let reply = await $.model.fork({ prompt: `${RULES}\n\n${ask}`, effort: 'low' })
   if (!reply.isAnswered && reply.reason === 'nothing-to-fork') {
@@ -40,14 +42,14 @@ async function write($: EngineInterface, what: string, may: DelegateReach, signa
   }
   if (!reply.isAnswered) {
     const why = reply.reason !== 'api-error' ? reply.reason
-      : reply.status === null ? 'the API sent no response'
-      : reply.error === 'rate_limit' ? 'the usage limit is reached, try again when it resets'
-      : reply.error === 'authentication_failed' ? 'the login failed, run /login'
+      : reply.status === null ? t.noResponse
+      : reply.error === 'rate_limit' ? t.rateLimit
+      : reply.error === 'authentication_failed' ? t.login
       : reply.error
-    return { error: `Could not write the order: ${why}.` }
+    return { error: t.failed(why) }
   }
   const text = reply.text.trim()
-  return text === '' ? { error: 'Could not write the order: the model sent back nothing.' } : { text }
+  return text === '' ? { error: t.failed(t.nothingBack) } : { text }
 }
 
 // Each order gets a number; Cancel or a newer one makes an older reply stale.
@@ -66,7 +68,7 @@ async function go($: EngineInterface, to: DelegateStep, say = '') {
 async function prepare($: EngineInterface) {
   const what = (typedTask ?? (await read($, task))).trim()
   if (what === '') {
-    await go($, 'ask', 'Write what to hand over first: one sentence is enough.')
+    await go($, 'ask', (await texts($)).empty)
     return
   }
   const mine = ++run
@@ -88,7 +90,7 @@ export const register: Register = on => {
   on('session.start', async ($, e, next) => {
     await $.command.register({
       name: 'delegate',
-      description: 'Write the order for another agent (Codex, Copilot...) with what this conversation knows: /delegate <the task>',
+      description: (await texts($)).command,
     })
     // An order that was being written when the mod stopped has nobody waiting for it.
     if ((await read($, step)) === 'writing') await go($, 'ask')
@@ -97,14 +99,15 @@ export const register: Register = on => {
 
   on('command.run', { command: 'delegate' }, async ($, e) => {
     const what = e.args.trim()
-    const { isPlaced } = await $.ui.open({ id: PANE, title: 'Delegate' })
+    const t = await texts($)
+    const { isPlaced } = await $.ui.open({ id: PANE, title: t.title })
     if (what === '') {
-      return { text: isPlaced ? 'Delegate pane opened.' : 'Type the task after the command: /delegate <the task>', isTextDisplayOnly: true }
+      return { text: isPlaced ? t.opened : t.typeTask, isTextDisplayOnly: true }
     }
     typedTask = what
     if (isPlaced) {
       void prepare($)
-      return { text: 'Writing the order: it will be in the Delegate pane.', isTextDisplayOnly: true }
+      return { text: t.onItsWay, isTextDisplayOnly: true }
     }
     // Nowhere to draw a pane: the order is the answer.
     await prepare($)
@@ -117,23 +120,25 @@ export const register: Register = on => {
     if (e.props.hasSurvey) return next(e)
     const { Button } = $.ui.resolve(e)
     const at = await read($, step)
-    const label = at === 'writing' ? '⇢ Writing the order…' : at === 'ready' ? '⇢ Order ready' : '⇢ Delegate…'
-    return <Button key="delegate" label={label} onPress={() => $.ui.open({ id: PANE, title: 'Delegate', focus: true })} />
+    const t = await texts($)
+    const label = at === 'writing' ? t.buttonWriting : at === 'ready' ? t.buttonReady : t.button
+    return <Button key="delegate" label={label} onPress={() => $.ui.open({ id: PANE, title: t.title, focus: true })} />
   })
 
   on('ui.render', { component: 'Pane', requestId: PANE }, async ($, e) => {
     const { Box, Button, Input, Select, Text } = $.ui.resolve(e)
     const at = await read($, step)
     const say = await read($, note)
+    const t = await texts($)
 
     if (at === 'writing') {
       return (
         <Box flexDirection="column" gap={1}>
-          <Text>Claude is writing the order with what this conversation knows…</Text>
+          <Text>{t.writing}</Text>
           <Box>
             <Button
               key="cancel"
-              label="Cancel"
+              label={t.cancel}
               onPress={async () => {
                 run++
                 stop.abort()
@@ -149,13 +154,13 @@ export const register: Register = on => {
       const text = typedOrder ?? (await read($, order))
       return (
         <Box flexDirection="column" gap={1}>
-          <Text>This is all the other agent will know. Correct it here, then copy it.</Text>
+          <Text>{t.ready}</Text>
           <Input
             key="order"
             // The pane's rows less the lines around the field, so the buttons stay in sight.
             rows={Math.min(24, Math.max(5, e.props.scroll.bodyRows - 10))}
             value={text}
-            submitLabel="keep"
+            submitLabel={t.keep}
             onInput={value => {
               typedOrder = value
             }}
@@ -166,23 +171,23 @@ export const register: Register = on => {
           <Box flexDirection="row" flexWrap="wrap" gap={1}>
             <Button
               key="copy"
-              label="Copy"
+              label={t.copy}
               variant="primary"
               onPress={async press => {
                 const now = typedOrder ?? (await read($, order))
                 await update($, order, () => now)
                 const { isCopied } = await $.ui.copy({ text: now, surface: press.surface })
-                await go($, 'ready', isCopied ? 'Copied. Paste it in the other agent.' : 'It could not be copied from here: select the text and copy it.')
+                await go($, 'ready', isCopied ? t.copied : t.notCopied)
               }}
             />
             <Button
               key="back"
-              label="Change task"
+              label={t.changeTask}
               onPress={() => go($, 'ask')}
             />
             <Button
               key="new"
-              label="New one"
+              label={t.newOne}
               onPress={async () => {
                 typedTask = ''
                 await update($, task, () => '')
@@ -198,13 +203,13 @@ export const register: Register = on => {
     const what = typedTask ?? (await read($, task))
     return (
       <Box flexDirection="column" gap={1}>
-        <Text bold>What to hand over</Text>
+        <Text bold>{t.what}</Text>
         <Input
           key="task"
           rows={3}
           value={what}
-          placeholder="One sentence is enough: Claude adds what this conversation knows"
-          submitLabel="write the order"
+          placeholder={t.placeholder}
+          submitLabel={t.enter}
           autoFocus
           onInput={value => {
             typedTask = value
@@ -216,18 +221,18 @@ export const register: Register = on => {
         />
         <Select
           key="reach"
-          label="The other agent may"
+          label={t.reach}
           value={await read($, reach)}
           options={[
-            { value: 'write', label: 'Change files, without committing' },
-            { value: 'read', label: 'Only look and answer' },
+            { value: 'write', label: t.mayWrite },
+            { value: 'read', label: t.mayRead },
           ]}
           onSelect={value => {
             void update($, reach, () => (value === 'read' ? 'read' : 'write') as DelegateReach)
           }}
         />
         <Box>
-          <Button key="prepare" label={at === 'failed' ? 'Try again' : 'Write the order'} variant="primary" onPress={() => prepare($)} />
+          <Button key="prepare" label={at === 'failed' ? t.tryAgain : t.write} variant="primary" onPress={() => prepare($)} />
         </Box>
         {say !== '' && <Text color="yellow">{say}</Text>}
       </Box>

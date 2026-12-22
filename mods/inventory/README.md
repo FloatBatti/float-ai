@@ -10,6 +10,6 @@ A Claude Code mod that lists everything you have installed, in a pane that works
 
 Keys while the pane has focus: `m`, `p`, `s` switch tabs, `r` refreshes, `c` checks for updates, `u` updates, `[` and `]` page, `b` goes back, `e` explains, Esc returns to the prompt.
 
-Option: `language` (default `Spanish`), the language explanations are written in.
+It speaks Spanish or English: the language chosen in Claude Code (`language` in its settings) when there is one, else the one of float-ai's menus. Haiku explains in that language too, whichever it is; the mod's `language` option sets another one for the explanations alone.
 
 Cost: listing reads local files only and calls no model. Checking for updates runs one `git ls-remote` per repository. Each explanation is one Haiku call on your Claude usage.
