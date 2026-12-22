@@ -281,6 +281,71 @@ Describe 'install keeps what you changed in the settings' {
   }
 }
 
+Describe 'the same skills for Copilot' {
+  BeforeAll {
+    $sb = New-FloatSandbox (Join-Path $TestDrive 'copilot')
+    $copilot = Join-Path $sb.Root 'copilot'
+    $skills = Join-Path $copilot 'skills'
+    $with = @{ FLOAT_COPILOT_DIR = $copilot }
+    function Set-Components($Value) {
+      $file = Join-Path $sb.Repo 'float.local.json'
+      $local = if (Test-Path -LiteralPath $file) { Read-TestJson $file } else { [ordered]@{} }
+      $local['components'] = $Value
+      Write-TestJson $file $local
+    }
+  }
+
+  It 'writes nothing there until it is chosen' {
+    (Invoke-Float $sb @('install', '-SkipPlugins') -Environment $with).ExitCode | Should -Be 0
+    Test-Path -LiteralPath $copilot | Should -BeFalse
+    $state = (Invoke-Float $sb @('api', 'state') -Environment $with).Text | ConvertFrom-Json -AsHashtable
+    $state['choices']['components'] | Should -Not -Contain 'copilot'
+    @($state['options']['components'] | ForEach-Object { $_['value'] }) | Should -Contain 'copilot'
+  }
+
+  It 'copies the chosen skills but the ones that need Claude Code, and leaves yours alone' {
+    New-Item -ItemType Directory -Force -Path (Join-Path $skills 'own-two') | Out-Null
+    [IO.File]::WriteAllText((Join-Path $skills 'own-two/SKILL.md'), "mine`n")
+    $given = Join-Path $sb.Work 'choices.json'
+    Write-TestJson $given ([ordered]@{ components = @('workflow', 'themes', 'copilot') })
+    (Invoke-Float $sb @('api', 'save', $given) -Environment $with).ExitCode | Should -Be 0
+    $preview = Invoke-Float $sb @('install', '-SkipPlugins', '-DryRun') -Environment $with
+    $preview.Text | Should -Match 'copy skill own-one'
+    Test-Path -LiteralPath (Join-Path $skills 'own-one') | Should -BeFalse
+    $run = Invoke-Float $sb @('install', '-SkipPlugins') -Environment $with
+    $run.ExitCode | Should -Be 0
+    $run.Text | Should -Match 'Copilot already has a skill of yours named own-two'
+    Get-Content -Raw -LiteralPath (Join-Path $skills 'own-two/SKILL.md') | Should -Be "mine`n"
+    foreach ($file in 'own-one/SKILL.md', 'own-one/references/notes.md', 'demo/SKILL.md', 'comment-writer/SKILL.md') {
+      Get-Content -Raw -LiteralPath (Join-Path $skills $file) | Should -BeExactly (Get-Content -Raw -LiteralPath (Join-Path $sb.Home "skills/$file"))
+    }
+    Test-Path -LiteralPath (Join-Path $sb.Home 'skills/judgment-day/SKILL.md') | Should -BeTrue
+    Test-Path -LiteralPath (Join-Path $skills 'judgment-day') | Should -BeFalse
+    (Invoke-Float $sb @('doctor', '-Offline') -Environment $with).ExitCode | Should -Be 0
+  }
+
+  It 'says when one changed there, puts it back after a backup, and takes them out when no longer chosen' {
+    [IO.File]::WriteAllText((Join-Path $skills 'own-one/SKILL.md'), "changed`n")
+    $check = Invoke-Float $sb @('doctor', '-Offline') -Environment $with
+    $check.ExitCode | Should -Not -Be 0
+    $check.Text | Should -Match 'skill own-one: differs'
+    (Invoke-Float $sb @('install', '-SkipPlugins') -Environment $with).ExitCode | Should -Be 0
+    Get-Content -Raw -LiteralPath (Join-Path $skills 'own-one/SKILL.md') | Should -Match 'Skill own-one'
+    @(Get-ChildItem -LiteralPath (Join-Path $sb.Home 'backups') -Recurse -File -Filter 'SKILL.md' | Where-Object { (Get-Content -Raw -LiteralPath $_.FullName) -eq "changed`n" }) | Should -HaveCount 1
+    # One skill no longer chosen goes; then all of them, with the component. Yours stays.
+    $file = Join-Path $sb.Repo 'float.local.json'
+    $local = Read-TestJson $file
+    $local['skills']['own-one'] = $false
+    Write-TestJson $file $local
+    (Invoke-Float $sb @('install', '-SkipPlugins') -Environment $with).ExitCode | Should -Be 0
+    Test-Path -LiteralPath (Join-Path $skills 'own-one') | Should -BeFalse
+    Test-Path -LiteralPath (Join-Path $skills 'demo/SKILL.md') | Should -BeTrue
+    Set-Components ([ordered]@{ workflow = $true; themes = $true; copilot = $false })
+    (Invoke-Float $sb @('install', '-SkipPlugins') -Environment $with).ExitCode | Should -Be 0
+    @(Get-ChildItem -LiteralPath $skills -Directory | ForEach-Object Name) | Should -Be @('own-two')
+  }
+}
+
 Describe "CLAUDE.md: float-ai's own section" {
   BeforeAll {
     $sb = New-FloatSandbox (Join-Path $TestDrive 'section')

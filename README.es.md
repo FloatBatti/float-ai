@@ -91,7 +91,7 @@ Una configuración hecha cuando el kit se llamaba poly o batrix sigue funcionand
 1. **Dónde:** de forma global, para todos los proyectos de esta máquina (`~/.claude`), o solo para el proyecto de la carpeta actual (su carpeta `.claude` y `.mcp.json`, que puedes incluir en el repositorio para que tu equipo tenga la misma configuración).
 2. **Persona:** Gentleman (mentor cálido, español rioplatense), Neutral (el mismo mentor, con voz neutra) o ninguna.
 3. **Respuestas:** concisas (sin preámbulo ni resúmenes), normales o detalladas.
-4. **Componentes:** el flujo de trabajo, los temas y cada servidor MCP (memoria Engram, CodeGraph, Context7...).
+4. **Componentes:** el flujo de trabajo, los temas, las skills para GitHub Copilot (apagado hasta que lo elijas: `install` copia entonces tus skills elegidas a `~/.copilot/skills`, salvo las de `manifest/copilot.json`, que necesitan Claude Code, y no toca una tuya con el mismo nombre) y cada servidor MCP (memoria Engram, CodeGraph, Context7...).
 5. **Permisos:** preguntar antes de usar herramientas (lo predeterminado), o usarlas sin preguntar.
 6. **Plugins y mods** para instalar.
 7. **Skills** para instalar.
@@ -144,6 +144,7 @@ El menú muestra sus opciones y, al lado, qué hace la que está marcada, en ven
 | Ruta | Contiene |
 | --- | --- |
 | `claude/` | Los archivos que se copian en `~/.claude`: las reglas propias de float-ai para `CLAUDE.md`, estilos de salida, temas, el comando `/rdd` y las skills que se mantienen aquí (los subagentes vienen de Gentle Shell y del instalador de Gentle AI). De `commands`, float-ai maneja solo `rdd.md`: tus propios comandos ahí nunca se nombran, se borran ni se exportan. `export` devuelve de `CLAUDE.md` solo las reglas propias de float-ai, nunca la parte de Gentle AI, y no toca los archivos del repositorio bajo `claude/` que ninguna entrada de `claudeFiles` cubre (como otros `commands`) |
+| `manifest/copilot.json` | Las skills que quedan afuera de la carpeta de GitHub Copilot, cada una con su motivo |
 | `manifest/settings.json` | Permisos, hooks, estilo de salida, plugins, marketplaces y opciones de plugins. `export` nunca trae aquí los hooks de Gentle AI (vienen de su instalador en cada instalación, con la ruta de esta máquina) |
 | `manifest/models.json` | Presets de modelos para los subagentes y qué hace cada subagente |
 | `manifest/mcp.json` | Servidores MCP. Los secretos nunca se guardan: los valores de `env` y `headers` quedan como `{{SECRET}}` |

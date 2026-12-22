@@ -287,6 +287,7 @@ function Invoke-Float($Sandbox, [string[]] $Arguments = @(), [hashtable] $Enviro
     FLOAT_STATE_DIR = $null
     FLOAT_BUNDLED = $null
     FLOAT_GENTLE_DIR = $null
+    FLOAT_COPILOT_DIR = $null
     # Gentle Shell's package; a test passes $null for a machine without it, where install looks
     # in npm's global folder: the sandbox's own, never this machine's.
     FLOAT_GENTLE_PACKAGE = $Sandbox.GentlePackage

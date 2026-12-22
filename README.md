@@ -91,7 +91,7 @@ A setup made while the kit was called poly or batrix keeps working: install read
 1. **Where:** globally, for every project on this machine (`~/.claude`), or for the project in the current folder only (its `.claude` folder and `.mcp.json`, which you can commit so your team gets the same setup).
 2. **Persona:** Gentleman (warm mentor, Rioplatense Spanish), Neutral (same mentor, neutral voice) or none.
 3. **Responses:** concise (no preamble, no recaps), normal or detailed.
-4. **Components:** the workflow, the themes, and each MCP server (Engram memory, CodeGraph, Context7...).
+4. **Components:** the workflow, the themes, the skills for GitHub Copilot (off until you choose it: `install` then copies your chosen skills to `~/.copilot/skills`, except the ones in `manifest/copilot.json`, which need Claude Code, and leaves any of yours with the same name alone), and each MCP server (Engram memory, CodeGraph, Context7...).
 5. **Permissions:** ask before running tools (the default), or run them without asking.
 6. **Plugins and mods** to install.
 7. **Skills** to install.
@@ -145,6 +145,7 @@ The menu shows its options and, beside them, what the focused one does, in windo
 | Path | Holds |
 | --- | --- |
 | `claude/` | Files copied into `~/.claude`: float-ai's own rules for `CLAUDE.md`, output styles, themes, the `/rdd` command and the skills maintained here (the subagents come from Gentle Shell and Gentle AI's installer). Of `commands`, float-ai manages only `rdd.md`: your own commands there are never named, pruned or exported. `export` takes back only float-ai's own rules from `CLAUDE.md`, never Gentle AI's part, and leaves alone the repository's files under `claude/` that no `claudeFiles` entry covers (such as other `commands`) |
+| `manifest/copilot.json` | The skills left out of GitHub Copilot's folder, each with why |
 | `manifest/settings.json` | Permissions, hooks, output style, plugins, marketplaces and plugin options. `export` never brings Gentle AI's hooks here (they come from its installer on every install, with this machine's path) |
 | `manifest/models.json` | Model presets for the subagents, and what each subagent does |
 | `manifest/mcp.json` | MCP servers. Secrets are never stored: `env` and `headers` values are kept as `{{SECRET}}` |
