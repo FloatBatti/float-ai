@@ -1719,6 +1719,53 @@ Describe 'the skills record: installing, removing by name, and a move that fails
   }
 }
 
+Describe 'plugins turned off in Claude Code' {
+  BeforeAll {
+    # Three the manifest turns on: one the person turned off, one left on, and one turned off
+    # in the settings but not installed. mine@x is the person's own.
+    function New-OffSandbox([string] $Name) {
+      $sb = New-FloatSandbox (Join-Path $TestDrive "off-$Name")
+      $file = Join-Path $sb.Repo 'manifest/settings.json'
+      $settings = Read-TestJson $file
+      $settings['enabledPlugins'] = [ordered]@{ 'off@m' = $true; 'on@m' = $true; 'gone@m' = $true }
+      Write-TestJson $file $settings
+      Write-TestJson (Join-Path $sb.Home 'plugins/installed_plugins.json') ([ordered]@{ version = 2; plugins = [ordered]@{
+            'off@m' = @([ordered]@{ scope = 'user'; installPath = 'x' })
+            'on@m' = @([ordered]@{ scope = 'user'; installPath = 'x' })
+          } })
+      Write-TestJson (Join-Path $sb.Home 'settings.json') ([ordered]@{ enabledPlugins = [ordered]@{ 'off@m' = $false; 'on@m' = $true; 'gone@m' = $false; 'mine@x' = $false } })
+      return $sb
+    }
+  }
+
+  It 'stay off after an install, which says so, and are no difference for doctor' {
+    $sb = New-OffSandbox 'keep'
+    $run = Invoke-Float $sb @('install')
+    $run.ExitCode | Should -Be 0 -Because $run.Text
+    $run.Text | Should -Match 'left off, as you have it in Claude Code: off@m'
+    $on = (Read-TestJson (Join-Path $sb.Home 'settings.json'))['enabledPlugins']
+    $on['off@m'] | Should -BeFalse
+    $on['on@m'] | Should -BeTrue
+    $on['mine@x'] | Should -BeFalse
+    # Not installed: choosing it in float-ai installs it, turned on.
+    $on['gone@m'] | Should -BeTrue
+    Get-Content $sb.Log | Should -Contain 'plugin install gone@m'
+    Get-Content $sb.Log | Should -Not -Contain 'plugin install off@m'
+    (Invoke-Float $sb @('doctor', '-Offline')).Text | Should -Not -Match 'settings\.enabledPlugins differs'
+  }
+
+  It 'stay off in a project, in the file where they were turned off' {
+    $sb = New-OffSandbox 'project'
+    $project = Join-Path $sb.Root 'app'
+    Write-TestJson (Join-Path $project '.claude/settings.json') ([ordered]@{ enabledPlugins = [ordered]@{ 'off@m' = $false } })
+    $run = Invoke-Float $sb @('install', '-Project', $project)
+    $run.ExitCode | Should -Be 0 -Because $run.Text
+    $on = (Read-TestJson (Join-Path $project '.claude/settings.json'))['enabledPlugins']
+    $on['off@m'] | Should -BeFalse
+    $on['on@m'] | Should -BeTrue
+  }
+}
+
 Describe 'the install record' {
   BeforeAll {
     $sb = New-FloatSandbox (Join-Path $TestDrive 'record')
