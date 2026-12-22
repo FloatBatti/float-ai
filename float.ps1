@@ -1969,7 +1969,9 @@ function Install-Plugins {
       default { $null }
     }
     if ($null -eq $where) { Warn (T "marketplace '{0}' has a source this script does not know: add it by hand" @($name)); continue }
-    Invoke-Claude (@('plugin', 'marketplace', 'add', $where) + $scope)
+    # sparsePaths: only those folders of a large repository are downloaded.
+    $sparse = @(if ($source.Contains('sparsePaths')) { '--sparse'; $source['sparsePaths'] })
+    Invoke-Claude (@('plugin', 'marketplace', 'add', $where) + $scope + $sparse)
   }
   foreach ($id in @($settings.enabledPlugins.Keys)) {
     if ((Test-PluginInstalled $id) -or -not $settings.enabledPlugins[$id]) { continue }

@@ -28,6 +28,9 @@ Describe 'the manifest lists the Claude Code mods' {
     @($used | Where-Object { $markets -notcontains $_ -and $_ -ne 'anthropic-plugin-directory' }) | Should -BeNullOrEmpty
     @($markets | Where-Object { $used -notcontains $_ }) | Should -BeNullOrEmpty
     $settings['extraKnownMarketplaces']['float-ai']['source']['path'] | Should -Be '{{WORKSPACE}}/mods'
+    # brag's full mode hands its film to Hyperframes. Its repository is large: only the plugin's folders come down.
+    $settings['enabledPlugins']['hyperframes@hyperframes'] | Should -BeTrue
+    $settings['extraKnownMarketplaces']['hyperframes']['source']['sparsePaths'] | Should -Be @('.claude-plugin', 'skills')
     $clones = @((Read-TestJson (Join-Path $RepoRoot 'manifest/clones.json'))['clones'])
     @($clones | ForEach-Object { $_['dir'] }) | Should -Be @('claude-code-playground', 'ray-amjad-claude-code-mods')
     $clones[1]['marketplacePatch']['name'] | Should -Be 'ray-amjad-mods'
@@ -834,6 +837,24 @@ Describe 'the machine interface: api state, api save and JSON events' {
     $events = Get-Events $run.Text
     @($events | Where-Object { $_['type'] -eq 'drift' -and $_['text'] -match 'CLAUDE\.md' }).Count | Should -Be 1
     @($events | Where-Object { $_['type'] -eq 'ok' }).Count | Should -BeGreaterThan 0
+  }
+}
+
+Describe 'a marketplace in a large repository' {
+  It 'is added with only the folders it names' {
+    $sb = New-FloatSandbox (Join-Path $TestDrive 'sparse')
+    $settingsFile = Join-Path $sb.Repo 'manifest/settings.json'
+    $settings = Read-TestJson $settingsFile
+    $settings['enabledPlugins'] = [ordered]@{ 'film@big' = $true; 'tool@small' = $true }
+    $settings['extraKnownMarketplaces'] = [ordered]@{
+      big = [ordered]@{ source = [ordered]@{ source = 'github'; repo = 'a/big'; sparsePaths = @('.claude-plugin', 'skills') } }
+      small = [ordered]@{ source = [ordered]@{ source = 'github'; repo = 'a/small' } }
+    }
+    Write-TestJson $settingsFile $settings
+    $run = Invoke-Float $sb @('install')
+    $run.ExitCode | Should -Be 0 -Because $run.Text
+    Get-Content $sb.Log | Should -Contain 'plugin marketplace add a/big --sparse .claude-plugin skills'
+    Get-Content $sb.Log | Should -Contain 'plugin marketplace add a/small'
   }
 }
 
