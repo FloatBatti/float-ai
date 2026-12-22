@@ -124,6 +124,17 @@ function Get-ClosestCommand([string] $Typed) {
   return $best
 }
 
+# The option closest to $Typed, or '': the same letters (--dry-run is -DryRun), or one typo away.
+function Get-ClosestOption([string] $Typed) {
+  $bare = ($Typed -replace '-', '').ToLowerInvariant()
+  foreach ($allowed in 0, 1) {
+    foreach ($name in 'DryRun', 'Prune', 'SkipPlugins', 'Offline', 'Project') {
+      if ((Get-EditDistance $bare $name.ToLowerInvariant()) -eq $allowed) { return "-$name" }
+    }
+  }
+  return ''
+}
+
 # How many letters to add, take out or change to go from $A to $B.
 function Get-EditDistance([string] $A, [string] $B) {
   $row = @(0..$B.Length)
@@ -139,16 +150,19 @@ function Get-EditDistance([string] $A, [string] $B) {
 }
 
 # Whether what was typed is for help: $null when a command (or the menu) should run. Else the
-# command to explain (Topic, '' for all of them) or the one that does not exist (Unknown).
+# command to explain (Topic, '' for all of them), the one that does not exist (Unknown), or the
+# option that does not (Option): PowerShell hands over as a name what is no option of float.ps1.
 function Get-HelpRequest([string] $Command, [string[]] $Names) {
   $words = @($Names | Where-Object { $_ -and $HelpFlags -notcontains $_ })
   $asked = @($Names | Where-Object { $HelpFlags -contains $_ }).Count -gt 0
+  $option = "$($words | Where-Object { $_ -match '^--?[a-z]' } | Select-Object -First 1)"
   $topic = if ($Command -eq 'help' -or $HelpFlags -contains $Command -or (-not $Command -and $asked)) { "$($words | Select-Object -First 1)" }
     elseif ($Command) { $Command }
+    elseif ($option) { '' }
     else { return $null }
   $known = -not $topic -or $topic -eq 'help' -or (Get-HelpEntries).Name -contains $topic
-  if ($known -and $topic -eq $Command -and $topic -and $topic -ne 'help' -and -not $asked) { return $null }
-  return [pscustomobject]@{ Topic = $(if ($known -and $topic -ne 'help') { $topic } else { '' }); Unknown = $(if ($known) { '' } else { $topic }) }
+  if ($known -and $topic -eq $Command -and $topic -and $topic -ne 'help' -and -not $asked -and -not $option) { return $null }
+  return [pscustomobject]@{ Option = $(if ($known -and -not $asked) { $option } else { '' }); Topic = $(if ($known -and $topic -ne 'help') { $topic } else { '' }); Unknown = $(if ($known) { '' } else { $topic }) }
 }
 
 # A row of help: what to type, and what it does beside it, wrapping under itself.
@@ -165,6 +179,14 @@ function Show-Help($Request) {
     $closest = Get-ClosestCommand $Request.Unknown
     if ($closest) { Say (T 'Did you mean float-ai {0}?' @($closest)) }
     Say (T 'See every command with: float-ai help')
+    return 1
+  }
+  if ($Request.Option) {
+    $text = T '{0} is not an option of float-ai: nothing was run' @($Request.Option)
+    if ($script:Events) { Write-Event 'error' $text } else { Warn $text }
+    $closest = Get-ClosestOption $Request.Option
+    if ($closest) { Say (T 'Did you mean {0}?' @($closest)) }
+    Say (T 'See the options with: float-ai help {0}' @($(if ($Request.Topic) { $Request.Topic } else { 'install' })))
     return 1
   }
   $entries = Get-HelpEntries

@@ -119,7 +119,7 @@ The menu shows its options and, beside them, what the focused one does, in windo
 | Command | What it does |
 | --- | --- |
 | `float-ai` or `./float.ps1` | Opens the menu: set up, change models, update float-ai, its tools or its skills, check, list, see, update or uninstall every mod, plugin and skill, see the backups and optimize your `CLAUDE.md`, switch between global and this project. Its header shows float-ai's branch and commit, the scope, and whether float-ai is up to date; a ★ marks float-ai, the tools or the skills when something newer exists, from a check the menu runs in the background (`check-updates`). |
-| `float-ai help` | Lists every command in a line each. `float-ai help replace`, or `float-ai replace --help`, explains one with its options and examples. A command that does not exist runs nothing and names the closest one. Also in the menu as **float-ai's commands**. |
+| `float-ai help` | Lists every command in a line each. `float-ai help replace`, or `float-ai replace --help`, explains one with its options and examples. A command or an option that does not exist runs nothing and names the closest one. Also in the menu as **float-ai's commands**. |
 | `float-ai setup` | Goes straight to the nine setup steps. |
 | `float-ai upgrade` | Updates float-ai (`git pull`) and Gentle Shell (`npm install -g gentle-pi@latest`, when it is installed and npm has a newer one), and reinstalls both with your choices. `-Offline`, `-Project` or `FLOAT_GENTLE_PACKAGE` leave Gentle Shell as it is. Also in the menu as **Update float-ai**. |
 | `./float.ps1 models` | Changes the subagents' models: a preset, or a model and effort per agent. |

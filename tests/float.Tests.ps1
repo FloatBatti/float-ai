@@ -4821,6 +4821,20 @@ Describe 'help: every command, with what it does' {
     }
   }
 
+  It 'refuses an option that does not exist, runs nothing and names the closest one: <typed>' -TestCases @(
+    @{ typed = 'install --dry-run'; words = @('install', '--dry-run'); closest = '-DryRun' }
+    @{ typed = 'install -DryRum'; words = @('install', '-DryRum'); closest = '-DryRun' }
+    @{ typed = 'replace all --preview'; words = @('replace', 'all', '--preview'); closest = '' }
+    @{ typed = '--dry-run, with no command'; words = @('--dry-run'); closest = '-DryRun' }
+  ) {
+    $before = Get-Installed
+    $run = Invoke-Float $sb $words -Environment @{ FLOAT_KEYS = 'Escape' }
+    $run.ExitCode | Should -Be 1 -Because $run.Text
+    $run.Text | Should -Match "$($words[-1]) is not an option of float-ai"
+    if ($closest) { $run.Text | Should -Match "Did you mean $closest\?" } else { $run.Text | Should -Not -Match 'Did you mean' }
+    Get-Installed | Should -Be $before
+  }
+
   It 'opens the same list from the menu, after the commands of Claude' {
     $run = Invoke-Float $sb -Environment @{ FLOAT_LINES = '50'; FLOAT_COLUMNS = '110'; FLOAT_KEYS = (Join-Keys @('Down', 9, 'Enter', 'Down', 'Escape', 'Escape')) }
     $run.ExitCode | Should -Be 0 -Because $run.Text
