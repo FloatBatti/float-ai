@@ -449,7 +449,7 @@ Describe 'the console: header, update stars, live install and its summary' {
     $run.Text | Should -Match '100%'
     $run.Text | Should -Match "$([char] 0x2713) Files"
     $summary = Get-Summary $run.Text
-    $summary | Should -Match "$([char] 0x2714) Done"
+    $summary | Should -Match "$([char] 0x2713) Done"
     $summary | Should -Match 'Files \d+'
     $summary | Should -Match 'Restart Claude Code'
     # The log lives in the Claude folder; a long path wraps onto the next line of the box.
@@ -529,7 +529,7 @@ Describe 'the console: header, update stars, live install and its summary' {
     $path = @($first.Shim) + @(if ($onPath) { $first.Bin }) + @($env:PATH -split [regex]::Escape($sep) | Where-Object { $_ -and -not (Get-ChildItem -LiteralPath $_ -Filter 'float-ai*' -ErrorAction SilentlyContinue) })
     $run = Invoke-Float $first @('install', '-SkipPlugins') -Environment @{ FLOAT_LIVE = '1'; FLOAT_COLUMNS = '100'; FLOAT_LINES = '40'; PATH = ($path -join $sep) }
     $run.ExitCode | Should -Be 0 -Because $run.Text
-    ([regex]::Matches($run.Text, [regex]::Escape("$([char] 0x2714) Done"))).Count | Should -Be 1 -Because $run.Text
+    ([regex]::Matches($run.Text, [regex]::Escape("$([char] 0x2713) Done"))).Count | Should -Be 1 -Because $run.Text
     $summary = Get-Summary $run.Text
     $summary | Should -Match 'Restart Claude Code'
     $summary | Should -Match 'float-ai command'
@@ -627,6 +627,92 @@ Describe 'the console: header, update stars, live install and its summary' {
     $run.Text | Should -Match "$([char] 0x25C6) Files"
     $run.Text | Should -Not -Match '100%'
     $run.Text | Should -Not -Match ([regex]::Escape([string] [char] 0x256D))
+  }
+}
+
+Describe 'the console in two columns' {
+  BeforeAll {
+    $sb = New-FloatSandbox (Join-Path $TestDrive 'columns')
+    $rule = [string] [char] 0x2502
+    $wide = @{ FLOAT_LINES = '40'; FLOAT_COLUMNS = '110' }
+    $live = $wide + @{ FLOAT_LIVE = '1' }
+    # Everything installed, so a check has nothing to say but what a test changes.
+    (Invoke-Float $sb @('install', '-SkipPlugins')).ExitCode | Should -Be 0
+    # The last frame of a run: what is on the screen at the end of it.
+    function Get-LastFrame([string] $Text) { return $Text.Substring($Text.LastIndexOf("  $([char] 0x25C6) float-ai  $([char] 0x203A)")) }
+  }
+
+  It 'explains the focused option beside the list, and the keys stay in place as it moves' {
+    $frames = Get-MenuFrames (Invoke-Float $sb -Environment ($wide + @{ FLOAT_KEYS = 'Down,Down,Escape' })).Text
+    $frames.Count | Should -Be 3
+    ($frames[0] -join "`n") | Should -Match "Set up\s+$rule SET UP"
+    ($frames[2] -join "`n") | Should -Match "$rule UPDATE FLOAT-AI"
+    ($frames[2] -join "`n") | Should -Match "$rule get the latest float-ai and Gentle Shell"
+    @($frames | ForEach-Object { $_.Count } | Sort-Object -Unique).Count | Should -Be 1
+  }
+
+  It 'keeps one column in a narrow window' {
+    $frames = Get-MenuFrames (Invoke-Float $sb -Environment @{ FLOAT_KEYS = 'Escape'; FLOAT_LINES = '40'; FLOAT_COLUMNS = '80' }).Text
+    ($frames[0] -join "`n") | Should -Not -Match "$rule SET UP"
+    ($frames[0] -join "`n") | Should -Match 'choose where, persona'
+  }
+
+  It 'shows a check by its sections, first the one that differs, and reads on in a long one' {
+    $skill = Join-Path $sb.Home 'skills/own-one/SKILL.md'
+    $saved = [IO.File]::ReadAllText($skill)
+    [IO.File]::WriteAllText($skill, 'changed here')
+    try {
+      # Main menu: Check; then its first section, read on; back; quit.
+      $keys = Join-Keys @('Down', 6, 'Enter', 'Up', 'PageDown', 'Enter', 'Escape')
+      $run = Invoke-Float $sb -Environment @{ FLOAT_KEYS = $keys; FLOAT_LIVE = '1'; FLOAT_COLUMNS = '110'; FLOAT_LINES = '24' }
+      $run.ExitCode | Should -Be 0 -Because $run.Text
+      $page = @((Get-MenuFrames $run.Text) | Where-Object { ($_ -join "`n") -match 'PgUp PgDn' })
+      $page.Count | Should -Be 3
+      ($page[0] -join "`n") | Should -Match '1 difference'
+      ($page[0] -join "`n") | Should -Match "$([char] 0x258C)\s+Files\s+$([char] 0x25B2) 1\s+$rule"
+      ($page[0] -join "`n") | Should -Match "$rule FILES"
+      ($page[0] -join "`n") | Should -Match "$rule ~ .*own-one"
+      foreach ($frame in $page) { $frame.Count | Should -BeLessOrEqual 23 }
+    }
+    finally { [IO.File]::WriteAllText($skill, $saved) }
+  }
+
+  It 'updates on one screen, which ends with what each one went to' {
+    $keys = Join-Keys @('Down', 4, 'Enter', 'A', 'Enter', 'Enter', 'Escape')
+    $run = Invoke-Float $sb -Environment ($live + @{ FLOAT_KEYS = $keys })
+    $run.ExitCode | Should -Be 0 -Because $run.Text
+    $end = $run.Text.Substring($run.Text.IndexOf('100%'))
+    $end | Should -Match "$rule $([char] 0x2713) Done\."
+    $end | Should -Match "$rule $([char] 0x2713) demo updated to"
+    $end | Should -Match 'Restart Claude Code so it loads the new skills'
+    $end | Should -Match 'float-ai-update\.log'
+  }
+
+  It 'heads the box with the failure, and a warning wraps inside it' {
+    $tools = Join-Path $sb.Repo 'manifest/tools.json'
+    $saved = [IO.File]::ReadAllText($tools)
+    $fails = Join-Path $sb.Shim 'float-test-fails.ps1'
+    Set-Content -LiteralPath $fails -Value 'Write-Output "could not reach https://example.com/a-release"; exit 4'
+    $git = [ordered]@{ name = 'git'; neededBy = 'tests'; install = 'git'; version = @('git', '--version'); update = [ordered]@{ windows = @('float-test-fails'); other = @('float-test-fails') } }
+    Write-TestJson $tools ([ordered]@{ tools = @($git) })
+    try {
+      $keys = Join-Keys @('Down', 3, 'Enter', 'A', 'Enter', 'Enter', 'Escape')
+      $run = Invoke-Float $sb -Environment ($live + @{ FLOAT_KEYS = $keys })
+      $run.ExitCode | Should -Be 0 -Because $run.Text
+      $end = $run.Text.Substring($run.Text.IndexOf('100%'))
+      $end | Should -Match "$rule $([char] 0x25B2) 1 tool\(s\) could not be updated"
+      $end | Should -Match 'git update failed \(exit 4\)'
+      $end | Should -Not -Match "$([char] 0x2713) Done"
+      Get-Content -Raw -LiteralPath (Join-Path $sb.Home 'float-ai-update.log') | Should -Match 'https://example.com/a-release'
+    }
+    finally { [IO.File]::WriteAllText($tools, $saved); Remove-Item -LiteralPath $fails }
+  }
+
+  It 'goes straight back to the menu from a list left with esc' {
+    $keys = Join-Keys @('Down', 4, 'Enter', 'Escape', 'Escape')
+    $run = Invoke-Float $sb -Environment ($wide + @{ FLOAT_KEYS = $keys })
+    $run.ExitCode | Should -Be 0 -Because $run.Text
+    $run.Text | Should -Not -Match 'back to the menu'
   }
 }
 
@@ -2005,7 +2091,7 @@ Describe "Gentle Shell: its workflow agents in place of float-ai's own" {
 
   It 'installs without warnings' {
     $install.ExitCode | Should -Be 0 -Because $install.Text
-    $install.Text | Should -Not -Match ([regex]::Escape([string] [char] 0x26A0))
+    $install.Text | Should -Not -Match ([regex]::Escape([string] [char] 0x25B2))
   }
 
   It "copies Gentle Shell's explorer, verifier and worker with Claude Code's tool names" {
@@ -2693,7 +2779,7 @@ Describe "Gentle AI's installer: its Claude Code edition, with float-ai's own on
     foreach ($lens in 'review-risk', 'review-resilience', 'review-readability', 'review-reliability', 'review-refuter') {
       Get-Content -Raw (Join-Path $sb.Home "agents/$lens.md") | Should -Match "Gentle AI's $lens\."
     }
-    $install.Text | Should -Not -Match ([regex]::Escape([string] [char] 0x26A0)) -Because 'nothing is missing'
+    $install.Text | Should -Not -Match ([regex]::Escape([string] [char] 0x25B2)) -Because 'nothing is missing'
     $judge = Get-Content -Raw (Join-Path $sb.Home 'agents/jd-judge-a.md')
     $judge | Should -Match "Gentle AI's judge A for Claude Code\."
     $judge | Should -Match '(?m)^tools: Read, Glob, Grep$'
