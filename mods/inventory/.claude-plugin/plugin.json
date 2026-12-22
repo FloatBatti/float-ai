@@ -7,8 +7,8 @@
     "language": {
       "type": "string",
       "title": "Explanation language",
-      "description": "The language Haiku writes its explanations in.",
-      "default": "Spanish"
+      "description": "The language Haiku writes its explanations in. Empty: the one chosen in Claude Code, or in float-ai.",
+      "default": ""
     }
   },
   "license": "MIT"

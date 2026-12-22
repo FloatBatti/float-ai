@@ -1249,7 +1249,7 @@ function Get-SettingsTargets {
   $wanted = Get-WantedSettings
   # Paths on this machine: in a project, they go to settings.local.json.
   $gentleEnv = Get-ProfileEnv
-  if (-not $script:ProjectDir) { return , @(Set-PluginsLeftOff ([ordered]@{ File = 'settings.json'; Wanted = $wanted; Env = $gentleEnv })) }
+  if (-not $script:ProjectDir) { return , @(Set-PluginsLeftOff ([ordered]@{ File = 'settings.json'; Wanted = $wanted; Env = (Add-ModsLanguage $gentleEnv) })) }
   $shared = [ordered]@{}
   $local = [ordered]@{}
   if ($wanted.Contains('outputStyle')) { $local['outputStyle'] = $wanted['outputStyle'] }
@@ -1328,6 +1328,27 @@ function Get-ProfileEnv {
   if ($null -eq $out) { $out = [ordered]@{} }
   foreach ($name in @($GentleAiEnv.Keys)) { $out[$name] = $GentleAiEnv[$name] }
   return $out
+}
+
+# The language of these menus, for float-ai's own mods, which speak it unless Claude Code's own
+# `language` says otherwise. Nothing is added while the person has chosen none.
+function Add-ModsLanguage($Env) {
+  $language = Get-SavedLanguage
+  if (-not $language) { return $Env }
+  $out = if ($null -eq $Env) { [ordered]@{} } else { Copy-Dict $Env }
+  $out['FLOAT_MODS_LANG'] = $language
+  return $out
+}
+
+# A language changed in the menu reaches the mods without an install, once an install told them one.
+function Sync-ModsLanguage {
+  if ($DryRun) { return }
+  $path = Join-Path $GlobalClaudeDir 'settings.json'
+  $settings = Read-Json $path
+  $vars = $settings['env']
+  if ($vars -isnot [System.Collections.IDictionary] -or -not $vars.Contains('FLOAT_MODS_LANG') -or $vars['FLOAT_MODS_LANG'] -eq (Get-SavedLanguage)) { return }
+  Backup $path
+  Write-Json $path (Set-GentleEnv $settings ([ordered]@{ FLOAT_MODS_LANG = Get-SavedLanguage }))
 }
 
 # $Settings with the variables of $Env set or taken out of its env; the rest of env is yours.
@@ -3950,7 +3971,7 @@ function Test-All {
         if (Test-Path -LiteralPath $value -PathType Leaf) { Ok "$label.env.$name" }
         else { Drift-Note (T '{0} names a file that is not there: {1} (the next install fixes it)' @("$label.env.$name", $value)) }
       }
-      foreach ($name in @($GentleAiEnv.Keys)) {
+      foreach ($name in @($GentleAiEnv.Keys) + 'FLOAT_MODS_LANG') {
         if ($null -eq $target.Env -or -not $target.Env.Contains($name)) { continue }
         $value = if ($have.Contains($name)) { [string] $have[$name] } else { $null }
         if ($value -ne $target.Env[$name]) { Drift-Note (T '{0} differs' @("$label.env.$name")) } else { Ok "$label.env.$name" }
@@ -5810,7 +5831,7 @@ function Select-Language {
     New-Option 'en' 'English' 'menus in English'
     New-Option 'es' 'Español' 'menús en español'
   ) $script:Language
-  if ($null -ne $value) { Save-Language $value }
+  if ($null -ne $value) { Save-Language $value; Sync-ModsLanguage }
   return $value
 }
 

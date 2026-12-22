@@ -69,7 +69,7 @@ const RUN = {
   presentation: { isFullscreen: true, columns: 120 },
 } as const
 
-type Ask = { model: string; prompt: unknown }
+type Ask = { model: string; prompt: unknown; system?: unknown }
 type Run = { argv: readonly string[]; cwd: string | undefined }
 
 // The engine hands paths over in the platform's own spelling.
@@ -78,6 +78,9 @@ const norm = (path: string) => path.replace(/\\/g, '/')
 type Setup = {
   files: Record<string, string>
   dirs: Record<string, string[]>
+  /** Claude Code's `language`, and the one float-ai's install left. */
+  claude?: string
+  float?: string
   /** What `float.ps1 skills` does to the fake setup; returns its exit code. */
   onUpdate?: (files: Record<string, string>) => number
 }
@@ -103,7 +106,10 @@ function engine(
     return { value: { exitCode, stdout, stderr: '', isStdoutTruncated: false, isStderrTruncated: false } }
   })
   on('ui.toast', () => ({ value: undefined }))
-  on('env.get', (_, e) => ({ value: e.name === 'USERPROFILE' ? 'C:\\Users\\me' : undefined }))
+  on('env.get', (_, e) => ({
+    value: e.name === 'USERPROFILE' ? 'C:\\Users\\me' : e.name === 'FLOAT_MODS_LANG' ? setup.float : undefined,
+  }))
+  on('settings.read', () => ({ value: setup.claude === undefined ? {} : { language: setup.claude } }) as never)
   on('fs.read', (_, e) => {
     const text = files[norm(e.path)]
     if (text === undefined) throw new Error(`ENOENT ${e.path}`)
@@ -124,7 +130,7 @@ function engine(
     return { value: { isSet: true, version: 1 } }
   })
   on('model.complete', (_, e) => {
-    asks.push({ model: e.model, prompt: e.prompt })
+    asks.push({ model: e.model, prompt: e.prompt, system: e.system })
     return { value: { isAnswered: true, text: 'Muestra un árbol de archivos.', usage: USAGE } }
   })
 }
@@ -240,6 +246,25 @@ for (const surface of ['terminal', 'desktop'] as const) {
     await ui.press({ key: 'back' })
     await ui.press({ key: 'skill:archify@user' })
     expect(await ui.find({ type: 'Text', text: /float\.ps1 skills failed: ! could not reach/ })).toBeDefined()
+    await ui.unmount()
+  })
+}
+
+// The pane speaks Spanish or English; Haiku explains in the language chosen, whichever it is.
+for (const { claude, float, back, explains } of [
+  { claude: undefined, float: 'es', back: 'Volver', explains: 'Write in Spanish' },
+  { claude: undefined, float: undefined, back: 'Back', explains: 'Write in English' },
+  { claude: 'french', float: 'es', back: 'Back', explains: 'Write in french' },
+]) {
+  test(`Claude Code in ${claude ?? 'no language'}, float-ai in ${float ?? 'none'}`, async ($, on) => {
+    const asks: Ask[] = []
+    engine(on, asks, new Map(), [], { files: { ...FILES }, dirs: { ...DIRS }, claude, float })
+    await $.command.run(RUN as never)
+    const ui = await $.ui.mount(PANE('terminal'))
+    await ui.press({ key: 'mod:filetree@claude-code-filetree' })
+    expect((await ui.find({ key: 'back' }))?.text).toContain(back)
+    await ui.press({ key: 'explain' })
+    expect(String(asks[0]?.system)).toContain(explains)
     await ui.unmount()
   })
 }
