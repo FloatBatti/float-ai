@@ -5541,7 +5541,7 @@ function Update-Piece($Item, [hashtable] $Fresh) {
   Enter-LiveItem $Item.Name
   if ($Item.Way -eq 'git') {
     $dir = Join-Path $ClaudeDir "skills/$($Item.Name)"
-    Step 'git pull --ff-only'
+    Step (T '{0} in {1}' @('git pull --ff-only', (Format-Home $dir)))
     if ($DryRun) { return 0 }
     $before = "$(git -C $dir rev-parse --short HEAD 2>$null)".Trim()
     if (@(Invoke-Program @('git', '-C', $dir, 'pull', '--ff-only'))[-1] -ne 0) { Warn (T '{0} was not updated' @($Item.Name)); return 1 }
