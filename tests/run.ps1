@@ -59,6 +59,8 @@ $run = {
   $config.Run.PassThru = $true
   $config.Filter.Line = $Lines.Split('|')
   $config.Output.Verbosity = 'Detailed'
+  # Each group would make Pester's registry key on Windows: at the same time, one of them fails.
+  $config.TestRegistry.Enabled = $false
   if ($File) { $config.TestResult.Enabled = $true; $config.TestResult.OutputPath = $File }
   $result = Invoke-Pester -Configuration $config
   $broken = $result.FailedCount + $result.FailedBlocksCount + $result.FailedContainersCount
