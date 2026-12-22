@@ -15,6 +15,7 @@ function Test-All {
   $repoFiles = Get-ManagedFiles $RepoClaude
   $machineFiles = Get-MachineFiles
   if ($repoFiles -contains 'CLAUDE.md' -and (Test-ClaudeMdBroken)) { Drift-Note $BrokenSection }
+  if ($repoFiles -contains 'CLAUDE.md') { Show-GentleTwice }
   foreach ($relative in $repoFiles) {
     $target = Join-Path $ClaudeDir $relative
     if (-not (Test-Path -LiteralPath $target)) { Drift-Note (T 'missing on this machine: {0}' @($relative)); continue }

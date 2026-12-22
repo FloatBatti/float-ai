@@ -360,6 +360,7 @@ function Get-MainOptions {
     New-Option 'commands' (T "Claude's commands") (T 'what you can type in Claude Code after a slash, such as /inventory, and what each one does') '' $keep
   )
   $options += New-Option 'claudemd' (T 'CLAUDE.md and backups') (T 'see the .md backups, or tighten your own rules with Claude') '' $more
+  if (-not $script:ProjectDir) { $options += New-Option 'replace' (T 'Replace what is here') (T "take out what Gentle AI's own installer or you had for Claude Code, with backups, and leave float-ai in its place") '' $more }
   if (-not $script:ProjectDir) { $options += New-Option 'export' (T "Save this machine's changes") (T 'copy them into the repository, then review with git diff') '' $more }
   if ($script:ProjectDir) { $options += New-Option 'global' (T 'Switch to global') (T 'work on the setup for every project') '' $more }
   elseif ($StartDir -ne $Root -and -not (Test-HomeFolder $StartDir)) { $options += New-Option 'project' (T 'Switch to this project') (Format-Home $StartDir) '' $more }
@@ -397,6 +398,7 @@ function Invoke-Menu {
       'skills' { Invoke-SkillsMenu }
       'pieces' { Invoke-PiecesMenu }
       'commands' { Invoke-CommandsMenu }
+      'replace' { Invoke-ReplaceMenu }
       'claudemd' { if (Invoke-ClaudeMdMenu) { continue menu } }
       'link' { $null = Install-Link }
     }

@@ -1901,6 +1901,110 @@ Describe 'mods, plugins and skills: update or uninstall each one' {
   }
 }
 
+Describe 'replace: float-ai in place of what was here' {
+  BeforeAll {
+    # A machine Gentle AI's own installer set up, with things of the person's beside it.
+    function New-GentleMachine([string] $Name) {
+      $sb = New-FloatSandbox (Join-Path $TestDrive "replace-$Name")
+      $ai = Join-Path $sb.Root 'gentle/gentle-ai.ps1'
+      New-GentleAiInstaller $ai
+      $homeWas = $env:HOME
+      try { $env:HOME = Split-Path -Parent $sb.Home; & (Get-Process -Id $PID).Path -NoProfile -File $ai install --agent claude-code --persona gentleman | Out-Null }
+      finally { $env:HOME = $homeWas }
+      Add-Content -LiteralPath (Join-Path $sb.Home 'CLAUDE.md') -Value "`n## Mine`n`nAlways write tests."
+      foreach ($skill in 'sdd-apply', 'hand-made') { Set-TestText (Join-Path $sb.Home "skills/$skill/SKILL.md") "---`nname: $skill`n---" }
+      Set-TestText (Join-Path $sb.Home 'agents/mine.md') 'My agent.'
+      $file = Join-Path $sb.Home 'settings.json'
+      $settings = Read-TestJson $file
+      $settings['permissions'] = [ordered]@{ defaultMode = 'plan'; deny = @('Read(mine)') }
+      $settings['hooks']['Stop'] = @($settings['hooks']['Stop']) + [ordered]@{ matcher = ''; hooks = @([ordered]@{ type = 'command'; command = '"C:/tools/gentle-ai.exe" my-own-check' }) }
+      Write-TestJson $file $settings
+      Write-TestJson (Join-Path $sb.Home '.claude.json') ([ordered]@{ mcpServers = [ordered]@{ local = [ordered]@{ command = 'runner' } } })
+      return [pscustomobject]@{ Sb = $sb; With = @{ FLOAT_GENTLE_AI = $ai }; Settings = $file; Rules = Join-Path $sb.Home 'CLAUDE.md' }
+    }
+    function Set-TestText([string] $Path, [string] $Text) { New-Item -ItemType Directory -Force -Path (Split-Path -Parent $Path) | Out-Null; Set-Content -LiteralPath $Path -Value $Text }
+    function Get-AllCommands([string] $Path) { $hooks = (Read-TestJson $Path)['hooks']; return @(foreach ($event in $hooks.Keys) { $hooks[$event] | ForEach-Object { $_['hooks'] } | ForEach-Object { $_['command'] } }) }
+    function Get-RulesCount([string] $Path) { return [regex]::Matches((Get-Content -Raw -LiteralPath $Path), '<!-- gentle-ai:orchestrator -->').Count }
+  }
+
+  It "takes out only what Gentle AI's installer left, and install pointed at the doubled rules" {
+    $m = New-GentleMachine 'gentle'
+    $run = Invoke-Float $m.Sb @('install', '-SkipPlugins') -Environment $m.With
+    $run.Text | Should -Match "CLAUDE\.md also has the rules Gentle AI's own installer wrote"
+    Get-RulesCount $m.Rules | Should -Be 2
+    $list = (Invoke-Float $m.Sb @('replace') -Environment $m.With).Text
+    foreach ($name in 'rules:gentle-ai', 'hooks:gentle-ai', 'skill:go-testing', 'skill:sdd-apply') { $list | Should -Match "Gentle AI $name " }
+    foreach ($name in 'mcp:local', 'skill:hand-made', 'file:agents/mine\.md', 'hooks:yours', 'settings:yours', 'rules:yours') { $list | Should -Match "yours +$name " }
+    $run = Invoke-Float $m.Sb @('replace', 'gentle', '-SkipPlugins') -Environment $m.With
+    $run.ExitCode | Should -Be 0 -Because $run.Text
+    $run.Text | Should -Match "'gentle-ai install' and 'gentle-ai sync' for Claude Code would bring its own files back"
+    $run.Text | Should -Not -Match 'also has the rules'
+    Get-RulesCount $m.Rules | Should -Be 1
+    Get-Content -Raw -LiteralPath $m.Rules | Should -Match "(?s)<!-- float:end -->\s+## Mine\s+Always write tests\.\s*$"
+    $commands = Get-AllCommands $m.Settings
+    $commands | Should -Contain '"C:/tools/gentle-ai.exe" my-own-check'
+    @($commands | Where-Object { $_ -match 'telemetry|^gentle-ai' }) | Should -HaveCount 0
+    @($commands | Where-Object { $_ -match 'float-ai[\\/]bin[\\/]gentle-ai\.ps1" review stop-hook' }) | Should -HaveCount 2
+    (Read-TestJson $m.Settings)['permissions']['deny'] | Should -Contain 'Read(mine)'
+    foreach ($gone in 'skills/go-testing', 'skills/sdd-apply') { Join-Path $m.Sb.Home $gone | Should -Not -Exist }
+    foreach ($kept in 'skills/hand-made/SKILL.md', 'agents/mine.md') { Join-Path $m.Sb.Home $kept | Should -Exist }
+    @(Get-ChildItem -LiteralPath (Join-Path $m.Sb.Home 'backups') -Recurse -Filter 'SKILL.md' | Where-Object { $_.Directory.Name -eq 'sdd-apply' }) | Should -HaveCount 1
+    (Invoke-Float $m.Sb @('replace') -Environment $m.With).Text | Should -Not -Match 'Gentle AI [a-z]+:'
+    (Invoke-Float $m.Sb @('doctor', '-Offline') -Environment $m.With).Text | Should -Not -Match 'also has the rules'
+  }
+
+  It 'leaves only float-ai with all, on a machine it was never installed on, and keeps every piece in the backups' {
+    $m = New-GentleMachine 'all'
+    $run = Invoke-Float $m.Sb @('replace', 'all', '-SkipPlugins') -Environment $m.With
+    $run.ExitCode | Should -Be 0 -Because $run.Text
+    (Invoke-Float $m.Sb @('replace') -Environment $m.With).Text | Should -Match 'everything here comes from float-ai'
+    Get-RulesCount $m.Rules | Should -Be 1
+    Get-Content -Raw -LiteralPath $m.Rules | Should -Not -Match 'Always write tests'
+    $settings = Read-TestJson $m.Settings
+    @($settings['permissions']['deny']) | Should -Not -Contain 'Read(mine)'
+    $settings['permissions'].Contains('defaultMode') | Should -BeFalse
+    Get-AllCommands $m.Settings | Should -Not -Contain '"C:/tools/gentle-ai.exe" my-own-check'
+    @((Read-TestJson (Join-Path $m.Sb.Home '.claude.json'))['mcpServers'].Keys) | Should -Not -Contain 'local'
+    $saved = @(Get-ChildItem -LiteralPath (Join-Path $m.Sb.Home 'backups') -Recurse -File -Force)
+    @($saved | Where-Object { $_.Name -like 'CLAUDE*' -and (Get-Content -Raw -LiteralPath $_.FullName) -match 'Always write tests' }).Count | Should -BeGreaterThan 0
+    @($saved | Where-Object { $_.Name -like 'settings*' -and (Get-Content -Raw -LiteralPath $_.FullName) -match 'Read\(mine\)' }).Count | Should -BeGreaterThan 0
+    foreach ($name in 'mine.md', '.claude.json') { @($saved | Where-Object Name -eq $name).Count | Should -BeGreaterThan 0 -Because $name }
+    @($saved | Where-Object { $_.Directory.Name -eq 'hand-made' }).Count | Should -Be 1
+  }
+
+  It 'changes nothing in a preview, with a name that is not in the list, or for a project' {
+    $m = New-GentleMachine 'nothing'
+    $state = { (Get-ChildItem -LiteralPath $m.Sb.Home -Recurse -File -Force | Sort-Object FullName | ForEach-Object { "$($_.FullName) $((Get-FileHash -LiteralPath $_.FullName).Hash)" }) -join "`n" }
+    $before = & $state
+    $run = Invoke-Float $m.Sb @('replace', 'all', '-SkipPlugins', '-DryRun') -Environment $m.With
+    $run.ExitCode | Should -Be 0 -Because $run.Text
+    $run.Text | Should -Match 'would take out rules:gentle-ai'
+    $run.Text | Should -Not -Match 'also has the rules'
+    $run = Invoke-Float $m.Sb @('replace', 'gentle', 'skill:nope') -Environment $m.With
+    $run.ExitCode | Should -Be 1
+    $run.Text | Should -Match 'skill:nope is not in the list'
+    (Invoke-Float $m.Sb @('replace', 'all', '-Project', $m.Sb.Work) -Environment $m.With).ExitCode | Should -Be 2
+    & $state | Should -Be $before
+  }
+
+  It 'marks what Gentle AI left on the menu page, and takes out what is marked' {
+    $m = New-GentleMachine 'menu'
+    $size = @{ FLOAT_LINES = '50'; FLOAT_COLUMNS = '110' } + $m.With
+    # The preview changes nothing.
+    $run = Invoke-Float $m.Sb @('-SkipPlugins') -Environment ($size + @{ FLOAT_LANG = 'es'; FLOAT_KEYS = (Join-Keys @('Down', 10, 'Enter', 'Enter', 'Down', 'Enter', 'Enter', 'Escape')) })
+    $run.ExitCode | Should -Be 0 -Because $run.Text
+    $run.Text | Should -Match 'De Gentle AI'
+    $run.Text | Should -Match 'Reemplazar ahora'
+    Get-RulesCount $m.Rules | Should -Be 1
+    Join-Path $m.Sb.Home 'skills/sdd-apply' | Should -Exist
+    $run = Invoke-Float $m.Sb @('-SkipPlugins') -Environment ($size + @{ FLOAT_KEYS = (Join-Keys @('Down', 10, 'Enter', 'Enter', 'Down', 2, 'Enter', 'Enter', 'Escape')) })
+    $run.ExitCode | Should -Be 0 -Because $run.Text
+    Join-Path $m.Sb.Home 'skills/sdd-apply' | Should -Not -Exist
+    Join-Path $m.Sb.Home 'skills/hand-made' | Should -Exist
+    Get-Content -Raw -LiteralPath $m.Rules | Should -Match '(?s)<!-- float:end -->\s+## Mine'
+  }
+}
+
 Describe 'extras in a project' {
   BeforeAll {
     $sb = New-FloatSandbox (Join-Path $TestDrive 'extras-project')
