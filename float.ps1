@@ -1083,6 +1083,7 @@ function Get-WantedSettings {
   if ($settings.Contains('permissions')) {
     $permissions = Copy-Dict $settings['permissions']
     if ((Get-PermissionMode) -eq 'bypass') { $permissions['defaultMode'] = 'bypassPermissions' } else { $permissions.Remove('defaultMode') }
+    if ((Get-GentleRuleFiles).Count -gt 0) { $permissions['allow'] = @(@($permissions['allow'] | Where-Object { $_ }) + (Get-GentleRulesPermission)) }
     $settings['permissions'] = $permissions
   }
   if ($settings.Contains('hooks')) {
@@ -1454,6 +1455,11 @@ function Export-Settings($Machine, $Repo) {
     if ($repoMode) { $permissions['defaultMode'] = $repoMode } else { $permissions.Remove('defaultMode') }
     $out['permissions'] = $permissions
   }
+  if ($out.Contains('permissions') -and $out['permissions'] -is [System.Collections.IDictionary] -and $out['permissions'].Contains('allow')) {
+    $permissions = Copy-Dict $out['permissions']
+    $permissions['allow'] = @($permissions['allow'] | Where-Object { $_ -cne (Get-GentleRulesPermission) })
+    $out['permissions'] = $permissions
+  }
   if ($script:Local.Contains('mcp') -and $Repo.Contains('hooks')) { $out['hooks'] = $Repo['hooks'] }
   # Gentle AI's hooks come from its installer on every install, with this machine's path to it.
   if ($out.Contains('hooks')) { $out['hooks'] = Remove-GentleAiHooks $out['hooks'] }
@@ -1695,7 +1701,7 @@ function Install-Files([string] $Only = '') {
 }
 
 # The files CLAUDE.md sends Claude to (Get-GentleRuleFiles), written before the CLAUDE.md that
-# names them, and those it no longer names removed.
+# names them. One it no longer names is said, and deleted with -Prune.
 function Install-GentleRules {
   $files = Get-GentleRuleFiles
   foreach ($relative in @($files.Keys)) {
@@ -1707,6 +1713,7 @@ function Install-GentleRules {
     Write-Text $target $files[$relative]
   }
   foreach ($relative in (Get-StaleRuleFiles $files)) {
+    if (-not $Prune) { Warn (T 'only on this machine: {0} (use -Prune to delete it)' @($relative)); continue }
     Step (T 'delete {0}' @($relative))
     if ($DryRun) { continue }
     Backup (Join-Path $ClaudeDir $relative)
@@ -2199,7 +2206,7 @@ $GentleRulesDir = 'float-ai/rules'
 # Gentle AI's rules, as its installer wrote CLAUDE.md (line endings LF), split so a session loads
 # only what it always needs; $null without them. Text is CLAUDE.md's part: every section but the
 # ones manifest/gentle.json lists (installer.onDemand), then a table that says when to read each
-# file. Files holds those files (relative path -> text), and Missing the listed headings Gentle AI
+# file, marked as Gentle AI's parts are so export leaves it out (Remove-GentleAiRules). Files holds those files (relative path -> text), and Missing the listed headings Gentle AI
 # no longer writes. A section runs from its heading to the next one, of any level; a line that
 # opens or closes one of Gentle AI's marked parts always stays in CLAUDE.md.
 function Get-GentleAiRules {
@@ -2239,7 +2246,7 @@ function Get-GentleAiRules {
   }
   $body = [regex]::Replace(($kept -join "`n"), '\n{3,}', "`n`n").Trim()
   if ($rows.Count -gt 0) {
-    $body += "`n`n## Gentle AI's rules kept in files (MANDATORY)`n`nThese files hold the rest of the rules above, as binding as the ones here. A section named above that is not in this file is in one of them. When a row applies, read its file whole with the Read tool before going on, once per session and again after the conversation is compacted; never work from memory of it.`n`n| When | Read |`n| --- | --- |`n" + ($rows -join "`n")
+    $body += "`n`n<!-- gentle-ai:rules-in-files -->`n## Gentle AI's rules kept in files (MANDATORY)`n`nThese files hold the rest of the rules above, as binding as the ones here. A section named above that is not in this file is in one of them. When a row applies, read its file whole with the Read tool before going on, once per session and again after the conversation is compacted; never work from memory of it.`n`n| When | Read |`n| --- | --- |`n" + ($rows -join "`n") + "`n<!-- /gentle-ai:rules-in-files -->"
   }
   $missing = @($GentleOnDemand | ForEach-Object { $_['sections'] } | Where-Object { -not $found.Contains($_) })
   return [pscustomobject]@{ Text = $body; Files = $files; Missing = $missing }
@@ -2259,8 +2266,20 @@ function Get-GentleRuleFiles {
   return $(if ($rules) { $rules.Files } else { [ordered]@{} })
 }
 
-# The files in that folder on this machine that no rule names any more. The folder is float-ai's
-# own. None while Gentle AI's rules cannot be read: CLAUDE.md may still name them.
+# The permission that lets Claude read those files, which are outside any project, without asking.
+# This machine's, so it is added on install and left out of what export takes. Claude Code reads
+# ~/ as the home folder and // as the root of the disk, with C:\ written //c/.
+function Get-GentleRulesPermission {
+  $dir = [IO.Path]::GetFullPath((Join-Path $ClaudeDir $GentleRulesDir)).Replace('\', '/')
+  $base = [IO.Path]::GetFullPath($HomeDir).Replace('\', '/').TrimEnd('/')
+  $comparison = if ($IsLinux) { [StringComparison]::Ordinal } else { [StringComparison]::OrdinalIgnoreCase }
+  if ($dir.StartsWith("$base/", $comparison)) { return "Read(~$($dir.Substring($base.Length))/**)" }
+  $dir = [regex]::Replace($dir, '^([A-Za-z]):', { param($m) '/' + $m.Groups[1].Value.ToLowerInvariant() })
+  return "Read(/$dir/**)"
+}
+
+# The files in that folder on this machine that no rule names any more: install -Prune
+# deletes them. None while Gentle AI's rules cannot be read: CLAUDE.md may still name them.
 function Get-StaleRuleFiles($Files) {
   $dir = Join-Path $ClaudeDir $GentleRulesDir
   if ($Files.Count -eq 0 -or -not (Test-Path -LiteralPath $dir -PathType Container)) { return @() }

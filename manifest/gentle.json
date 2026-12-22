@@ -122,13 +122,12 @@
           "### Allowed edit surfaces (MANDATORY)",
           "### Delivery strategy",
           "### Skill Registry Protocol",
-          "### Delegation Triggers",
           "### Claude ODD worker assignments"
         ]
       },
       {
         "file": "gentle-odd.md",
-        "when": "the task is large by the Task Size section, or you resume a feature that has a document in `odd/tasks/`: before the first source write",
+        "when": "you are about to change code or behavior, whatever the task's size, or to resume a feature that has a document in `odd/tasks/`: before the first write. Also when a request needs research outside the repository",
         "sections": [
           "### Organic Driven Development"
         ]

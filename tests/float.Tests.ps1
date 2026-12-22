@@ -2794,8 +2794,40 @@ Describe "Gentle AI's long rules: files Claude reads when they apply" {
     }
   }
 
-  It 'lets Claude read them without asking' {
-    (Read-TestJson (Join-Path $sb.Home 'settings.json'))['permissions']['allow'] | Should -Contain 'Read(~/.claude/float-ai/rules/**)'
+  It 'lets Claude read them without asking, in the Claude Code folder this machine uses' {
+    # As Claude Code writes a path: ~/ for the home folder, // for the root of the disk.
+    $full = [IO.Path]::GetFullPath($rules).Replace('\', '/')
+    $userHome = [IO.Path]::GetFullPath([Environment]::GetFolderPath('UserProfile')).Replace('\', '/')
+    $wanted = if ($full.StartsWith("$userHome/")) { '~' + $full.Substring($userHome.Length) } else { '/' + ($full -replace '^([A-Za-z]):', { '/' + $_.Groups[1].Value.ToLowerInvariant() }) }
+    (Read-TestJson (Join-Path $sb.Home 'settings.json'))['permissions']['allow'] | Should -Contain "Read($wanted/**)"
+  }
+
+  It 'keeps when to delegate and the review trigger in CLAUDE.md, and loads test-first for any change' {
+    foreach ($heading in '### Delegation Triggers', '## Entry rule', '### Task Size') { @($onDemand | ForEach-Object { $_['sections'] }) | Should -Not -Contain $heading }
+    ($onDemand | Where-Object { $_['sections'] -contains '### Organic Driven Development' })['when'] | Should -Match "whatever the task's size"
+  }
+
+  It 'takes neither the table nor the permission into the repository on export' {
+    $copy = New-FloatSandbox (Join-Path $TestDrive 'rules-export')
+    [void] (Invoke-Float $copy @('install', '-SkipPlugins') -Environment $vars)
+    $file = Join-Path $copy.Home 'CLAUDE.md'
+    # Without float-ai's heading, export finds Gentle AI's parts by their marks.
+    [IO.File]::WriteAllText($file, ([IO.File]::ReadAllText($file) -replace '(?m)^# float-ai\r?$', '# mine'))
+    $run = Invoke-Float $copy @('export') -Environment $vars
+    $run.ExitCode | Should -Be 0 -Because $run.Text
+    $taken = Get-Content -Raw (Join-Path $copy.Repo 'claude/CLAUDE.md')
+    $taken | Should -Match '# mine'
+    $taken | Should -Not -Match 'float-ai/rules|kept in files'
+    Get-Content -Raw (Join-Path $copy.Repo 'manifest/settings.json') | Should -Not -Match 'float-ai/rules'
+  }
+
+  It 'gives a project neither the files nor the permission' {
+    $project = Join-Path $TestDrive 'rules-project'
+    New-Item -ItemType Directory -Path $project -Force | Out-Null
+    $run = Invoke-Float $sb @('install', '-SkipPlugins', '-Project', $project) -Environment $vars
+    $run.ExitCode | Should -Be 0 -Because $run.Text
+    Join-Path $project '.claude/float-ai/rules' | Should -Not -Exist
+    Get-Content -Raw (Join-Path $project '.claude/settings.json') | Should -Not -Match 'float-ai/rules'
   }
 
   It 'changes nothing on a second install, and doctor finds nothing to say about them' {
@@ -2804,7 +2836,7 @@ Describe "Gentle AI's long rules: files Claude reads when they apply" {
     (Invoke-Float $sb @('doctor') -Environment $vars).Text | Should -Not -Match 'float-ai/rules|: CLAUDE\.md|no longer have these sections'
   }
 
-  It 'names a file that is missing, changed or no longer used in doctor, and install fixes the three' {
+  It 'names a file that is missing, changed or no longer used in doctor, and install fixes them, the last one with -Prune' {
     $files = @($onDemand | ForEach-Object { $_['file'] })
     Remove-Item -LiteralPath (Join-Path $rules $files[0])
     Add-Content -LiteralPath (Join-Path $rules $files[1]) -Value 'edited'
@@ -2814,11 +2846,14 @@ Describe "Gentle AI's long rules: files Claude reads when they apply" {
     $doctor.Text | Should -Match "missing on this machine: float-ai/rules/$([regex]::Escape($files[0]))"
     $doctor.Text | Should -Match "differs: float-ai/rules/$([regex]::Escape($files[1]))"
     $doctor.Text | Should -Match 'only on this machine: float-ai/rules/old\.md'
-    $dry = Invoke-Float $sb @('install', '-SkipPlugins', '-DryRun') -Environment $vars
+    $dry = Invoke-Float $sb @('install', '-SkipPlugins', '-DryRun', '-Prune') -Environment $vars
     $dry.Text | Should -Match 'delete float-ai/rules/old\.md'
     Join-Path $rules 'old.md' | Should -Exist
     Join-Path $rules $files[0] | Should -Not -Exist
-    [void] (Invoke-Float $sb @('install', '-SkipPlugins') -Environment $vars)
+    $plain = Invoke-Float $sb @('install', '-SkipPlugins') -Environment $vars
+    $plain.Text | Should -Match 'only on this machine: float-ai/rules/old\.md \(use -Prune to delete it\)'
+    Join-Path $rules 'old.md' | Should -Exist
+    [void] (Invoke-Float $sb @('install', '-SkipPlugins', '-Prune') -Environment $vars)
     Join-Path $rules $files[0] | Should -Exist
     Get-Content -Raw (Join-Path $rules $files[1]) | Should -Not -Match 'edited'
     Join-Path $rules 'old.md' | Should -Not -Exist
