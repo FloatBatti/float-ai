@@ -347,7 +347,7 @@ function Show-Live([switch] $Final) {
   $current = if (-not $Final -and $live.Current) { T 'Current: {0}' @($live.Current.Label) } else { '' }
   Add-Line ('  ' + (Paint muted (Limit-Text $current ($width - 2))))
   Add-Line ''
-  $labelWidth = [Math]::Min(32, [Math]::Max(12, ($live.Items | ForEach-Object { $_.Label.Length } | Measure-Object -Maximum).Maximum + 2))
+  $labelWidth = [Math]::Min(36, [Math]::Max(12, ($live.Items | ForEach-Object { $_.Label.Length } | Measure-Object -Maximum).Maximum + 2))
   foreach ($item in $live.Items) {
     $status = if ($Final -and $item.Status -eq 'running') { 'done' } else { $item.Status }
     $icon, $label = switch ($status) {
@@ -3650,7 +3650,21 @@ function Get-ToolUpdate($Tool) {
   if (-not $Tool.Contains('update')) { return $null }
   $key = if ($IsWindows) { 'windows' } else { 'other' }
   if (-not $Tool.update.Contains($key)) { return $null }
-  return , @($Tool.update[$key])
+  $command = [string[]] @($Tool.update[$key])
+  # gentle-ai is a program install brings: before its first run it is called where it is.
+  if ($command[0] -eq 'gentle-ai' -and ($env:FLOAT_GENTLE_AI -or -not (Test-Tool 'gentle-ai'))) {
+    $program = Find-GentleAi
+    if (-not $program) { return $null }
+    $command[0] = $program
+  }
+  return , $command
+}
+
+# Whether updating $Tool now closes programs that are running: on Windows gentle-ai stops every engram,
+# the ones other Claude sessions and apps are using too, before it replaces the file.
+function Get-ToolClosing($Tool) {
+  if (-not $IsWindows -or -not $Tool.Contains('closesOnWindows')) { return $false }
+  return $null -ne (Get-Process -Name $Tool.closesOnWindows -ErrorAction SilentlyContinue | Select-Object -First 1)
 }
 
 function Get-ToolState($Tool) {
@@ -3661,7 +3675,7 @@ function Get-ToolState($Tool) {
     elseif ($installed -and $latest -and (Compare-Version $latest $installed) -gt 0) { 'update' }
     elseif ($installed -and $latest) { 'latest' }
     else { 'unknown' }
-  return [pscustomobject]@{ Tool = $Tool; Name = $Tool.name; Installed = $installed; Latest = $latest; Status = $status; Command = (Get-ToolUpdate $Tool) }
+  return [pscustomobject]@{ Tool = $Tool; Name = $Tool.name; Installed = $installed; Latest = $latest; Status = $status; Command = (Get-ToolUpdate $Tool); Closing = (Get-ToolClosing $Tool) }
 }
 
 function Format-ToolState($State) {
@@ -3699,9 +3713,13 @@ function Update-Tools([string[]] $Only, [switch] $Upgrading) {
       }
       $before = Get-ToolVersion $tool
       Step ($command -join ' ')
+      if (Get-ToolClosing $tool) { Warn (T 'this closes {0} in every program that has it open: restart Claude Code and those programs afterwards' @($tool.name)) }
       if ($DryRun) { continue }
       $rest = @($command | Select-Object -Skip 1)
-      & $command[0] @rest | Out-Host
+      $saved = @{}
+      foreach ($name in @($GentleAiEnv.Keys)) { $saved[$name] = [Environment]::GetEnvironmentVariable($name); [Environment]::SetEnvironmentVariable($name, $GentleAiEnv[$name]) }
+      try { & $command[0] @rest | Out-Host }
+      finally { foreach ($name in @($saved.Keys)) { [Environment]::SetEnvironmentVariable($name, $saved[$name]) } }
       if ($LASTEXITCODE -ne 0) { Warn (T '{0} update failed (exit {1})' @($tool.name, $LASTEXITCODE)); $failed++; continue }
       $after = Get-ToolVersion $tool
       $latest = Get-ToolLatest $tool
@@ -4411,7 +4429,8 @@ function Select-One([string] $Title, [object[]] $Options, [string] $Current, [st
       'Refresh' {
         if ($Rebuild) {
           $value = $Options[$index].Value
-          $Options = @(& $Rebuild)
+          # Each option on its own: Get-MainOptions returns its list as one object.
+          $Options = @(& $Rebuild | ForEach-Object { $_ })
           $index = [Math]::Max(0, [array]::IndexOf([string[]] @($Options | ForEach-Object Value), $value))
         }
       }
@@ -4491,7 +4510,7 @@ function Get-PresetDetail([string] $Name) {
 # One subagent's model as a colored row: label, model and effort.
 function Format-ModelRow([string] $Label, $Model) {
   $effort = if ($Model.effort) { Paint faint "$([char] 0x00B7) $($Model.effort)" } else { '' }
-  return (Paint muted $Label.PadRight(20)) + (Paint text $Model.model -Bold) + ' ' + $effort
+  return (Paint muted $Label.PadRight(26)) + (Paint text $Model.model -Bold) + ' ' + $effort
 }
 
 function Get-AgentIntro {
@@ -4885,9 +4904,10 @@ function Invoke-ToolsMenu {
       $how = if ($state.Command) { T 'Runs: {0}' @($state.Command -join ' ') }
         elseif ($state.Tool.Contains('updateHint')) { T 'Updated by hand: {0}' @(T $state.Tool.updateHint) }
         else { T 'Updated by hand.' }
+      if ($state.Command -and $state.Closing) { $how += ' ' + (T 'It closes {0} in every program that has it open, so it is not marked: restart Claude Code and those programs afterwards.' @($state.Name)) }
       New-Option $state.Name $state.Name (Format-ToolState $state) (T 'Needed by {0}. {1}' @((T $state.Tool.neededBy), $how))
     })
-  $checked = @($states | Where-Object { $_.Status -eq 'update' -and $_.Command } | ForEach-Object Name)
+  $checked = @($states | Where-Object { $_.Status -eq 'update' -and $_.Command -and -not $_.Closing } | ForEach-Object Name)
   $script:Crumbs = @(T 'Update tools')
   try { $chosen = Select-Many (T 'Update tools') $options $checked @(T 'The programs float-ai uses. Marked: the ones with a newer version and an update command.') }
   finally { $script:Crumbs = @() }

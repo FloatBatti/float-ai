@@ -353,6 +353,26 @@ Describe 'menus fit the window' {
     (Invoke-Float $sb -Environment @{ FLOAT_KEYS = 'Escape'; FLOAT_LANG = 'es' }).Text | Should -Match 'Qué quieres hacer'
   }
 
+  It 'keeps the menu open, on the same option, when the update check lands' {
+    # Read-MenuKey answers Refresh when the background check saved its result.
+    $run = Invoke-Float $sb -Environment @{ FLOAT_KEYS = 'Down,Down,Refresh,Escape'; FLOAT_LINES = '40'; FLOAT_COLUMNS = '100' }
+    $run.ExitCode | Should -Be 0
+    $frames = Get-MenuFrames $run.Text
+    $frames.Count | Should -Be 4
+    ($frames[3] -join "`n") | Should -Match "$([char] 0x258C)\s+Update float-ai"
+    ($frames[3] -join "`n") | Should -Match 'Quit'
+  }
+
+  It 'keeps a space between a subagent and its model, however long its name' {
+    $keys = Join-Keys @('Enter', 9, 'Escape', 10)
+    foreach ($language in 'en', 'es') {
+      $run = Invoke-Float $sb -Environment @{ FLOAT_KEYS = $keys; FLOAT_LINES = '60'; FLOAT_COLUMNS = '110'; FLOAT_LANG = $language }
+      $rows = @($run.Text -split "`n" | Where-Object { $_ -match "(opus|sonnet|haiku) $([char] 0x00B7) " })
+      $rows.Count | Should -BeGreaterThan 0
+      @($rows | Where-Object { $_ -match '\S(opus|sonnet|haiku) ' }) | Should -BeNullOrEmpty
+    }
+  }
+
   It 'saves setup choices and keeps the language, skill updates and install record already saved' {
     $local = Join-Path $sb.Repo 'float.local.json'
     Write-TestJson $local ([ordered]@{
@@ -3439,6 +3459,77 @@ exit 0
     $run.ExitCode | Should -Be 0 -Because $run.Text
     Get-NpmLog $none | Should -Not -Match 'install'
     (Invoke-Float $none @('doctor', '-Offline') -Environment (Get-Vars $none)).Text | Should -Not -Match 'missing gentle-pi'
+  }
+}
+
+Describe 'engram updates through gentle-ai' {
+  BeforeAll {
+    $sb = New-FloatSandbox (Join-Path $TestDrive 'engram-update')
+    $version = Join-Path $sb.Root 'engram.version'
+    $log = Join-Path $sb.Root 'upgrade.log'
+    # engram says the version kept in a file, npm that 3.8.0 is the newest, and gentle-ai writes it.
+    Set-Content -LiteralPath (Join-Path $sb.Shim 'engram.ps1') -Value "'engram ' + [IO.File]::ReadAllText('$version').Trim()"
+    Set-Content -LiteralPath (Join-Path $sb.Shim 'npm.ps1') -Value "Write-Output '3.8.0'; exit 0"
+    $program = Join-Path $sb.Root 'upgrader/gentle-ai.ps1'
+    New-Item -ItemType Directory -Force -Path (Split-Path -Parent $program) | Out-Null
+    Set-Content -LiteralPath $program -Value @"
+Add-Content -LiteralPath '$log' -Value "`$(`$args -join ' ') track=`$env:DO_NOT_TRACK self=`$env:GENTLE_AI_NO_SELF_UPDATE"
+if (`$env:FLOAT_TEST_UPGRADE_FAIL) { exit 1 }
+[IO.File]::WriteAllText('$version', '3.8.0')
+exit 0
+"@
+    # float-ai's own entry, but for where its newest version is read and the program it closes.
+    function Set-Engram([string] $Closes) {
+      $engram = @((Read-TestJson (Join-Path $RepoRoot 'manifest/tools.json'))['tools'] | Where-Object { $_['name'] -eq 'engram' })[0]
+      $engram['latest'] = [ordered]@{ npm = 'engram' }
+      $engram['closesOnWindows'] = $Closes
+      Write-TestJson (Join-Path $sb.Repo 'manifest/tools.json') ([ordered]@{ tools = @($engram) })
+    }
+    $vars = @{ FLOAT_GENTLE_AI = $program }
+    $menu = @{ FLOAT_LINES = '40'; FLOAT_COLUMNS = '100' }
+  }
+  BeforeEach {
+    [IO.File]::WriteAllText($version, '3.7.2')
+    if (Test-Path -LiteralPath $log) { Remove-Item -LiteralPath $log }
+    Set-Engram 'float-no-such-program'
+  }
+
+  It 'updates it, sending no telemetry and leaving gentle-ai itself alone' {
+    $run = Invoke-Float $sb @('tools', 'engram') -Environment $vars
+    $run.ExitCode | Should -Be 0 -Because $run.Text
+    $run.Text | Should -Match "engram 3\.7\.2 $([char] 0x2192) 3\.8\.0"
+    $run.Text | Should -Not -Match 'this closes engram'
+    (Get-Content -Raw -LiteralPath $log).Trim() | Should -Be 'upgrade engram track=1 self=1'
+  }
+
+  It 'says so when gentle-ai cannot update it' {
+    $run = Invoke-Float $sb @('tools', 'engram') -Environment ($vars + @{ FLOAT_TEST_UPGRADE_FAIL = '1' })
+    $run.ExitCode | Should -Not -Be 0
+    $run.Text | Should -Match 'engram update failed \(exit 1\)'
+  }
+
+  It 'says where to download it when there is no gentle-ai' {
+    $run = Invoke-Float $sb @('tools', 'engram') -Environment @{ FLOAT_GENTLE_AI = (Join-Path $sb.Root 'none.ps1') }
+    $run.Text | Should -Match 'engram has no update command here: download the new release'
+    $log | Should -Not -Exist
+  }
+
+  It 'marks it in the menu when nothing has it open' {
+    $run = Invoke-Float $sb -Environment ($vars + $menu + @{ FLOAT_KEYS = 'Down,Down,Down,Enter,Enter,Enter,Escape' })
+    $run.Text | Should -Match '1 of 1 marked'
+    $log | Should -Exist
+  }
+
+  It 'warns, and leaves it unmarked, when updating closes programs that are running' -Skip:(-not $IsWindows) {
+    # This test's own PowerShell is the program that is open.
+    Set-Engram 'pwsh'
+    $run = Invoke-Float $sb -Environment ($vars + $menu + @{ FLOAT_KEYS = 'Down,Down,Down,Enter,Enter,Enter,Escape' })
+    $run.Text | Should -Match '0 of 1 marked'
+    ($run.Text -replace '\s*\u2502?\s*\n\s*\u2502?\s*', ' ') | Should -Match 'It closes engram in every program that has it open'
+    $log | Should -Not -Exist
+    $named = Invoke-Float $sb @('tools', 'engram', '-DryRun') -Environment $vars
+    $named.Text | Should -Match 'this closes engram in every program that has it open'
+    $log | Should -Not -Exist
   }
 }
 

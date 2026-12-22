@@ -23,6 +23,11 @@
       "install": "https://github.com/Gentleman-Programming/engram",
       "version": ["engram", "version"],
       "latest": { "github": "Gentleman-Programming/engram" },
+      "update": {
+        "windows": ["gentle-ai", "upgrade", "engram"],
+        "other": ["gentle-ai", "upgrade", "engram"]
+      },
+      "closesOnWindows": "engram",
       "updateHint": "download the new release from https://github.com/Gentleman-Programming/engram/releases"
     },
     {
