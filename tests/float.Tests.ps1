@@ -1001,7 +1001,7 @@ Describe 'the console output speaks the menu language' {
   }
 
   It 'has a Spanish translation for every fixed text the script translates' {
-    $source = Get-Content -Raw -LiteralPath (Join-Path $PSScriptRoot '../float.ps1')
+    $source = @(@(Join-Path $PSScriptRoot '../float.ps1') + @(Get-ChildItem -LiteralPath (Join-Path $PSScriptRoot '../lib') -Filter '*.ps1' | ForEach-Object FullName) | ForEach-Object { Get-Content -Raw -LiteralPath $_ }) -join "`n"
     $strings = (Read-TestJson (Join-Path $PSScriptRoot '../locales/es.json'))['strings']
     $keys = @([regex]::Matches($source, "\bT '((?:[^']|'')*)'") | ForEach-Object { $_.Groups[1].Value.Replace("''", "'") }) +
       @([regex]::Matches($source, "\b(?:Section|Say|Ok|Warn|Step|Done|Note|Drift-Note) '((?:[^']|'')+)'") | ForEach-Object { $_.Groups[1].Value.Replace("''", "'") })

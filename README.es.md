@@ -153,6 +153,7 @@ El menú muestra sus opciones y, al lado, qué hace la que está marcada, en ven
 | `manifest/tools.json` | Los programas que la configuración espera: cómo leer su versión, dónde se publica la más nueva y cómo actualizarlos |
 | `install.ps1`, `install.sh`, `install.cmd` | Los instaladores de un solo paso |
 | `mods/` | Un marketplace de plugins con los mods hechos aquí: `inventory`, `prompt-polish` y `delegate` |
+| `lib/` | Las partes de `float.ps1`, que las carga todas antes de hacer nada |
 | `locales/` | Traducciones del menú: `es.json` asocia cada texto en inglés con su versión en español |
 | `tests/` | Los tests de Pester para `float.ps1`, `run.ps1`, que los ejecuta a la vez, y `Compare-Output.ps1` |
 | `float.json` | Qué archivos y ajustes maneja float-ai, y las descripciones que muestra el menú |

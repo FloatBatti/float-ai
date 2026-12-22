@@ -154,6 +154,7 @@ The menu shows its options and, beside them, what the focused one does, in windo
 | `manifest/tools.json` | Programs the setup expects: how to read their version, where the newest one is published and how to update them |
 | `install.ps1`, `install.sh`, `install.cmd` | The one-step installers |
 | `mods/` | A plugin marketplace with the mods made here: `inventory`, `prompt-polish` and `delegate` |
+| `lib/` | The parts of `float.ps1`, which loads them all before it does anything |
 | `locales/` | Menu translations: `es.json` maps each English text to Spanish |
 | `tests/` | The Pester tests for `float.ps1`, `run.ps1`, which runs them side by side, and `Compare-Output.ps1` |
 | `float.json` | Which files and settings float-ai manages, and the descriptions the menu shows |
