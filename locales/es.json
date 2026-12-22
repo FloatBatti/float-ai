@@ -202,6 +202,7 @@
     "Rewrites a rough prompt into a clearer one and puts it in the prompt box": "Reescribe un pedido a medio armar en uno más claro y lo pone en el cuadro de texto",
     "Changes how the conversation looks; on its own, it opens its settings": "Cambia el aspecto de la conversación; solo, abre su configuración",
     "Before you record your screen: hides keys, personal details and business figures": "Antes de grabar la pantalla: oculta claves, datos personales y cifras del negocio",
+    "Shows every time Claude used one of your keys: which one, with what and where it went": "Muestra cada vez que Claude usó una de tus claves: cuál, con qué y a dónde fue",
     "Lists the corrections of yours it found, ready to save to CLAUDE.md": "Muestra las correcciones tuyas que encontró, listas para guardar en CLAUDE.md",
     "Pauses or resumes looking for corrections in your prompts": "Pausa o retoma la búsqueda de correcciones en tus pedidos",
     "Steps through the file edits of the last turn, one at a time": "Recorre los cambios de archivos del último turno, de a uno",

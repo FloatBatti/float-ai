@@ -1196,6 +1196,9 @@ Describe "Claude's commands" {
     }
     $plugins = @((Read-TestJson (Join-Path $RepoRoot 'manifest/settings.json'))['enabledPlugins'].Keys)
     foreach ($command in $listed) { $plugins | Should -Contain $command['plugin'] }
+    @($listed | ForEach-Object { $_['name'] }) | Should -Contain 'secrets'
+    $spanish = (Read-TestJson (Join-Path $RepoRoot 'locales/es.json'))['strings']
+    @($listed | Where-Object { -not $spanish.Contains($_['text']) } | ForEach-Object { $_['name'] }) | Should -BeNullOrEmpty
   }
 }
 
