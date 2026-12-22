@@ -4718,8 +4718,9 @@ Describe "Gentle AI's record of the version it set up here" {
   }
 }
 
-Describe 'a stray quote in the PATH' -Skip:(-not $IsWindows) {
-  It 'is pointed out by doctor with its folder, and a pair of quotes is not' {
+# The mark to skip goes on each test: run.ps1 picks a Describe by its line, which overrides its own.
+Describe 'a stray quote in the PATH' {
+  It 'is pointed out by doctor with its folder, and a pair of quotes is not' -Skip:(-not $IsWindows) {
     $sb = New-FloatSandbox (Join-Path $TestDrive 'path-quote')
     $clean = $sb.Shim + ';' + $script:TestPath
     $broken = Invoke-Float $sb @('doctor', '-Offline') -Environment @{ PATH = "$clean;C:\Some tool`";C:\After" }
@@ -4730,7 +4731,7 @@ Describe 'a stray quote in the PATH' -Skip:(-not $IsWindows) {
     $broken.ExitCode | Should -Be $paired.ExitCode
   }
 
-  It 'names the folder with the stray quote, not a well quoted one: <rest>' -TestCases @(
+  It 'names the folder with the stray quote, not a well quoted one: <rest>' -Skip:(-not $IsWindows) -TestCases @(
     @{ rest = 'C:\bad";C:\a;"C:\good dir";C:\b' }
     @{ rest = '"C:\good dir";C:\a;C:\bad";C:\b' }
     @{ rest = 'C:\bad";C:\a;C:\worse"' }
