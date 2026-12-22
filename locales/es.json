@@ -165,6 +165,8 @@
     "Runs: {0}": "Ejecuta: {0}",
     "Updated by hand: {0}": "Se actualiza a mano: {0}",
     "Updated by hand.": "Se actualiza a mano.",
+    "It closes {0} in every program that has it open, so it is not marked: restart Claude Code and those programs afterwards.": "Cierra {0} en todos los programas que lo tienen abierto, por eso no está marcado: después reinicia Claude Code y esos programas.",
+    "this closes {0} in every program that has it open: restart Claude Code and those programs afterwards": "esto cierra {0} en todos los programas que lo tienen abierto: después reinicia Claude Code y esos programas",
     "Needed by {0}. {1}": "Lo usa: {0}. {1}",
     "Update tools": "Actualizar herramientas",
     "The programs float-ai uses. Marked: the ones with a newer version and an update command.": "Los programas que usa float-ai. Marcados: los que tienen una versión nueva y un comando para actualizarse.",
