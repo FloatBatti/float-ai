@@ -40,6 +40,8 @@
            float-ai does not manage. With names, removes those, with backups: extras
            higgsfield skill:my-skill. A removed one is dropped from float-ai's install record,
            so a later one of that name is yours and never pruned.
+  commands Lists what can be typed in Claude Code after a slash here: the mods' commands
+           (manifest/commands.json), the skills and the plugins' skills. Changes nothing.
   optimize Asks Claude (claude -p, which uses your Claude account's usage) to say your own part of
            CLAUDE.md in fewer words and to name the rules in it that contradict float-ai's. Shows the
            changes and writes them only if you answer y, after a backup. Claude runs with no
@@ -112,7 +114,7 @@
 [CmdletBinding()]
 param(
   [Parameter(Position = 0)]
-  [ValidateSet('', 'setup', 'models', 'install', 'export', 'doctor', 'list', 'update', 'upgrade', 'link', 'tools', 'skills', 'extras', 'backups', 'optimize', 'check-updates', 'api')]
+  [ValidateSet('', 'setup', 'models', 'install', 'export', 'doctor', 'list', 'update', 'upgrade', 'link', 'tools', 'skills', 'extras', 'commands', 'backups', 'optimize', 'check-updates', 'api')]
   [string] $Command = '',
   # Show what install would change, and change nothing.
   [switch] $DryRun,
@@ -4758,22 +4760,29 @@ function Invoke-Page([string] $Title, [scriptblock] $Run) {
   $index = 0
   while ($index -lt $options.Count -and -not $options[$index].Warned) { $index++ }
   if ($index -eq $options.Count) { $index = 0 }
-  $scroll = 0
+  Show-Reader $Title $options $index $intro
+  return $true
+}
+
+# A list to read, with nothing to choose: enter and esc both go back.
+function Show-Reader([string] $Title, [object[]] $Options, [int] $Index = 0, [string[]] $Intro = @()) {
+  $was = $script:Crumbs
   $script:Crumbs = @($Title)
+  $scroll = 0
   try {
     while ($true) {
-      Show-Menu $Title $intro $options $index $null @("$([char]0x2191)$([char]0x2193)", 'move', 'PgUp PgDn', 'read on', 'enter', 'back to the menu') '' $scroll
+      Show-Menu $Title $Intro $Options $Index $null @("$([char]0x2191)$([char]0x2193)", 'move', 'PgUp PgDn', 'read on', 'enter', 'back to the menu') '' $scroll
       switch (Read-MenuKey) {
-        'Up' { $index = ($index - 1 + $options.Count) % $options.Count; $scroll = 0 }
-        'Down' { $index = ($index + 1) % $options.Count; $scroll = 0 }
+        'Up' { $Index = ($Index - 1 + $Options.Count) % $Options.Count; $scroll = 0 }
+        'Down' { $Index = ($Index + 1) % $Options.Count; $scroll = 0 }
         'PageDown' { $scroll = [Math]::Min($scroll + 8, $script:PanelLast) }
         'PageUp' { $scroll = [Math]::Max($scroll - 8, 0) }
-        'Enter' { return $true }
-        'Escape' { return $true }
+        'Enter' { return }
+        'Escape' { return }
       }
     }
   }
-  finally { $script:Crumbs = $was }
+  finally { $script:Crumbs = $was; $script:WentBack = $true }
 }
 
 # Runs $Run, which updates or removes $Items and returns how many failed, on the live screen
@@ -5283,14 +5292,98 @@ function Get-ExtraText($Extra) {
         if ($server['url']) { $text = T 'Connects to {0}.' @(([uri] $server['url']).Host) }
         elseif ($server['command']) { $text = T 'Runs {0}.' @([IO.Path]::GetFileName([string] $server['command'])) }
       }
-      default {
-        $head = [regex]::Match((Read-Text (Join-Path $ClaudeDir "skills/$($Extra.Name)/SKILL.md")), '(?ms)\A---\s*$(.*?)^---').Groups[1].Value
-        $text = [regex]::Match($head, '(?m)^description:\s*(?:[>|][+-]?\s*\n)?\s*"?(.*?)"?\s*$').Groups[1].Value
-      }
+      default { $text = Get-FrontMatter (Join-Path $ClaudeDir "skills/$($Extra.Name)/SKILL.md") 'description' }
     }
   }
   catch { }
   return $text
+}
+
+# ------------------------------------------------------------------ Claude's commands
+
+# Whether Claude Code has the plugin $Id turned on here: installed, and not off in the settings.
+function Test-PluginOn([string] $Id) {
+  if (-not (Test-PluginInstalled $Id)) { return $false }
+  foreach ($dir in @($ClaudeDir, $GlobalClaudeDir)) {
+    foreach ($file in 'settings.local.json', 'settings.json') {
+      $on = (Read-Json (Join-Path $dir $file))['enabledPlugins']
+      if ($on -is [System.Collections.IDictionary] -and $on.Contains($Id)) { return [bool] $on[$Id] }
+    }
+  }
+  return $true
+}
+
+# One line of a Markdown file's front matter, without its quotes; '' when it has none.
+function Get-FrontMatter([string] $Path, [string] $Name) {
+  $head = [regex]::Match((Read-Text $Path), '(?ms)\A---\s*$(.*?)^---').Groups[1].Value
+  return [regex]::Match($head, "(?m)^$([regex]::Escape($Name)):[ \t]*(?:[>|][+-]?[ \t]*\r?\n)?[ \t]*[`"']?(.*?)[`"']?[ \t]*\r?$").Groups[1].Value
+}
+
+# What can be typed in Claude Code after a slash on this machine: each command's name, what
+# goes after it, what it does, where it comes from, and whether its mod is on. A mod registers
+# its commands as it runs, so theirs are listed in manifest/commands.json; the rest is read here.
+function Get-ClaudeCommands {
+  $out = [System.Collections.Generic.List[object]]::new()
+  $add = { param($Name, $Arguments, $Text, $Group, $From, $On = $true, $More = @()) $out.Add([pscustomobject]@{ Name = $Name; Args = $Arguments; Text = $Text; Group = $Group; From = $From; On = $On; More = $More }) }
+  foreach ($command in @((Read-Json (Join-Path $Root 'manifest/commands.json'))['commands'])) {
+    if (-not (Test-PluginInstalled $command.plugin)) { continue }
+    & $add $command.name (T ([string] $command['args'])) (T $command.text) 'Mods' $command.plugin (Test-PluginOn $command.plugin)
+  }
+  foreach ($dir in @($ClaudeDir, $GlobalClaudeDir | Select-Object -Unique)) {
+    foreach ($file in @(Get-ChildItem -LiteralPath (Join-Path $dir 'commands') -Filter '*.md' -File -ErrorAction SilentlyContinue | Sort-Object Name)) {
+      & $add $file.BaseName (Get-FrontMatter $file.FullName 'argument-hint') (T (Get-FrontMatter $file.FullName 'description')) 'Commands' ''
+    }
+  }
+  foreach ($dir in @($ClaudeDir, $GlobalClaudeDir | Select-Object -Unique)) {
+    foreach ($folder in @(Get-ChildItem -LiteralPath (Join-Path $dir 'skills') -Directory -ErrorAction SilentlyContinue | Sort-Object Name)) {
+      $file = Join-Path $folder.FullName 'SKILL.md'
+      if (-not (Test-Path -LiteralPath $file) -or (Get-FrontMatter $file 'user-invocable') -eq 'false') { continue }
+      $text = if ($script:SkillText.Contains($folder.Name)) { [string] $script:SkillText[$folder.Name] } else { Get-FrontMatter $file 'description' }
+      & $add $folder.Name '' $text 'Skills' ''
+    }
+  }
+  $installed = (Read-Json (Join-Path $PluginsDir 'installed_plugins.json'))['plugins']
+  if ($installed -is [System.Collections.IDictionary]) {
+    foreach ($id in @($installed.Keys | Sort-Object)) {
+      if (-not (Test-PluginOn $id)) { continue }
+      $entry = @($installed[$id])[0]
+      if ($entry -isnot [System.Collections.IDictionary] -or -not $entry['installPath']) { continue }
+      $plugin = $id.Split('@')[0]
+      $names = @(Get-ChildItem -LiteralPath (Join-Path $entry['installPath'] 'skills') -Directory -ErrorAction SilentlyContinue | Where-Object { Test-Path -LiteralPath (Join-Path $_.FullName 'SKILL.md') } | Sort-Object Name | ForEach-Object { "/${plugin}:$($_.Name)" })
+      if ($names.Count -eq 0) { continue }
+      # A plugin may bring dozens: one entry, which lists them.
+      $text = try { [string] (Read-Json (Join-Path $entry['installPath'] '.claude-plugin/plugin.json'))['description'] } catch { '' }
+      & $add "${plugin}:$([char] 0x2026)" '' $text 'Plugins' $id $true $names
+    }
+  }
+  return , $out.ToArray()
+}
+
+# commands: the same as plain lines.
+function Show-Commands {
+  $group = ''
+  foreach ($command in (Get-ClaudeCommands)) {
+    if ($command.Group -ne $group) { $group = $command.Group; Section $group }
+    if ($command.More.Count -gt 0) { foreach ($name in $command.More) { Say "  $name" }; continue }
+    Say ((Paint text "  $("/$($command.Name) $($command.Args)".TrimEnd())") + '  ' + (Paint muted $command.Text) + $(if (-not $command.On) { '  ' + (Paint warn (T '(its mod is off)')) }))
+  }
+}
+
+function Invoke-CommandsMenu {
+  $title = T "Claude's commands"
+  $commands = Get-ClaudeCommands
+  if ($commands.Count -eq 0) { Show-Page $title; Say (T 'No mod, skill or plugin here adds a command.'); $script:WentBack = $false; return }
+  $options = @(foreach ($command in $commands) {
+      $detail = @(
+        if ($command.Args) { T 'Type: {0}' @("/$($command.Name) $($command.Args)") }
+        if (-not $command.On) { T 'Its mod is off. Turn it on with: {0}' @("claude plugin enable $($command.From)") }
+        elseif ($command.From -and $command.More.Count -eq 0) { T 'From the mod {0}.' @($command.From.Split('@')[0]) }
+      ) -join "`n`n"
+      $option = New-Option $command.Name "/$($command.Name)" $command.Text $detail (T $command.Group) $(if (-not $command.On) { Paint warn (T 'off') })
+      if ($command.More.Count -gt 0) { $option | Add-Member -NotePropertyName Lines -NotePropertyValue ([string[]] $command.More) }
+      $option
+    })
+  Show-Reader $title $options 0 @(T 'What you can type in Claude Code. Skills also start on their own, when what you ask matches them.')
 }
 
 # What this machine has that float-ai does not manage: a list to look through. Choosing one
@@ -5380,6 +5473,7 @@ function Get-MainOptions {
     New-Option 'doctor' (T 'Check') (T 'what differs from your choices') '' $keep
     New-Option 'list' (T 'List everything') (T 'what float-ai can install and what is installed') '' $keep
     New-Option 'others' (T 'Also on this machine') (T 'the plugins, MCP servers and skills that did not come from float-ai, and what each one is') '' $keep
+    New-Option 'commands' (T "Claude's commands") (T 'what you can type in Claude Code after a slash, such as /inventory, and what each one does') '' $keep
   )
   $options += New-Option 'claudemd' (T 'CLAUDE.md and backups') (T 'see the .md backups, or tighten your own rules with Claude') '' $more
   if (-not $script:ProjectDir) { $options += New-Option 'export' (T "Save this machine's changes") (T 'copy them into the repository, then review with git diff') '' $more }
@@ -5418,6 +5512,7 @@ function Invoke-Menu {
       'tools' { Invoke-ToolsMenu }
       'skills' { Invoke-SkillsMenu }
       'others' { Invoke-OthersMenu }
+      'commands' { Invoke-CommandsMenu }
       'claudemd' { if (Invoke-ClaudeMdMenu) { continue menu } }
       'link' { $null = Install-Link }
     }
@@ -5675,6 +5770,7 @@ try {
     'export' { Export-All }
     'doctor' { Test-All; exit ([int]($script:Drift -gt 0)) }
     'list' { Show-List }
+    'commands' { Show-Commands }
     'backups' { Show-Backups }
     'optimize' { exit (Invoke-Optimize) }
     'check-updates' { try { Save-UpdateCheck } catch { exit 1 } }

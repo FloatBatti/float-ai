@@ -1116,6 +1116,9 @@ Describe 'extras: what float-ai does not manage' {
   }
 
   It 'shows in the menu what each one is, and removes one only as a second step' {
+    # Only the two skills made here, whatever the tests before this one left.
+    Write-TestJson (Join-Path $sb.Home 'plugins/installed_plugins.json') ([ordered]@{ version = 2; plugins = [ordered]@{} })
+    Write-TestJson (Join-Path $sb.Home '.claude.json') ([ordered]@{ mcpServers = [ordered]@{} })
     foreach ($name in 'first', 'second') {
       New-Item -ItemType Directory -Force -Path (Join-Path $sb.Home "skills/$name") | Out-Null
       Set-Content -LiteralPath (Join-Path $sb.Home "skills/$name/SKILL.md") -Value "---`nname: $name`ndescription: The $name helper`n---"
@@ -1133,6 +1136,68 @@ Describe 'extras: what float-ai does not manage' {
     $run.ExitCode | Should -Be 0 -Because $run.Text
     Join-Path $sb.Home 'skills/first' | Should -Not -Exist
     Join-Path $sb.Home 'skills/second/SKILL.md' | Should -Exist
+  }
+}
+
+Describe "Claude's commands" {
+  BeforeAll {
+    $sb = New-FloatSandbox (Join-Path $TestDrive 'commands-page')
+    $size = @{ FLOAT_LINES = '40'; FLOAT_COLUMNS = '110' }
+    # Two mods installed, one of them off; a plugin with two skills; a command file; and two skills, one not for typing.
+    $tool = Join-Path $sb.Root 'tool-plugin'
+    foreach ($name in 'alpha', 'beta') {
+      New-Item -ItemType Directory -Force -Path (Join-Path $tool "skills/$name") | Out-Null
+      Set-Content -LiteralPath (Join-Path $tool "skills/$name/SKILL.md") -Value "---`nname: $name`n---"
+    }
+    Write-TestJson (Join-Path $tool '.claude-plugin/plugin.json') ([ordered]@{ name = 'tool'; description = 'A plugin with skills' })
+    Write-TestJson (Join-Path $sb.Home 'plugins/installed_plugins.json') ([ordered]@{ version = 2; plugins = [ordered]@{
+          'inventory@float-ai' = @([ordered]@{ scope = 'user' })
+          'filetree@claude-code-filetree' = @([ordered]@{ scope = 'user' })
+          'tool@market' = @([ordered]@{ scope = 'user'; installPath = $tool })
+        } })
+    Write-TestJson (Join-Path $sb.Home 'settings.json') ([ordered]@{ enabledPlugins = [ordered]@{ 'inventory@float-ai' = $true; 'filetree@claude-code-filetree' = $false; 'tool@market' = $true } })
+    New-Item -ItemType Directory -Force -Path (Join-Path $sb.Home 'commands') | Out-Null
+    Set-Content -LiteralPath (Join-Path $sb.Home 'commands/hello.md') -Value "---`ndescription: Says hello`nargument-hint: `"[name]`"`n---`nHi"
+    foreach ($skill in @{ name = 'typed'; more = '' }, @{ name = 'silent'; more = "user-invocable: false`n" }) {
+      New-Item -ItemType Directory -Force -Path (Join-Path $sb.Home "skills/$($skill.name)") | Out-Null
+      Set-Content -LiteralPath (Join-Path $sb.Home "skills/$($skill.name)/SKILL.md") -Value "---`nname: $($skill.name)`ndescription: The $($skill.name) skill`n$($skill.more)---"
+    }
+  }
+
+  It 'lists what can be typed here, and says when its mod is off' {
+    $run = Invoke-Float $sb @('commands')
+    $run.ExitCode | Should -Be 0 -Because $run.Text
+    $run.Text | Should -Match '/inventory  Opens a panel'
+    $run.Text | Should -Not -Match '/inventory.*its mod is off'
+    $run.Text | Should -Match '/filetree .*its mod is off'
+    $run.Text | Should -Match '/hello \[name\]  Says hello'
+    $run.Text | Should -Match '/typed  The typed skill'
+    $run.Text | Should -Match '/tool:alpha'
+    $run.Text | Should -Not -Match 'silent'
+    # A mod that is not installed adds no command.
+    $run.Text | Should -Not -Match '/skin'
+  }
+
+  It 'explains each one in the menu, and goes back to it' {
+    $run = Invoke-Float $sb -Environment ($size + @{ FLOAT_KEYS = (Join-Keys @('Down', 8, 'Enter', 'Down', 'Escape', 'Escape')) })
+    $run.ExitCode | Should -Be 0 -Because $run.Text
+    $run.Text | Should -Match 'Type: /filetree'
+    # The right column on its own, where the command wraps.
+    $right = @($run.Text -split "`n" | ForEach-Object { ($_ -split [char] 0x2502)[1] }) -join ''
+    ($right -replace '\s', '') | Should -Match 'claudepluginenablefiletree@claude-code-filetree'
+    ((Get-MenuFrames $run.Text)[-1] -join "`n") | Should -Match 'What do you want to do'
+  }
+
+  It "names every command float-ai's own mods register, and only mods it lists" {
+    $listed = (Read-TestJson (Join-Path $RepoRoot 'manifest/commands.json'))['commands']
+    foreach ($mod in 'inventory', 'prompt-polish') {
+      $code = Get-Content -Raw -LiteralPath (Join-Path $RepoRoot "mods/$mod/hooks/register.tsx")
+      $names = @([regex]::Matches($code, "command\.register\(\{\s*name: '([^']+)'") | ForEach-Object { $_.Groups[1].Value })
+      $names.Count | Should -BeGreaterThan 0
+      @($listed | Where-Object { $_['plugin'] -eq "$mod@float-ai" } | ForEach-Object { $_['name'] }) | Should -Be $names
+    }
+    $plugins = @((Read-TestJson (Join-Path $RepoRoot 'manifest/settings.json'))['enabledPlugins'].Keys)
+    foreach ($command in $listed) { $plugins | Should -Contain $command['plugin'] }
   }
 }
 
