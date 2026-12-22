@@ -149,7 +149,7 @@ The menu shows its options and, beside them, what the focused one does, in windo
 | `install.ps1`, `install.sh`, `install.cmd` | The one-step installers |
 | `mods/` | A plugin marketplace with the mods made here: `inventory` and `prompt-polish` |
 | `locales/` | Menu translations: `es.json` maps each English text to Spanish |
-| `tests/` | The Pester tests for `float.ps1`, and `Compare-Output.ps1` |
+| `tests/` | The Pester tests for `float.ps1`, `run.ps1`, which runs them side by side, and `Compare-Output.ps1` |
 | `float.json` | Which files and settings float-ai manages, and the descriptions the menu shows |
 | `float.cache.json` | The last update check (`check-updates`). Any update from the menu or the command line clears it, even one that fails partway, since something may have changed; only an upgrade whose pull cannot run keeps it. The menu then checks again. Not committed |
 | `float.local.json` | Your choices from the menu, and the plugins, MCP servers and skills float-ai installed (`installed`; the first record also counts the ones the repository asks for that were already here). Not committed |
@@ -167,8 +167,10 @@ Install-Module Pester -Scope CurrentUser -MinimumVersion 5.5.0
 ```
 
 ```powershell
-Invoke-Pester tests
+./tests/run.ps1
 ```
+
+That runs them in groups side by side, one per processor and 8 at most (`-Workers` sets how many), and fails when one fails or did not run. `Invoke-Pester tests` runs them one after another.
 
 GitHub Actions runs them on every push to `main` and on every pull request, on Windows, Ubuntu and macOS (`.github/workflows/tests.yml`).
 
