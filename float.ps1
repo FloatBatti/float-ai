@@ -34,6 +34,7 @@
   export   Copies this machine's state back into the repository (the reverse of install);
            from CLAUDE.md, only float-ai's section.
   doctor   Reports what differs between the repository and this machine. Changes nothing.
+           On Windows it also points out a stray quote in the PATH.
   list     Lists everything float-ai can install: plugins and mods, skills (with their pinned
            commit and whether a newer one exists), subagent models, MCP servers, tools.
   tools    Shows the version of each program the setup uses (claude, codegraph, engram, git,

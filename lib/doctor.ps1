@@ -1,5 +1,13 @@
 # ------------------------------------------------------------------ doctor
 
+# The first folder of the PATH with a quote of no pair, or ''. On Windows a quoted folder may hold
+# semicolons, so a program that follows that rule reads what comes after that quote as one folder.
+function Get-StrayQuote {
+  if (-not $IsWindows) { return '' }
+  $unquoted = $env:PATH -replace '(?<=^|;)"[^"]*"(?=;|$)', ''
+  return "$($unquoted.Split(';') | Where-Object { $_.Split('"').Count % 2 -eq 0 } | Select-Object -First 1)"
+}
+
 function Test-All {
   $script:Drift = 0
   Section 'Tools'
@@ -10,6 +18,8 @@ function Test-All {
     if ($state.Status -eq 'update') { Update-Note (T '{0}: update available {1} {2} {3}' @($tool.name, $state.Installed, [char] 0x2192, $state.Latest)) "float-ai tools $($tool.name)" }
     else { Ok "$($tool.name) $($state.Installed)" }
   }
+  $quoted = Get-StrayQuote
+  if ($quoted) { Warn (T "your PATH has a stray quote in {0}: some programs, such as Gentle AI's reviews, find nothing in the folders after it. Take it out in Windows' environment variables" @($quoted)) }
 
   Section 'Files'
   $repoFiles = Get-ManagedFiles $RepoClaude

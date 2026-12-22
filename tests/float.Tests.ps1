@@ -4718,6 +4718,29 @@ Describe "Gentle AI's record of the version it set up here" {
   }
 }
 
+Describe 'a stray quote in the PATH' -Skip:(-not $IsWindows) {
+  It 'is pointed out by doctor with its folder, and a pair of quotes is not' {
+    $sb = New-FloatSandbox (Join-Path $TestDrive 'path-quote')
+    $clean = $sb.Shim + ';' + $script:TestPath
+    $broken = Invoke-Float $sb @('doctor', '-Offline') -Environment @{ PATH = "$clean;C:\Some tool`";C:\After" }
+    $broken.Text | Should -Match ([regex]::Escape('your PATH has a stray quote in C:\Some tool"'))
+    $paired = Invoke-Float $sb @('doctor', '-Offline') -Environment @{ PATH = "$clean;`"C:\Some tool`";C:\After" }
+    $paired.Text | Should -Not -Match 'stray quote'
+    # It is this machine's, not a difference with float-ai: the exit code stays the same.
+    $broken.ExitCode | Should -Be $paired.ExitCode
+  }
+
+  It 'names the folder with the stray quote, not a well quoted one: <rest>' -TestCases @(
+    @{ rest = 'C:\bad";C:\a;"C:\good dir";C:\b' }
+    @{ rest = '"C:\good dir";C:\a;C:\bad";C:\b' }
+    @{ rest = 'C:\bad";C:\a;C:\worse"' }
+  ) {
+    $sb = New-FloatSandbox (Join-Path $TestDrive "path-quote-$([guid]::NewGuid().ToString('N').Substring(0, 6))")
+    $run = Invoke-Float $sb @('doctor', '-Offline') -Environment @{ PATH = "$($sb.Shim);$($script:TestPath);$rest" }
+    $run.Text | Should -Match ([regex]::Escape('stray quote in C:\bad":'))
+  }
+}
+
 Describe "the gentle-ai command Gentle AI's rules call by name" {
   BeforeAll {
     $sb = New-FloatSandbox (Join-Path $TestDrive 'gentle-command')
