@@ -91,7 +91,7 @@ Una configuración hecha cuando el kit se llamaba poly o batrix sigue funcionand
 1. **Dónde:** de forma global, para todos los proyectos de esta máquina (`~/.claude`), o solo para el proyecto de la carpeta actual (su carpeta `.claude` y `.mcp.json`, que puedes incluir en el repositorio para que tu equipo tenga la misma configuración).
 2. **Persona:** Gentleman (mentor cálido, español rioplatense), Neutral (el mismo mentor, con voz neutra) o ninguna.
 3. **Respuestas:** concisas (sin preámbulo ni resúmenes), normales o detalladas.
-4. **Componentes:** el flujo de trabajo, los temas y cada servidor MCP (memoria Engram, CodeGraph, Context7...).
+4. **Componentes:** el flujo de trabajo, los temas, las skills para GitHub Copilot (apagado hasta que lo elijas: `install` copia entonces tus skills elegidas a `~/.copilot/skills`, salvo las de `manifest/copilot.json`, que necesitan Claude Code, y no toca una tuya con el mismo nombre) y cada servidor MCP (memoria Engram, CodeGraph, Context7...).
 5. **Permisos:** preguntar antes de usar herramientas (lo predeterminado), o usarlas sin preguntar.
 6. **Plugins y mods** para instalar.
 7. **Skills** para instalar.
@@ -144,6 +144,7 @@ El menú muestra sus opciones y, al lado, qué hace la que está marcada, en ven
 | Ruta | Contiene |
 | --- | --- |
 | `claude/` | Los archivos que se copian en `~/.claude`: las reglas propias de float-ai para `CLAUDE.md`, estilos de salida, temas, el comando `/rdd` y las skills que se mantienen aquí (los subagentes vienen de Gentle Shell y del instalador de Gentle AI). De `commands`, float-ai maneja solo `rdd.md`: tus propios comandos ahí nunca se nombran, se borran ni se exportan. `export` devuelve de `CLAUDE.md` solo las reglas propias de float-ai, nunca la parte de Gentle AI, y no toca los archivos del repositorio bajo `claude/` que ninguna entrada de `claudeFiles` cubre (como otros `commands`) |
+| `manifest/copilot.json` | Las skills que quedan afuera de la carpeta de GitHub Copilot, cada una con su motivo |
 | `manifest/settings.json` | Permisos, hooks, estilo de salida, plugins, marketplaces y opciones de plugins. `export` nunca trae aquí los hooks de Gentle AI (vienen de su instalador en cada instalación, con la ruta de esta máquina) |
 | `manifest/models.json` | Presets de modelos para los subagentes y qué hace cada subagente |
 | `manifest/mcp.json` | Servidores MCP. Los secretos nunca se guardan: los valores de `env` y `headers` quedan como `{{SECRET}}` |
@@ -152,13 +153,14 @@ El menú muestra sus opciones y, al lado, qué hace la que está marcada, en ven
 | `manifest/tools.json` | Los programas que la configuración espera: cómo leer su versión, dónde se publica la más nueva y cómo actualizarlos |
 | `install.ps1`, `install.sh`, `install.cmd` | Los instaladores de un solo paso |
 | `mods/` | Un marketplace de plugins con los mods hechos aquí: `inventory`, `prompt-polish` y `delegate` |
+| `lib/` | Las partes de `float.ps1`, que las carga todas antes de hacer nada |
 | `locales/` | Traducciones del menú: `es.json` asocia cada texto en inglés con su versión en español |
 | `tests/` | Los tests de Pester para `float.ps1`, `run.ps1`, que los ejecuta a la vez, y `Compare-Output.ps1` |
 | `float.json` | Qué archivos y ajustes maneja float-ai, y las descripciones que muestra el menú |
 | `float.cache.json` | La última comprobación de actualizaciones (`check-updates`). Cualquier actualización desde el menú o la línea de comandos la borra, aunque falle a mitad de camino, porque algo pudo haber cambiado; solo la conserva una actualización de float-ai cuyo pull no puede ejecutarse. Después el menú vuelve a comprobar. No se incluye en el repositorio |
 | `float.local.json` | Tus elecciones del menú, y los plugins, servidores MCP y skills que instaló float-ai (`installed`; el primer registro también cuenta los que pide el repositorio y que ya estaban). No se incluye en el repositorio |
 
-Los ajustes se combinan, no se reemplazan: float-ai solo toca las claves listadas en `float.json` y conserva los plugins y marketplaces que la máquina tiene además de los del repositorio. Las rutas se guardan como `{{HOME}}` y `{{WORKSPACE}}`, así el repositorio funciona con cualquier nombre de usuario y carpeta.
+Los ajustes se combinan, no se reemplazan: float-ai solo toca las claves listadas en `float.json` y conserva los plugins, marketplaces, permisos y hooks que tengas además de los suyos. `install` vuelve a poner un permiso o un hook propio que falte y quita el que ya no use. Una preferencia que cambiaste o quitaste en Claude Code (estilo de respuesta, modo de permisos, `tui`, canal de actualizaciones, avisos) queda como la dejaste, y `install` lo dice; si vuelves a elegir la personalidad o los permisos en Configurar, se aplican. Las rutas se guardan como `{{HOME}}` y `{{WORKSPACE}}`, así el repositorio funciona con cualquier nombre de usuario y carpeta.
 
 float-ai no maneja credenciales, inicios de sesión, historial de sesiones ni el contenido del `settings.local.json` de un proyecto más allá de lo descrito arriba.
 

@@ -1,0 +1,8 @@
+{
+  "comment": "The skills install leaves out of GitHub Copilot's folder when the Copilot component is chosen, each with why.",
+  "skip": {
+    "judgment-day": "it runs Claude Code's jd-judge-a, jd-judge-b and jd-fix-agent agents",
+    "skill-registry": "Gentle AI's hooks for Claude Code keep its index",
+    "brag": "it needs the HyperFrames skills, which come as a Claude Code plugin"
+  }
+}

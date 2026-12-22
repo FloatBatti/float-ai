@@ -18,12 +18,16 @@
   ],
   "settings": {
     "replace": [
-      "permissions",
-      "hooks",
-      "outputStyle",
+      "outputStyle"
+    ],
+    "defaults": [
       "autoUpdatesChannel",
       "agentPushNotifEnabled",
       "tui"
+    ],
+    "merge": [
+      "permissions",
+      "hooks"
     ],
     "union": [
       "enabledPlugins",
@@ -48,7 +52,8 @@
     },
     "components": {
       "workflow": "CLAUDE.md with Gentle AI's rules and review and float-ai's own, plus the workflow and review subagents",
-      "themes": "Two color themes for Claude Code, Gentleman and Gentleman Cute: pick one with /theme"
+      "themes": "Two color themes for Claude Code, Gentleman and Gentleman Cute: pick one with /theme",
+      "copilot": "Copies these skills to ~/.copilot/skills, so GitHub Copilot has them too; those that need Claude Code are left out"
     }
   },
   "verbosity": {

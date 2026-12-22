@@ -153,6 +153,313 @@ Describe 'install and doctor, global scope' {
   }
 }
 
+Describe 'install keeps what you changed in the settings' {
+  BeforeAll {
+    function Get-Commands($Hooks, [string] $Event) { return @($Hooks[$Event] | Where-Object { $_ } | ForEach-Object { $_['hooks'] } | ForEach-Object { $_['command'] }) }
+    $sb = New-FloatSandbox (Join-Path $TestDrive 'own-settings')
+    $file = Join-Path $sb.Home 'settings.json'
+  }
+
+  It 'adds its permissions and hooks to yours on a first install, and keeps your preferences' {
+    Write-TestJson $file ([ordered]@{
+        permissions = [ordered]@{ allow = @('Bash(npm test)'); deny = @('Read(private/**)'); additionalDirectories = @('../other'); defaultMode = 'acceptEdits' }
+        hooks = [ordered]@{
+          UserPromptSubmit = @([ordered]@{ hooks = @([ordered]@{ type = 'command'; command = 'my-prompt-hook' }) })
+          Stop = @([ordered]@{ matcher = ''; hooks = @([ordered]@{ type = 'command'; command = 'my-stop-hook' }) })
+        }
+        outputStyle = 'Mine'; tui = 'default'; autoUpdatesChannel = 'stable'; agentPushNotifEnabled = $false
+      })
+    (Invoke-Float $sb @('install', '-SkipPlugins')).ExitCode | Should -Be 0
+    $settings = Read-TestJson $file
+    $settings['permissions']['allow'] | Should -Contain 'Bash(npm test)'
+    $settings['permissions']['allow'] | Should -Contain 'mcp__codegraph__*'
+    $settings['permissions']['deny'] | Should -Contain 'Read(private/**)'
+    $settings['permissions']['deny'] | Should -Contain 'Read(.env)'
+    $settings['permissions']['additionalDirectories'] | Should -Be @('../other')
+    $settings['permissions']['defaultMode'] | Should -Be 'acceptEdits'
+    Get-Commands $settings['hooks'] 'Stop' | Should -Be @('my-stop-hook')
+    Get-Commands $settings['hooks'] 'UserPromptSubmit' | Should -Be @('my-prompt-hook', 'codegraph.cmd prompt-hook')
+    $settings['outputStyle'] | Should -Be 'Mine'
+    $settings['tui'] | Should -Be 'default'
+    $settings['autoUpdatesChannel'] | Should -Be 'stable'
+    $settings['agentPushNotifEnabled'] | Should -BeFalse
+  }
+
+  It 'changes nothing on a second install, and check finds nothing to report' {
+    $before = Get-Content -Raw -LiteralPath $file
+    (Invoke-Float $sb @('install', '-SkipPlugins')).ExitCode | Should -Be 0
+    Get-Content -Raw -LiteralPath $file | Should -BeExactly $before
+    (Invoke-Float $sb @('doctor', '-Offline')).ExitCode | Should -Be 0
+  }
+
+  It 'puts back what is missing of its own, and takes out only what it no longer wants' {
+    $settings = Read-TestJson $file
+    $settings['permissions']['deny'] = @($settings['permissions']['deny'] | Where-Object { $_ -ne 'Read(.env)' })
+    # Your timeout on its hook is yours; the hook is still there only once.
+    $settings['hooks']['UserPromptSubmit'][1]['hooks'][0]['timeout'] = 7
+    Write-TestJson $file $settings
+    (Invoke-Float $sb @('doctor', '-Offline')).Text | Should -Match 'settings\.permissions differs'
+    $manifest = Join-Path $sb.Repo 'manifest/settings.json'
+    $repo = Read-TestJson $manifest
+    $repo['permissions']['deny'] = @($repo['permissions']['deny'] | Where-Object { $_ -ne 'Read(**/*.pem)' })
+    $repo['tui'] = 'other'
+    Write-TestJson $manifest $repo
+    (Invoke-Float $sb @('install', '-SkipPlugins')).ExitCode | Should -Be 0
+    $settings = Read-TestJson $file
+    $settings['permissions']['deny'] | Should -Contain 'Read(.env)'
+    $settings['permissions']['deny'] | Should -Contain 'Read(private/**)'
+    $settings['permissions']['deny'] | Should -Not -Contain 'Read(**/*.pem)'
+    $settings['tui'] | Should -Be 'default'
+    Get-Commands $settings['hooks'] 'UserPromptSubmit' | Should -Be @('my-prompt-hook', 'codegraph.cmd prompt-hook')
+    $settings['hooks']['UserPromptSubmit'][1]['hooks'][0]['timeout'] | Should -Be 7
+    # Its hook goes with the server it belongs to; yours stays.
+    $local = Read-TestJson (Join-Path $sb.Repo 'float.local.json')
+    $local['mcp'] = [ordered]@{ codegraph = $false }
+    Write-TestJson (Join-Path $sb.Repo 'float.local.json') $local
+    (Invoke-Float $sb @('install', '-SkipPlugins')).ExitCode | Should -Be 0
+    Get-Commands (Read-TestJson $file)['hooks'] 'UserPromptSubmit' | Should -Be @('my-prompt-hook')
+  }
+
+  It 'follows the persona and the permissions chosen in the menu, until you change them in Claude Code' {
+    $chosen = New-FloatSandbox (Join-Path $TestDrive 'own-choices')
+    $own = Join-Path $chosen.Home 'settings.json'
+    $local = Join-Path $chosen.Repo 'float.local.json'
+    $save = { param($Choices) $given = Join-Path $chosen.Work 'choices.json'; Write-TestJson $given $Choices; (Invoke-Float $chosen @('api', 'save', $given)).ExitCode | Should -Be 0 }
+    Write-TestJson $own ([ordered]@{ outputStyle = 'Mine'; permissions = [ordered]@{ defaultMode = 'plan' } })
+    & $save ([ordered]@{ persona = 'neutral'; permissions = 'bypass' })
+    (Invoke-Float $chosen @('install', '-SkipPlugins')).ExitCode | Should -Be 0
+    $settings = Read-TestJson $own
+    $settings['outputStyle'] | Should -Be 'Neutral'
+    $settings['permissions']['defaultMode'] | Should -Be 'bypassPermissions'
+    # Changed in Claude Code after that: the next install leaves them and says so.
+    $settings['outputStyle'] = 'Mine'
+    $settings['permissions']['defaultMode'] = 'plan'
+    Write-TestJson $own $settings
+    $again = Invoke-Float $chosen @('install', '-SkipPlugins')
+    $again.Text | Should -Match 'left as you have it in Claude Code: outputStyle, permissions\.defaultMode'
+    $settings = Read-TestJson $own
+    $settings['outputStyle'] | Should -Be 'Mine'
+    $settings['permissions']['defaultMode'] | Should -Be 'plan'
+    (Invoke-Float $chosen @('doctor', '-Offline')).ExitCode | Should -Be 0
+    # Chosen again in the menu, even the same ones: they are applied.
+    & $save ([ordered]@{ persona = 'neutral'; permissions = 'ask' })
+    (Invoke-Float $chosen @('install', '-SkipPlugins')).ExitCode | Should -Be 0
+    $settings = Read-TestJson $own
+    $settings['outputStyle'] | Should -Be 'Neutral'
+    $settings['permissions'].Contains('defaultMode') | Should -BeFalse
+  }
+
+  It "keeps a project's own permissions, hooks and mode in the files its team shares" {
+    $project = Join-Path $TestDrive 'own-project'
+    $shared = Join-Path $project '.claude/settings.json'
+    Write-TestJson $shared ([ordered]@{
+        permissions = [ordered]@{ allow = @('Bash(make)'); defaultMode = 'plan' }
+        hooks = [ordered]@{ Stop = @([ordered]@{ hooks = @([ordered]@{ type = 'command'; command = 'team-hook' }) }) }
+      })
+    (Invoke-Float $sb @('install', '-SkipPlugins', '-Project', $project)).ExitCode | Should -Be 0
+    $settings = Read-TestJson $shared
+    $settings['permissions']['allow'] | Should -Contain 'Bash(make)'
+    $settings['permissions']['allow'] | Should -Contain 'mcp__codegraph__*'
+    $settings['permissions']['defaultMode'] | Should -Be 'plan'
+    Get-Commands $settings['hooks'] 'Stop' | Should -Be @('team-hook')
+    (Invoke-Float $sb @('doctor', '-Offline', '-Project', $project)).Text | Should -Not -Match 'settings\S* differs'
+  }
+
+  It "refreshes Gentle AI's hooks beside yours, each once" {
+    $gentle = New-FloatSandbox (Join-Path $TestDrive 'own-gentle')
+    $ai = Join-Path $gentle.Root 'gentle/gentle-ai.ps1'
+    New-GentleAiInstaller $ai
+    $own = Join-Path $gentle.Home 'settings.json'
+    Write-TestJson $own ([ordered]@{ hooks = [ordered]@{ Stop = @([ordered]@{ matcher = ''; hooks = @(
+                [ordered]@{ type = 'command'; command = '"' + (Join-Path $gentle.Root 'old/gentle-ai.ps1') + '" review stop-hook --agent claude-code'; timeout = 60 }
+                [ordered]@{ type = 'command'; command = 'my-stop-hook' }) }) } })
+    foreach ($run in 1..2) { (Invoke-Float $gentle @('install', '-SkipPlugins') -Environment @{ FLOAT_GENTLE_AI = $ai }).ExitCode | Should -Be 0 }
+    $commands = Get-Commands (Read-TestJson $own)['hooks'] 'Stop'
+    $commands | Should -HaveCount 2
+    # In its place, under the path of now.
+    $commands[1] | Should -Be 'my-stop-hook'
+    $commands[0] | Should -Match 'float-ai[\\/]bin[\\/]gentle-ai\.ps1" review stop-hook'
+  }
+}
+
+Describe 'install and the choices you changed in Claude Code' {
+  BeforeAll {
+    function Get-Commands($Hooks, [string] $Event) { return @($Hooks[$Event] | Where-Object { $_ } | ForEach-Object { $_['hooks'] } | ForEach-Object { $_['command'] }) }
+    function Save-Choice($Sandbox, $Choices) { $file = Join-Path $Sandbox.Work 'choices.json'; Write-TestJson $file $Choices; (Invoke-Float $Sandbox @('api', 'save', $file)).ExitCode | Should -Be 0 }
+    function Install($Sandbox, [hashtable] $With = @{}) { (Invoke-Float $Sandbox @('install', '-SkipPlugins') -Environment $With).ExitCode | Should -Be 0 }
+  }
+
+  It 'never brings acting without asking back because of another choice, or because its key was removed' {
+    $sb = New-FloatSandbox (Join-Path $TestDrive 'mode')
+    $file = Join-Path $sb.Home 'settings.json'
+    Save-Choice $sb ([ordered]@{ permissions = 'bypass' })
+    Install $sb
+    $settings = Read-TestJson $file
+    $settings['permissions']['defaultMode'] = 'plan'
+    $settings['outputStyle'] = 'Mine'
+    Write-TestJson $file $settings
+    Save-Choice $sb ([ordered]@{ verbosity = 'detailed' })
+    Install $sb
+    (Read-TestJson $file)['permissions']['defaultMode'] | Should -Be 'plan'
+    (Read-TestJson $file)['outputStyle'] | Should -Be 'Mine'
+    $settings['permissions'].Remove('defaultMode')
+    $settings.Remove('tui')
+    Write-TestJson $file $settings
+    Install $sb
+    (Read-TestJson $file)['permissions'].Contains('defaultMode') | Should -BeFalse
+    (Read-TestJson $file).Contains('tui') | Should -BeFalse
+    (Invoke-Float $sb @('doctor', '-Offline')).ExitCode | Should -Be 0
+    # Chosen again, it is applied; and on a machine an older float-ai set up, a stricter mode stays.
+    Save-Choice $sb ([ordered]@{ permissions = 'bypass' })
+    Install $sb
+    (Read-TestJson $file)['permissions']['defaultMode'] | Should -Be 'bypassPermissions'
+    $local = Read-TestJson (Join-Path $sb.Repo 'float.local.json')
+    $local['installed'].Remove('settings')
+    Write-TestJson (Join-Path $sb.Repo 'float.local.json') $local
+    $settings['permissions']['defaultMode'] = 'plan'
+    Write-TestJson $file $settings
+    Install $sb
+    (Read-TestJson $file)['permissions']['defaultMode'] | Should -Be 'plan'
+    # A settings file that is gone starts over.
+    Remove-Item -LiteralPath $file
+    Install $sb
+    (Read-TestJson $file)['permissions']['defaultMode'] | Should -Be 'bypassPermissions'
+  }
+
+  It "takes its output style out when no persona is chosen, and never one of yours" {
+    $sb = New-FloatSandbox (Join-Path $TestDrive 'style')
+    $file = Join-Path $sb.Home 'settings.json'
+    Install $sb
+    (Read-TestJson $file)['outputStyle'] | Should -Be 'Gentleman'
+    Save-Choice $sb ([ordered]@{ persona = 'none' })
+    Install $sb
+    (Read-TestJson $file).Contains('outputStyle') | Should -BeFalse
+    foreach ($style in 'Mine', 'Neutral') {
+      $settings = Read-TestJson $file
+      $settings['outputStyle'] = $style
+      Write-TestJson $file $settings
+      Install $sb
+      (Read-TestJson $file)['outputStyle'] | Should -Be $style
+    }
+  }
+
+  It 'keeps your own hooks that run gentle-ai, and the matcher you gave one of its hooks' {
+    $sb = New-FloatSandbox (Join-Path $TestDrive 'matcher')
+    $file = Join-Path $sb.Home 'settings.json'
+    $ai = Join-Path $sb.Root 'gentle/gentle-ai.ps1'
+    New-GentleAiInstaller $ai
+    $with = @{ FLOAT_GENTLE_AI = $ai }
+    $mine = '"C:/tools/gentle-ai.exe" my-own-check'
+    Write-TestJson $file ([ordered]@{ hooks = [ordered]@{ PreToolUse = @([ordered]@{ matcher = 'Bash'; hooks = @([ordered]@{ type = 'command'; command = $mine }) }); Notification = @(); PreCompact = $null } })
+    Install $sb $with
+    $settings = Read-TestJson $file
+    Get-Commands $settings['hooks'] 'PreToolUse' | Should -Be @($mine)
+    # What means nothing to float-ai is written back as it was.
+    (Get-Content -Raw -LiteralPath $file) | Should -Match '"Notification": \[\]'
+    (Get-Content -Raw -LiteralPath $file) | Should -Match '"PreCompact": null'
+    $settings['hooks']['SessionStart'][0]['matcher'] = 'startup|resume'
+    ($settings['hooks']['UserPromptSubmit'] | Where-Object { $_['hooks'][0]['command'] -match 'codegraph' })['matcher'] = 'mine'
+    Write-TestJson $file $settings
+    Install $sb $with
+    $settings = Read-TestJson $file
+    Get-Commands $settings['hooks'] 'SessionStart' | Should -HaveCount 1
+    $settings['hooks']['SessionStart'][0]['matcher'] | Should -Be 'startup|resume'
+    @(Get-Commands $settings['hooks'] 'UserPromptSubmit' | Where-Object { $_ -match 'codegraph' }) | Should -HaveCount 1
+    (Invoke-Float $sb @('doctor', '-Offline') -Environment $with).ExitCode | Should -Be 0
+  }
+
+  It 'takes out a hook it no longer wants, also under a matcher of yours' {
+    $sb = New-FloatSandbox (Join-Path $TestDrive 'moved')
+    $file = Join-Path $sb.Home 'settings.json'
+    $local = Join-Path $sb.Repo 'float.local.json'
+    Install $sb
+    $settings = Read-TestJson $file
+    $group = $settings['hooks']['UserPromptSubmit'] | Where-Object { $_['hooks'][0]['command'] -match 'codegraph' }
+    $group['matcher'] = 'mine'
+    $group['hooks'] = @($group['hooks']) + [ordered]@{ type = 'command'; command = 'my-own' }
+    Write-TestJson $file $settings
+    Install $sb
+    @(Get-Commands (Read-TestJson $file)['hooks'] 'UserPromptSubmit') | Should -HaveCount 2
+    $choices = Read-TestJson $local
+    $choices['mcp'] = [ordered]@{ codegraph = $false }
+    Write-TestJson $local $choices
+    Install $sb
+    Get-Commands (Read-TestJson $file)['hooks'] 'UserPromptSubmit' | Should -Be @('my-own')
+  }
+
+  It "keeps the order of the repository's settings on export" {
+    $sb = New-FloatSandbox (Join-Path $TestDrive 'order')
+    Install $sb
+    (Invoke-Float $sb @('export')).ExitCode | Should -Be 0
+    @((Read-TestJson (Join-Path $sb.Repo 'manifest/settings.json')).Keys)[0..5] | Should -Be @('permissions', 'hooks', 'outputStyle', 'autoUpdatesChannel', 'agentPushNotifEnabled', 'tui')
+  }
+}
+
+Describe 'the same skills for Copilot' {
+  BeforeAll {
+    $sb = New-FloatSandbox (Join-Path $TestDrive 'copilot')
+    $copilot = Join-Path $sb.Root 'copilot'
+    $skills = Join-Path $copilot 'skills'
+    $with = @{ FLOAT_COPILOT_DIR = $copilot }
+    function Set-Components($Value) {
+      $file = Join-Path $sb.Repo 'float.local.json'
+      $local = if (Test-Path -LiteralPath $file) { Read-TestJson $file } else { [ordered]@{} }
+      $local['components'] = $Value
+      Write-TestJson $file $local
+    }
+  }
+
+  It 'writes nothing there until it is chosen' {
+    (Invoke-Float $sb @('install', '-SkipPlugins') -Environment $with).ExitCode | Should -Be 0
+    Test-Path -LiteralPath $copilot | Should -BeFalse
+    $state = (Invoke-Float $sb @('api', 'state') -Environment $with).Text | ConvertFrom-Json -AsHashtable
+    $state['choices']['components'] | Should -Not -Contain 'copilot'
+    @($state['options']['components'] | ForEach-Object { $_['value'] }) | Should -Contain 'copilot'
+  }
+
+  It 'copies the chosen skills but the ones that need Claude Code, and leaves yours alone' {
+    New-Item -ItemType Directory -Force -Path (Join-Path $skills 'own-two') | Out-Null
+    [IO.File]::WriteAllText((Join-Path $skills 'own-two/SKILL.md'), "mine`n")
+    $given = Join-Path $sb.Work 'choices.json'
+    Write-TestJson $given ([ordered]@{ components = @('workflow', 'themes', 'copilot') })
+    (Invoke-Float $sb @('api', 'save', $given) -Environment $with).ExitCode | Should -Be 0
+    $preview = Invoke-Float $sb @('install', '-SkipPlugins', '-DryRun') -Environment $with
+    $preview.Text | Should -Match 'copy skill own-one'
+    Test-Path -LiteralPath (Join-Path $skills 'own-one') | Should -BeFalse
+    $run = Invoke-Float $sb @('install', '-SkipPlugins') -Environment $with
+    $run.ExitCode | Should -Be 0
+    $run.Text | Should -Match 'Copilot already has a skill of yours named own-two'
+    Get-Content -Raw -LiteralPath (Join-Path $skills 'own-two/SKILL.md') | Should -Be "mine`n"
+    foreach ($file in 'own-one/SKILL.md', 'own-one/references/notes.md', 'demo/SKILL.md', 'comment-writer/SKILL.md') {
+      Get-Content -Raw -LiteralPath (Join-Path $skills $file) | Should -BeExactly (Get-Content -Raw -LiteralPath (Join-Path $sb.Home "skills/$file"))
+    }
+    Test-Path -LiteralPath (Join-Path $sb.Home 'skills/judgment-day/SKILL.md') | Should -BeTrue
+    Test-Path -LiteralPath (Join-Path $skills 'judgment-day') | Should -BeFalse
+    (Invoke-Float $sb @('doctor', '-Offline') -Environment $with).ExitCode | Should -Be 0
+  }
+
+  It 'says when one changed there, puts it back after a backup, and takes them out when no longer chosen' {
+    [IO.File]::WriteAllText((Join-Path $skills 'own-one/SKILL.md'), "changed`n")
+    $check = Invoke-Float $sb @('doctor', '-Offline') -Environment $with
+    $check.ExitCode | Should -Not -Be 0
+    $check.Text | Should -Match 'skill own-one: differs'
+    (Invoke-Float $sb @('install', '-SkipPlugins') -Environment $with).ExitCode | Should -Be 0
+    Get-Content -Raw -LiteralPath (Join-Path $skills 'own-one/SKILL.md') | Should -Match 'Skill own-one'
+    @(Get-ChildItem -LiteralPath (Join-Path $sb.Home 'backups') -Recurse -File -Filter 'SKILL.md' | Where-Object { (Get-Content -Raw -LiteralPath $_.FullName) -eq "changed`n" }) | Should -HaveCount 1
+    # One skill no longer chosen goes; then all of them, with the component. Yours stays.
+    $file = Join-Path $sb.Repo 'float.local.json'
+    $local = Read-TestJson $file
+    $local['skills']['own-one'] = $false
+    Write-TestJson $file $local
+    (Invoke-Float $sb @('install', '-SkipPlugins') -Environment $with).ExitCode | Should -Be 0
+    Test-Path -LiteralPath (Join-Path $skills 'own-one') | Should -BeFalse
+    Test-Path -LiteralPath (Join-Path $skills 'demo/SKILL.md') | Should -BeTrue
+    Set-Components ([ordered]@{ workflow = $true; themes = $true; copilot = $false })
+    (Invoke-Float $sb @('install', '-SkipPlugins') -Environment $with).ExitCode | Should -Be 0
+    @(Get-ChildItem -LiteralPath $skills -Directory | ForEach-Object Name) | Should -Be @('own-two')
+  }
+}
+
 Describe "CLAUDE.md: float-ai's own section" {
   BeforeAll {
     $sb = New-FloatSandbox (Join-Path $TestDrive 'section')
@@ -808,7 +1115,7 @@ Describe 'the console output speaks the menu language' {
   }
 
   It 'has a Spanish translation for every fixed text the script translates' {
-    $source = Get-Content -Raw -LiteralPath (Join-Path $PSScriptRoot '../float.ps1')
+    $source = @(@(Join-Path $PSScriptRoot '../float.ps1') + @(Get-ChildItem -LiteralPath (Join-Path $PSScriptRoot '../lib') -Filter '*.ps1' | ForEach-Object FullName) | ForEach-Object { Get-Content -Raw -LiteralPath $_ }) -join "`n"
     $strings = (Read-TestJson (Join-Path $PSScriptRoot '../locales/es.json'))['strings']
     $keys = @([regex]::Matches($source, "\bT '((?:[^']|'')*)'") | ForEach-Object { $_.Groups[1].Value.Replace("''", "'") }) +
       @([regex]::Matches($source, "\b(?:Section|Say|Ok|Warn|Step|Done|Note|Drift-Note) '((?:[^']|'')+)'") | ForEach-Object { $_.Groups[1].Value.Replace("''", "'") })
