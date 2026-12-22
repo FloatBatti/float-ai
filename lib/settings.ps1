@@ -78,6 +78,13 @@ function Get-HookMap($Hooks) {
   return $out
 }
 
+# The hooks of a Get-HookMap by event and command alone, whatever their matcher.
+function Get-HookNames($Map) {
+  $out = [System.Collections.Generic.HashSet[string]]::new([StringComparer]::Ordinal)
+  foreach ($key in $Map.Keys) { $parts = $key.Split("`n", 3); [void] $out.Add("$($parts[0])`n$($parts[2])") }
+  return , $out
+}
+
 # Your hooks with float-ai's: each of its hooks is there once, as you left it if you changed it
 # or gave it another matcher; the ones it no longer wants go. The rest are yours. Gentle AI's
 # hooks name its program by a path that may change: one found under an older path gets the new one.
@@ -86,6 +93,8 @@ function Merge-Hooks($Mine, $Wanted, $Repo, $Last) {
   $repoHooks = Get-HookMap $Repo
   $lastHooks = Get-HookMap $Last
   $have = [System.Collections.Generic.HashSet[string]]::new([StringComparer]::Ordinal)
+  $wantNames = Get-HookNames $want
+  $lastNames = Get-HookNames $lastHooks
   # Its hooks under a matcher of yours, by event and command.
   $moved = [System.Collections.Generic.HashSet[string]]::new([StringComparer]::Ordinal)
   $out = [ordered]@{}
@@ -118,6 +127,8 @@ function Merge-Hooks($Mine, $Wanted, $Repo, $Last) {
             continue
           }
           if ($repoHooks.ContainsKey($was) -or $lastHooks.ContainsKey($was)) { continue }
+          # One the last install wrote and nothing wants now goes under your matcher too.
+          if ($lastNames.Contains("$event`n$($was.Split("`n", 3)[2])") -and -not $wantNames.Contains("$event`n$($key.Split("`n", 3)[2])")) { continue }
           # An install from before the record: one of Gentle AI's that it no longer has.
           if ($program -and $null -eq $Last -and -not $now -and (Test-GentleAiOwnProgram $program)) { continue }
           if ($hook -is [System.Collections.IDictionary] -and $hook.Contains('command')) { [void] $moved.Add("$event`n$($hook['command'])") }

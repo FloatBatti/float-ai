@@ -368,6 +368,25 @@ Describe 'install and the choices you changed in Claude Code' {
     (Invoke-Float $sb @('doctor', '-Offline') -Environment $with).ExitCode | Should -Be 0
   }
 
+  It 'takes out a hook it no longer wants, also under a matcher of yours' {
+    $sb = New-FloatSandbox (Join-Path $TestDrive 'moved')
+    $file = Join-Path $sb.Home 'settings.json'
+    $local = Join-Path $sb.Repo 'float.local.json'
+    Install $sb
+    $settings = Read-TestJson $file
+    $group = $settings['hooks']['UserPromptSubmit'] | Where-Object { $_['hooks'][0]['command'] -match 'codegraph' }
+    $group['matcher'] = 'mine'
+    $group['hooks'] = @($group['hooks']) + [ordered]@{ type = 'command'; command = 'my-own' }
+    Write-TestJson $file $settings
+    Install $sb
+    @(Get-Commands (Read-TestJson $file)['hooks'] 'UserPromptSubmit') | Should -HaveCount 2
+    $choices = Read-TestJson $local
+    $choices['mcp'] = [ordered]@{ codegraph = $false }
+    Write-TestJson $local $choices
+    Install $sb
+    Get-Commands (Read-TestJson $file)['hooks'] 'UserPromptSubmit' | Should -Be @('my-own')
+  }
+
   It "keeps the order of the repository's settings on export" {
     $sb = New-FloatSandbox (Join-Path $TestDrive 'order')
     Install $sb
