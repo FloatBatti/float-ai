@@ -1,0 +1,13 @@
+{
+  "commands": [
+    { "plugin": "inventory@float-ai", "name": "inventory", "text": "Opens a panel with your mods, plugins and skills, and asks Haiku to explain one" },
+    { "plugin": "prompt-polish@float-ai", "name": "refine", "args": "<your draft>", "text": "Rewrites a rough prompt into a clearer one and puts it in the prompt box" },
+    { "plugin": "skins@hellosverre-mods", "name": "skin", "args": "[name | list | help | off]", "text": "Changes how the conversation looks; on its own, it opens its settings" },
+    { "plugin": "recording-mode@nateherk-mods", "name": "rec", "args": "[strict | off | config]", "text": "Before you record your screen: hides keys, personal details and business figures" },
+    { "plugin": "reflect-mod@claude-reflect-marketplace", "name": "reflect-queue", "text": "Lists the corrections of yours it found, ready to save to CLAUDE.md" },
+    { "plugin": "reflect-mod@claude-reflect-marketplace", "name": "reflect-pause", "text": "Pauses or resumes looking for corrections in your prompts" },
+    { "plugin": "replay-theater@claude-code-playground-mods", "name": "replay", "text": "Steps through the file edits of the last turn, one at a time" },
+    { "plugin": "filetree@claude-code-filetree", "name": "filetree", "args": "[folder | open | keys]", "text": "Shows or hides the project's file tree" },
+    { "plugin": "flightdeck@claude-flightdeck", "name": "flightdeck", "args": "[open | close | reset]", "text": "Opens a live board of the agents Claude has working" }
+  ]
+}
