@@ -46,7 +46,7 @@ RDD es la revisión de gentle-ai para un cambio terminado. Congela el cambio exa
 - **Cómo:** `gentle-ai` congela el cambio, ejecuta un revisor nuevo de Claude Code sin herramientas por cada lente que elige (riesgo, resiliencia, legibilidad, confiabilidad), un refutador para los hallazgos graves y un validador para la única corrección, y guarda sus recibos en `.git/gentle-ai` del repositorio. Sus hooks revisan el estado de la revisión al empezar una sesión y al terminar un turno.
 - **Resultado:** aprobado, corrección requerida o escalado. Es información, no un permiso: el commit, el push y el merge siguen siendo decisión tuya.
 
-La skill **Judgment Day** queda para una revisión que pidas por su nombre: dos jueces ciegos leen el mismo cambio, y solo se corrigen los problemas graves, después de preguntarte.
+La skill **Judgment Day** queda para una revisión que pidas por su nombre: dos jueces ciegos leen el mismo cambio, y solo se corrigen los problemas graves, después de preguntarte. Sus jueces y su corrector van con ella: desinstala la skill en **Mods, plugins y skills** y también se van, mientras la revisión automática sigue igual.
 
 ## Gentle Shell y Gentle AI
 
@@ -102,7 +102,7 @@ Tus elecciones se guardan en `float.local.json` (en un proyecto, en su `.claude/
 
 **Tus propias reglas en `CLAUDE.md` están a salvo.** float-ai guarda sus reglas entre `<!-- float:start -->` y `<!-- float:end -->` y solo reemplaza esa sección; escribe tus reglas fuera de ella. Si ya tenías un `CLAUDE.md`, la primera instalación pone la sección de float-ai arriba y deja tu texto debajo (además, una copia del archivo va a las copias de seguridad). `doctor` y `export` miran solo la sección de float-ai, así que tus reglas nunca llegan al repositorio.
 
-**Lo que apagaste en Claude Code sigue apagado.** `install` y las actualizaciones prenden solo los plugins y mods que instalan: uno que ya está y que apagaste queda como está, e install lo dice (`claude plugin enable <nombre>` lo vuelve a prender). Para apagar un mod, un plugin o una skill sin desinstalarlos, abre **Mods, plugins y skills** en el menú y elige **Prender o apagar**: lo apagado sigue instalado y no ocupa contexto. Una skill apagada es una entrada en `skillOverrides`, un ajuste del propio Claude Code (en un proyecto, en su `.claude/settings.local.json`, así que es solo para ti).
+**Lo que apagaste en Claude Code sigue apagado.** `install` y las actualizaciones prenden solo los plugins y mods que instalan: uno que ya está y que apagaste queda como está, e install lo dice (`claude plugin enable <nombre>` lo vuelve a prender). Para apagar un mod, un plugin o una skill sin desinstalarlos, abre **Mods, plugins y skills** en el menú y elige **Prender o apagar**: lo apagado sigue instalado y no ocupa contexto. Una skill apagada es una entrada en `skillOverrides`, un ajuste del propio Claude Code (en un proyecto, en su `.claude/settings.local.json`, así que es solo para ti). Esa página también lista los subagentes y qué usa cada uno: uno tuyo se puede desinstalar ahí, y los de float-ai se quedan mientras algo de aquí los use.
 
 **Dos cosas que vienen de los mods y de Gentle AI.** `skins` y `next-steps` usan la tecla `0`: `/skin compact off` quita el botón de `skins` que la usa. Y Gentle AI guarda un índice de tus skills en una carpeta `.atl/` en cada proyecto: una línea `.atl/` en `~/.config/git/ignore` hace que git no la muestre en ninguno.
 

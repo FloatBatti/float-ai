@@ -46,7 +46,7 @@ RDD is gentle-ai's review of a finished change. It freezes the exact change befo
 - **How:** `gentle-ai` freezes the change, runs a fresh Claude Code reviewer without tools for each lens it picks (risk, resilience, readability, reliability), a refuter for severe findings and a validator for the one correction, and keeps its receipts in the repository's `.git/gentle-ai`. Its hooks check the review when a session starts and when a turn ends.
 - **Result:** approved, correction required or escalated. It is information, not permission: commit, push and merge stay your decision.
 
-The **Judgment Day** skill stays for a review you ask for by name: two blind judges read the same change, and only severe problems are fixed, after asking you.
+The **Judgment Day** skill stays for a review you ask for by name: two blind judges read the same change, and only severe problems are fixed, after asking you. Its judges and its fixer go with it: uninstall the skill in **Mods, plugins and skills** and they leave too, while the automatic review stays as it is.
 
 ## Gentle Shell and Gentle AI
 
@@ -102,7 +102,7 @@ Your choices are saved in `float.local.json` (for a project, in its `.claude/flo
 
 **Your own rules in `CLAUDE.md` are safe.** float-ai keeps its rules between `<!-- float:start -->` and `<!-- float:end -->` and only ever replaces that section; write your own rules outside it. If you already had a `CLAUDE.md`, the first install puts float-ai's section on top and leaves your text below it (a copy of the file goes to the backups too). `doctor` and `export` look only at float-ai's section, so your rules never reach the repository.
 
-**What you turned off in Claude Code stays off.** `install` and updates turn on only the plugins and mods they install: one that is already here and that you turned off keeps its place, and install says so (`claude plugin enable <name>` turns it on again). To turn a mod, a plugin or a skill off without uninstalling it, open **Mods, plugins and skills** in the menu and choose **Turn on or off**: what is off stays installed and uses no context. A skill that is off is one entry in Claude Code's own `skillOverrides` setting (in a project, in its `.claude/settings.local.json`, so it is only for you).
+**What you turned off in Claude Code stays off.** `install` and updates turn on only the plugins and mods they install: one that is already here and that you turned off keeps its place, and install says so (`claude plugin enable <name>` turns it on again). To turn a mod, a plugin or a skill off without uninstalling it, open **Mods, plugins and skills** in the menu and choose **Turn on or off**: what is off stays installed and uses no context. A skill that is off is one entry in Claude Code's own `skillOverrides` setting (in a project, in its `.claude/settings.local.json`, so it is only for you). That page also lists the subagents and what uses each one: one of your own can be uninstalled there, and float-ai's stay while something here uses them.
 
 **Two things that come from the mods and from Gentle AI.** `skins` and `next-steps` both use the key `0`: `/skin compact off` removes the button of `skins` that has it. And Gentle AI keeps an index of your skills in an `.atl/` folder in each project: a line `.atl/` in `~/.config/git/ignore` keeps git from showing it in any of them.
 

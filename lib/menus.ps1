@@ -847,9 +847,9 @@ function Get-Role([string] $Name) {
   return @{ label = $Name; summary = ''; detail = '' }
 }
 
-function Get-PresetDetail([string] $Name) {
+function Get-PresetDetail([string] $Name, $Choices) {
   $agents = (Get-ModelsManifest)['presets'][$Name]['agents']
-  $lines = foreach ($agent in @($agents.Keys)) { Format-ModelRow (Get-Role $agent).label $agents[$agent] }
+  $lines = foreach ($agent in (Select-AgentsOf @($agents.Keys) $Choices.skills)) { Format-ModelRow (Get-Role $agent).label $agents[$agent] }
   return $lines -join "`n"
 }
 
@@ -859,9 +859,9 @@ function Format-ModelRow([string] $Label, $Model) {
   return (Paint muted $Label.PadRight(26)) + (Paint text $Model.model -Bold) + ' ' + $effort
 }
 
-function Get-AgentIntro {
+function Get-AgentIntro($Choices) {
   $lines = @(T 'Subagents are helpers Claude starts for one job and then closes:')
-  foreach ($name in @((Get-DefaultModels).Keys)) {
+  foreach ($name in (Select-AgentsOf @((Get-DefaultModels).Keys) $Choices.skills)) {
     $role = Get-Role $name
     $lines += (Paint accent2 "  $([char] 0x2022) ") + (Paint text $role.label) + (Paint muted ": $($role.summary).")
   }

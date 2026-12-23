@@ -118,6 +118,7 @@ function Test-ItemHere($Item) {
   switch ($Item.Kind) {
     'plugin' { return @((Get-InstalledPlugins).Keys) -ccontains $Item.Name }
     'mcp' { return @((Get-MachineMcp).Keys) -ccontains $Item.Name }
+    'agent' { return Test-Path -LiteralPath (Join-Path $ClaudeDir "agents/$($Item.Name).md") -PathType Leaf }
     default { return Test-Path -LiteralPath (Join-Path $ClaudeDir "skills/$($Item.Name)/SKILL.md") }
   }
 }
@@ -139,6 +140,14 @@ function Remove-Installed($Item) {
         if (-not $DryRun) { $json = Read-Json $file; $json['mcpServers'].Remove($Item.Name); Write-Json $file $json }
       } else { Invoke-Claude @('mcp', 'remove', $Item.Name, '--scope', 'user') }
     }
+    'agent' {
+      Step (T 'move agent {0} to the backups' @($Item.Name))
+      if (-not $DryRun) {
+        $source = Join-Path $ClaudeDir "agents/$($Item.Name).md"
+        try { Backup $source; Remove-Item -LiteralPath $source -Force }
+        catch { Warn (T 'could not move agent {0} to the backups: {1}' @($Item.Name, $_.Exception.Message)); return $false }
+      }
+    }
     'skill' {
       Step (T 'move skill {0} to the backups' @($Item.Name))
       if (-not $DryRun) {
@@ -158,7 +167,8 @@ function Remove-Installed($Item) {
   }
   if ($DryRun) { return $true }
   if (Test-ItemHere $Item) { Warn (T '{0} {1} is still here' @($Item.Kind, $Item.Name)); return $false }
-  Remove-InstalledRecord @{ plugin = 'plugins'; mcp = 'mcp'; skill = 'skills' }[$Item.Kind] $Item.Name
+  # Agents are not in the install record.
+  if ($Item.Kind -ne 'agent') { Remove-InstalledRecord @{ plugin = 'plugins'; mcp = 'mcp'; skill = 'skills' }[$Item.Kind] $Item.Name }
   Ok (T 'removed {0} {1}' @($Item.Kind, $Item.Name))
   return $true
 }

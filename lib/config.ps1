@@ -126,6 +126,8 @@ function Read-SourceMarker([string] $Dir) {
 $GentleManifest = Read-Json (Join-Path $Root 'manifest/gentle.json')
 $GentleSkills = @(if ($GentleManifest.Contains('skills')) { $GentleManifest['skills'] })
 $GentleAgents = @(if ($GentleManifest.Contains('agents')) { $GentleManifest['agents'] })
+# The agents only one skill uses (skill -> agents): they come and go with it.
+$GentleSkillAgents = if ($GentleManifest.Contains('skillAgents')) { $GentleManifest['skillAgents'] } else { [ordered]@{} }
 $GentleDocs = @(if ($GentleManifest.Contains('docs')) { $GentleManifest['docs'] })
 $GentleTools = if ($GentleManifest.Contains('tools')) { $GentleManifest['tools'] } else { [ordered]@{} }
 $GentleAgentText = if ($GentleManifest.Contains('agentText')) { $GentleManifest['agentText'] } else { [ordered]@{} }

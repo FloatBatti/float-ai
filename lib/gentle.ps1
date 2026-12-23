@@ -844,6 +844,7 @@ function Get-GentleItems([switch] $AgentsOnly) {
   # The agents belong to the workflow, as float-ai's own do.
   if (Test-Chosen 'components' 'workflow') {
     foreach ($name in $GentleAgents) {
+      if (-not (Test-AgentWanted $name)) { continue }
       $target = Join-Path $ClaudeDir "agents/$name.md"
       $agent = Get-GentleAgent $name
       $text = $agent.Text
@@ -852,6 +853,12 @@ function Get-GentleItems([switch] $AgentsOnly) {
     }
   }
   return , $items.ToArray()
+}
+
+# Whether the agent $Name is installed: one that only a skill uses, when that skill is selected.
+function Test-AgentWanted([string] $Name) {
+  $skill = Get-AgentSkill $Name
+  return -not $skill -or (Test-Chosen 'skills' $skill)
 }
 
 # Whether $Name (of manifest/gentle.json's $Group, skills or agents) comes only from Gentle AI's installer.
@@ -875,7 +882,7 @@ function Get-GentleMissing([switch] $AgentsOnly) {
   }
   if (Test-Chosen 'components' 'workflow') {
     foreach ($name in $GentleAgents) {
-      if (Test-InstallerOnly $name 'agents') { continue }
+      if ((Test-InstallerOnly $name 'agents') -or -not (Test-AgentWanted $name)) { continue }
       if (-not (Test-Path -LiteralPath (Join-Path $ClaudeDir "agents/$name.md"))) { $labels.Add("agents/$name.md") }
     }
   }

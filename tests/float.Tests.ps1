@@ -1655,6 +1655,16 @@ Describe 'mods, plugins and skills: update or uninstall each one' {
       return $sb
     }
     # Order on the page: Update everything, Turn on or off, kit (a mod), mine (a plugin), own-one, hand-made, local, remote.
+
+    # That one with judgment-day, its agents, one of the review's, one of everyday work and one of the person's.
+    function New-AgentsSandbox([string] $Name) {
+      $sb = New-PiecesSandbox $Name
+      New-Item -ItemType Directory -Force -Path (Join-Path $sb.Home 'skills/judgment-day'), (Join-Path $sb.Home 'agents/team') | Out-Null
+      Set-Content -LiteralPath (Join-Path $sb.Home 'skills/judgment-day/SKILL.md') -Value "---`nname: judgment-day`n---"
+      foreach ($agent in 'jd-judge-a', 'jd-judge-b', 'jd-fix-agent', 'review-risk', 'gentle-ai-verify') { Set-Content -LiteralPath (Join-Path $sb.Home "agents/$agent.md") -Value "---`nname: $agent`n---" }
+      Set-Content -LiteralPath (Join-Path $sb.Home 'agents/team/mine-too.md') -Value "---`nname: mine-too`ndescription: Mine too`n---"
+      return $sb
+    }
   }
 
   It 'says of each one whose it is, what it is and how it is updated, and never a key' {
@@ -1928,6 +1938,54 @@ Describe 'mods, plugins and skills: update or uninstall each one' {
     (Invoke-Float $sb @('-Project', $project) -Environment ($size + $keys)).ExitCode | Should -Be 0
     (Read-TestJson $local)['skillOverrides']['loose'] | Should -Be 'off'
     (Read-TestJson $global)['skillOverrides']['loose'] | Should -Be 'off'
+  }
+
+  It "lists the agents with what uses each, and uninstalls a skill's agents with it" {
+    $sb = New-AgentsSandbox 'agents'
+    # The page: Update everything, Turn on or off, kit, mine, judgment-day, own-one, hand-made, local, remote, then the agents.
+    $run = Invoke-Float $sb -Environment ($size + @{ FLOAT_KEYS = (Join-PageKeys 14 @('Escape', 'Escape')) })
+    $run.ExitCode | Should -Be 0 -Because $run.Text
+    $right = (@($run.Text -split "`n" | ForEach-Object { ($_ -split [char] 0x2502)[1] }) -join ' ') -replace '\s+', ' '
+    $right | Should -Match "VERIFIER .*It came with float-ai\..*Gentle AI's rules, which float-ai installs, use it"
+    $right | Should -Match 'REVIEW JUDGE A .*The skill judgment-day uses it: uninstall that skill and it goes too\.'
+    $right | Should -Match "RISK REVIEWER .*Gentle AI's automatic review uses it"
+    $right | Should -Match 'TEAM/MINE-TOO Mine too It is yours'
+    # One something uses offers nothing but leaving it.
+    $kept = Invoke-Float $sb -Environment ($size + @{ FLOAT_KEYS = (Join-PageKeys 9 @('Enter', 'Down', 'Enter', 'Escape', 'Escape')) })
+    $kept.ExitCode | Should -Be 0 -Because $kept.Text
+    $kept.Text | Should -Not -Match 'Its file moves to the backups'
+    Join-Path $sb.Home 'agents/gentle-ai-verify.md' | Should -Exist
+    # judgment-day: Leave it, Turn off, Uninstall.
+    $keys = @{ FLOAT_KEYS = (Join-PageKeys 4 @('Enter', 'Down', 2, 'Enter', 'Enter', 'Escape')) }
+    $dry = Invoke-Float $sb @('-DryRun') -Environment ($size + $keys)
+    $dry.Text | Should -Match 'would move agent jd-judge-a to the backups'
+    Join-Path $sb.Home 'agents/jd-judge-a.md' | Should -Exist
+    $gone = Invoke-Float $sb -Environment ($size + $keys)
+    $gone.ExitCode | Should -Be 0 -Because $gone.Text
+    $gone.Text | Should -Match 'The agents only it uses go too: Review judge A, Review judge B, Fixer\.'
+    Join-Path $sb.Home 'skills/judgment-day' | Should -Not -Exist
+    @(Get-ChildItem -Recurse -File -Name (Join-Path $sb.Home 'agents') | ForEach-Object { $_.Replace('\', '/') } | Sort-Object) | Should -Be @('gentle-ai-verify.md', 'review-risk.md', 'team/mine-too.md')
+    @(Get-ChildItem -Recurse -Force -File (Join-Path $sb.Home 'backups') -Filter 'jd-*.md').Count | Should -Be 3
+    (Read-TestJson (Join-Path $sb.Repo 'float.local.json'))['skills']['judgment-day'] | Should -BeFalse
+    # Neither install nor the models page brings them back; the others come as before.
+    (Invoke-Float $sb @('install', '-SkipPlugins')).ExitCode | Should -Be 0
+    Join-Path $sb.Home 'agents/jd-judge-a.md' | Should -Not -Exist
+    Join-Path $sb.Home 'agents/gentle-ai-worker.md' | Should -Exist
+    (Invoke-Float $sb @('doctor', '-Offline')).Text | Should -Not -Match 'jd-'
+    $models = Invoke-Float $sb -Environment ($size + @{ FLOAT_KEYS = (Join-Keys @('Down', 1, 'Enter', 'Escape', 'Escape')) })
+    $models.Text | Should -Match 'Risk reviewer'
+    $models.Text | Should -Not -Match 'Review judge|Fixer'
+  }
+
+  It "uninstalls an agent of the person's, and one whose skill is gone" {
+    $sb = New-AgentsSandbox 'agents-own'
+    Remove-Item -Recurse -LiteralPath (Join-Path $sb.Home 'skills/judgment-day')
+    Write-TestJson (Join-Path $sb.Repo 'float.local.json') ([ordered]@{ skills = [ordered]@{ 'judgment-day' = $false } })
+    # own-one, hand-made, local, remote, then the agents: verify, jd-judge-a, jd-judge-b, jd-fix-agent, review-risk, team/mine-too.
+    foreach ($at in 9, 12) { (Invoke-Float $sb -Environment ($size + @{ FLOAT_KEYS = (Join-PageKeys $at @('Enter', 'Down', 'Enter', 'Enter', 'Escape')) })).ExitCode | Should -Be 0 }
+    @(Get-ChildItem -Recurse -File -Name (Join-Path $sb.Home 'agents') | ForEach-Object { $_.Replace('\', '/') } | Sort-Object) | Should -Be @('gentle-ai-verify.md', 'jd-fix-agent.md', 'jd-judge-b.md', 'review-risk.md')
+    @(Get-ChildItem -Recurse -Force -File (Join-Path $sb.Home 'backups') -Filter '*.md' | ForEach-Object Name | Sort-Object) | Should -Be @('jd-judge-a.md', 'mine-too.md')
+    (Read-TestJson (Join-Path $sb.Repo 'float.local.json')).Contains('agents') | Should -BeFalse
   }
 }
 
