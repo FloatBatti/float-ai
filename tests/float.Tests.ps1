@@ -3137,7 +3137,14 @@ Describe "Gentle Shell: its workflow agents in place of float-ai's own" {
   It "adds the tools of the MCP servers float-ai installs that float-ai's own agents had" {
     Get-Agent 'gentle-ai-explore' | Should -Match '(?m)^tools: [^\n]*, mcp__codegraph__codegraph_explore, mcp__engram__mem_search, mcp__engram__mem_get_observation$'
     Get-Agent 'gentle-ai-worker' | Should -Match '(?m)^tools: [^\n]*, mcp__codegraph__codegraph_explore, mcp__engram__mem_search, mcp__engram__mem_get_observation$'
-    Get-Agent 'gentle-ai-verify' | Should -Match '(?m)^tools: Read, Grep, Glob, Bash, mcp__codegraph__codegraph_explore$'
+    Get-Agent 'gentle-ai-verify' | Should -Match '(?m)^tools: Read, Grep, Glob, Bash, mcp__codegraph__codegraph_explore, TaskStop$'
+  }
+
+  It "says Claude Code's way to run something in the background and to stop it" {
+    $text = Get-Agent 'gentle-ai-verify'
+    $text | Should -Match 'Start a server with `Bash` \(`run_in_background`\) only from your copy\.'
+    $text | Should -Match 'Stop every job you started with `TaskStop`\.'
+    $text | Should -Not -Match 'bash_background|job_stop'
   }
 
   It "points Claude Code at the helpers Gentle Shell's verifier runs, and keeps your own variables" {
