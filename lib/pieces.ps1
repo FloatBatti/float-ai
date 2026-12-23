@@ -2,14 +2,15 @@
 
 # Everything installed here, float-ai's and the person's own: Kind, Name, Scope, Group (mods
 # apart from the other plugins), Own (float-ai does not manage it), On, Version and Way, how it
-# is updated (Get-UpdateWay).
+# is updated (Get-UpdateWay). Label is its name on the page, and Stays says why it is not
+# uninstalled by itself ('' when it can be): something float-ai installs uses it.
 function Get-Pieces {
   $out = [System.Collections.Generic.List[object]]::new()
   $managed = Get-ManagedNames
   $plugins = Get-PluginRecords
   $off = @(Get-SkillsOff)
-  $add = { param($Kind, $Name, $Scope, $Group, $Own, $On, $Version)
-    $item = [pscustomobject]@{ Kind = $Kind; Name = $Name; Scope = $Scope; Group = $Group; Own = $Own; On = $On; Version = $Version; Way = '' }
+  $add = { param($Kind, $Name, $Scope, $Group, $Own, $On, $Version, $Label = $Name.Split('@')[0], $Stays = '')
+    $item = [pscustomobject]@{ Kind = $Kind; Name = $Name; Label = $Label; Scope = $Scope; Group = $Group; Own = $Own; On = $On; Version = $Version; Way = ''; Stays = $Stays }
     $item.Way = Get-UpdateWay $item
     $out.Add($item) }
   $found = @(foreach ($id in @($plugins.Keys | Sort-Object)) {
@@ -28,7 +29,33 @@ function Get-Pieces {
   }
   foreach ($extra in @($extras | Where-Object Kind -eq 'skill')) { & $add 'skill' $extra.Name '' 'Skills' $true ($off -cnotcontains $extra.Name) '' }
   foreach ($name in @((Get-MachineMcp).Keys | Sort-Object)) { & $add 'mcp' $name '' 'MCP servers' ($managed.mcp -cnotcontains $name) $true '' }
+  $agents = @(Get-AgentNames)
+  # float-ai's first, in the order of the models page.
+  foreach ($name in @($GentleAgents | Where-Object { $agents -ccontains $_ }) + @($agents | Where-Object { $GentleAgents -cnotcontains $_ })) {
+    $own = $GentleAgents -cnotcontains $name
+    & $add 'agent' $name '' 'Agents' $own $true '' $(if ($own) { $name } else { (Get-Role $name).label }) $(if ($own) { '' } else { Get-AgentUse $name })
+  }
   return , $out.ToArray()
+}
+
+# The agents in the Claude Code folder, by their path under agents/ without .md.
+function Get-AgentNames {
+  $dir = Join-Path $ClaudeDir 'agents'
+  if (-not (Test-Path -LiteralPath $dir -PathType Container)) { return }
+  foreach ($file in @(Get-ChildItem -LiteralPath $dir -Recurse -File -Force -Filter '*.md' | Sort-Object FullName)) {
+    [IO.Path]::GetRelativePath($dir, $file.FullName).Replace('\', '/') -replace '\.md$', ''
+  }
+}
+
+# What uses float-ai's agent $Name, and so keeps it here; '' when the skill that used it is gone.
+function Get-AgentUse([string] $Name) {
+  $skill = Get-AgentSkill $Name
+  if ($skill) {
+    if (-not (Test-ItemHere ([pscustomobject]@{ Kind = 'skill'; Name = $skill }))) { return '' }
+    return T 'The skill {0} uses it: uninstall that skill and it goes too.' @($skill)
+  }
+  if ($GentleInstallerAgents -ccontains $Name) { return T "Gentle AI's automatic review uses it, so it stays while that review is here." }
+  return T "Gentle AI's rules, which float-ai installs, use it in everyday work, so it stays with them."
 }
 
 # How $Item is updated: 'claude' (its marketplace), 'clone' (a marketplace float-ai cloned),
@@ -53,6 +80,7 @@ function Get-UpdateWay($Item) {
       if (@(Get-RepoSkillNames) -ccontains $Item.Name) { return 'float-ai' }
       return $(if (Test-Path -LiteralPath (Join-Path $ClaudeDir "skills/$($Item.Name)/.git")) { 'git' } else { '' })
     }
+    'agent' { return $(if ($GentleAgents -cnotcontains $Item.Name) { '' } elseif (Test-AgentWanted $Item.Name) { 'float-ai' } else { 'unselected' }) }
     default {
       # Only float-ai's own servers: one of the person's may share a tool's name.
       if (@((Get-RepoMcp).Keys) -cnotcontains $Item.Name) { return '' }
@@ -183,17 +211,24 @@ function Switch-Pieces([object[]] $Items) {
 }
 
 # Uninstalls $Item. One float-ai manages is deselected too, or the next install would bring it
-# back; only once it is gone, so a removal that failed leaves the choice as it was.
+# back; only once it is gone, so a removal that failed leaves the choice as it was. The agents
+# only that skill uses go with it.
 function Remove-Piece($Item) {
   Enter-LiveItem $Item.Name
-  if (-not $DryRun) { Say (T 'Backups go to {0}' @(Format-Home $BackupDir)) }
   if (-not (@(Remove-Installed $Item)[-1])) { return 1 }
-  if ($DryRun) { return 0 }
+  $failed = 0
+  if ($Item.Kind -eq 'skill' -and $GentleSkillAgents.Contains($Item.Name)) {
+    foreach ($name in $GentleSkillAgents[$Item.Name]) {
+      $agent = [pscustomobject]@{ Kind = 'agent'; Name = $name; Scope = '' }
+      if ((Test-ItemHere $agent) -and -not (@(Remove-Installed $agent)[-1])) { $failed = 1 }
+    }
+  }
+  if ($DryRun) { return $failed }
   # The saved check may still name it: the menu would keep a star for something gone.
   if ($Item.Kind -eq 'skill') { Clear-UpdateCache }
   # Its switch goes too, or the same skill would come back turned off.
   if ($Item.Kind -eq 'skill' -and -not $Item.On) { $null = Set-SkillOn $Item.Name $true }
-  if (-not $Item.Own) {
+  if (-not $Item.Own -and $Item.Kind -ne 'agent') {
     $group = @{ plugin = 'plugins'; mcp = 'mcp'; skill = 'skills' }[$Item.Kind]
     $local = Copy-Dict $script:Local
     $map = if ($local[$group] -is [System.Collections.IDictionary]) { Copy-Dict $local[$group] } else { [ordered]@{} }
@@ -203,7 +238,18 @@ function Remove-Piece($Item) {
     $script:Local = Read-Local $LocalPath
     Protect-LocalFiles
   }
-  return 0
+  return $failed
+}
+
+# Uninstalls each of $Items. Returns how many failed: one that breaks is counted, and the rest go on.
+function Remove-Pieces([object[]] $Items) {
+  if (-not $DryRun) { Say (T 'Backups go to {0}' @(Format-Home $BackupDir)) }
+  $failed = 0
+  foreach ($item in $Items) {
+    try { $failed += @(Remove-Piece $item)[-1] }
+    catch { Warn (T '{0} was not uninstalled: {1}' @($item.Name, $_.Exception.Message)); $failed++ }
+  }
+  return $failed
 }
 
 # The page: everything installed, whose it is and what can be done with it. Choosing one offers
@@ -221,23 +267,26 @@ function Invoke-PiecesMenu {
       $newer = Get-CachedUpdates 'skills'
       $newer = @($newer)
       $can = @($items | Where-Object { $_.Way -in $UpdateWays })
-      # An MCP server has no switch here.
-      $switches = @($items | Where-Object { $_.Kind -ne 'mcp' })
+      # An MCP server has no switch here, and Claude Code has none for an agent.
+      $switches = @($items | Where-Object { $_.Kind -notin 'mcp', 'agent' })
+      $removable = @($items | Where-Object { -not $_.Stays })
       $options = @(
         if ($can.Count -gt 0) { New-Option '*' (T 'Update everything') (T 'looks for a newer version of the {0} that can be updated here, and installs it' @($can.Count)) '' }
         if ($switches.Count -gt 0) { New-Option 'switch' (T 'Turn on or off') (T 'choose which mods, plugins and skills Claude Code loads; the ones turned off stay installed') '' }
+        if ($removable.Count -gt 0) { New-Option 'several' (T 'Uninstall several') (T 'mark all the ones to take out and uninstall them together') '' }
         foreach ($item in $items) {
           $detail = @(
             if (-not $item.Own) { T 'It came with float-ai.' } elseif (Test-Dropped $item $dropped) { T 'float-ai installed it before, and no longer includes it.' } else { T 'It is yours: float-ai did not install it and leaves it as it is.' }
             if ($item.Version) { T 'Version: {0}' @($item.Version) }
             Get-UpdateText $item
+            if ($item.Stays) { $item.Stays }
           ) -join "`n`n"
           $badge = @(
             if ($item.Kind -eq 'skill' -and $newer -ccontains $item.Name) { Paint warn "$([char] 0x2605)" }
             if (-not $item.On) { Paint warn (T 'off') }
             if ($item.Own) { Paint accent2 (T 'yours') }
           ) -join ' '
-          New-Option "$($item.Kind):$($item.Name)" $item.Name.Split('@')[0] (Get-ExtraText $item) $detail (T $item.Group) $badge
+          New-Option "$($item.Kind):$($item.Name)" $item.Label (Get-ExtraText $item) $detail (T $item.Group) $badge
         })
       $at = Select-One $title $options $at @(T 'Everything installed for Claude Code here. Choose one to update it, turn it off or uninstall it.')
       if ($null -eq $at) { return }
@@ -251,25 +300,35 @@ function Invoke-PiecesMenu {
         Invoke-Task $title @($changed | ForEach-Object Name) { Switch-Pieces $changed } 'Done. Restart Claude Code so it takes the change.' '{0} could not be changed'
         return
       }
+      if ($at -eq 'several') {
+        $chosen = Select-Removals $removable
+        if ($chosen.Count -eq 0) { continue }
+        Invoke-Task $title @($chosen | ForEach-Object Name) { Remove-Pieces $chosen } 'Done. Restart Claude Code so it stops loading them.' '{0} could not be removed'
+        return
+      }
       $item = $items | Where-Object { "$($_.Kind):$($_.Name)" -ceq $at } | Select-Object -First 1
       $how = switch ($item.Kind) {
         'plugin' { T 'Uninstalled with claude plugin uninstall; its data is kept.' }
         'mcp' { T 'Removed from the MCP servers; the file is backed up first.' }
+        'agent' { T 'Its file moves to the backups.' }
         default { T 'Its folder moves to the backups.' }
       }
-      $back = if ($item.Own) { '' } else { T 'float-ai deselects it too, so the next install does not bring it back. To have it again, mark it in Set up.' }
-      $short = $item.Name.Split('@')[0]
+      $back = @(
+        if ($item.Kind -eq 'skill' -and $GentleSkillAgents.Contains($item.Name)) { T 'The agents only it uses go too: {0}.' @(@($GentleSkillAgents[$item.Name] | ForEach-Object { (Get-Role $_).label }) -join ', ') }
+        if (-not $item.Own -and $item.Kind -ne 'agent') { T 'float-ai deselects it too, so the next install does not bring it back. To have it again, mark it in Set up.' }
+      ) -join "`n`n"
+      $short = $item.Label
       $script:Crumbs = @($title, $short)
       $choice = Select-One $short @(
         New-Option 'keep' (T 'Leave it') (T 'back to the list, changing nothing')
         if ($item.Way -in $UpdateWays) { New-Option 'update' (T 'Update') (Get-UpdateText $item) }
-        if ($item.Kind -ne 'mcp') { New-Option 'switch' $(if ($item.On) { T 'Turn off' } else { T 'Turn on' }) (Get-SwitchText $item) }
-        New-Option 'remove' (T 'Uninstall') $how $back
-      ) 'keep' @(if ($item.Way -notin $UpdateWays) { Get-UpdateText $item })
+        if ($item.Kind -notin 'mcp', 'agent') { New-Option 'switch' $(if ($item.On) { T 'Turn off' } else { T 'Turn on' }) (Get-SwitchText $item) }
+        if (-not $item.Stays) { New-Option 'remove' (T 'Uninstall') $how $back }
+      ) 'keep' @(if ($item.Way -notin $UpdateWays) { Get-UpdateText $item }; if ($item.Stays) { $item.Stays })
       $script:Crumbs = @($title)
       if ($choice -eq 'update') { Invoke-Task $title @($item.Name) { Update-Pieces @($item) } 'Done. Restart Claude Code so it uses the new versions.' '{0} could not be updated'; return }
       if ($choice -eq 'switch') { Invoke-Task $title @($item.Name) { Switch-Pieces @($item) } 'Done. Restart Claude Code so it takes the change.' '{0} could not be changed'; return }
-      if ($choice -eq 'remove') { Invoke-Task $title @($item.Name) { Remove-Piece $item } 'Done. Restart Claude Code so it stops loading it.' '{0} could not be removed'; return }
+      if ($choice -eq 'remove') { Invoke-Task $title @($item.Name) { Remove-Pieces @($item) } 'Done. Restart Claude Code so it stops loading it.' '{0} could not be removed'; return }
     }
   }
   finally { $script:Crumbs = @() }
@@ -285,6 +344,35 @@ function Select-Switches([object[]] $Items) {
   finally { $script:Crumbs = $crumbs }
   if ($null -eq $marked) { return , @() }
   return , @($Items | Where-Object { $_.On -ne ($marked -ccontains "$($_.Kind):$($_.Name)") })
+}
+
+# The list to uninstall several at once, none marked at first, and a last question that names
+# them. Returns the ones to take out, none when it was left.
+function Select-Removals([object[]] $Items) {
+  $title = T 'Uninstall several'
+  $options = @(foreach ($item in $Items) {
+      New-Option "$($item.Kind):$($item.Name)" $item.Label (Get-ExtraText $item) $(if ($item.Own) { '' } else { T 'It came with float-ai.' }) (T $item.Group) $(if ($item.Own) { Paint accent2 (T 'yours') } else { '' })
+    })
+  $crumbs = $script:Crumbs
+  $script:Crumbs = @($crumbs) + $title
+  $marked = @()
+  try {
+    while ($true) {
+      $marked = Select-Many $title $options $marked @(T 'Marked: it is uninstalled. Skills and agents go to the backups, and a plugin keeps its data. Nothing changes until you confirm.')
+      if ($null -eq $marked -or $marked.Count -eq 0) { return , @() }
+      $chosen = @($Items | Where-Object { $marked -ccontains "$($_.Kind):$($_.Name)" })
+      $agents = @(foreach ($item in $chosen) { if ($item.Kind -eq 'skill' -and $GentleSkillAgents.Contains($item.Name)) { $GentleSkillAgents[$item.Name] | ForEach-Object { (Get-Role $_).label } } })
+      $choice = Select-One $title @(
+        New-Option 'back' (T 'Go back') (T 'to the list, changing nothing')
+        New-Option 'remove' (T 'Uninstall') (T "take them out now; float-ai's do not come back with the next install")
+      ) 'back' @(
+        T '{0} to uninstall: {1}' @($chosen.Count, (@($chosen | ForEach-Object Label) -join ', '))
+        if ($agents.Count -gt 0) { T 'The agents only those use go too: {0}.' @($agents -join ', ') }
+      )
+      if ($choice -eq 'remove') { return , $chosen }
+    }
+  }
+  finally { $script:Crumbs = $crumbs }
 }
 
 function Get-SwitchText($Item) {

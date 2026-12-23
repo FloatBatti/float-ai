@@ -313,6 +313,17 @@ function Get-RepoSkillNames {
   return @($own + @($GentleSkills | Where-Object { $own -notcontains $_ }))
 }
 
+# The skill whose agent $Name is (manifest/gentle.json skillAgents), or '' for one the workflow uses.
+function Get-AgentSkill([string] $Name) {
+  foreach ($skill in @($GentleSkillAgents.Keys)) { if ($GentleSkillAgents[$skill] -ccontains $Name) { return $skill } }
+  return ''
+}
+
+# Those of the agents $Names that go with the skills $Skills: one that only another skill uses is left out.
+function Select-AgentsOf([string[]] $Names, [string[]] $Skills) {
+  return @($Names | Where-Object { $skill = Get-AgentSkill $_; -not $skill -or $Skills -ccontains $skill })
+}
+
 function Test-SkillWanted($Skill) { return (Test-Chosen 'skills' $Skill.name ([bool] $Skill.install)) }
 
 # A catalog skill as this machine installs it. "Update skills" keeps the commit it chose in

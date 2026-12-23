@@ -1654,12 +1654,22 @@ Describe 'mods, plugins and skills: update or uninstall each one' {
           } })
       return $sb
     }
-    # Order on the page: Update everything, Turn on or off, kit (a mod), mine (a plugin), own-one, hand-made, local, remote.
+    # Order on the page: Update everything, Turn on or off, Uninstall several, kit (a mod), mine (a plugin), own-one, hand-made, local, remote.
+
+    # That one with judgment-day, its agents, one of the review's, one of everyday work and one of the person's.
+    function New-AgentsSandbox([string] $Name) {
+      $sb = New-PiecesSandbox $Name
+      New-Item -ItemType Directory -Force -Path (Join-Path $sb.Home 'skills/judgment-day'), (Join-Path $sb.Home 'agents/team') | Out-Null
+      Set-Content -LiteralPath (Join-Path $sb.Home 'skills/judgment-day/SKILL.md') -Value "---`nname: judgment-day`n---"
+      foreach ($agent in 'jd-judge-a', 'jd-judge-b', 'jd-fix-agent', 'review-risk', 'gentle-ai-verify') { Set-Content -LiteralPath (Join-Path $sb.Home "agents/$agent.md") -Value "---`nname: $agent`n---" }
+      Set-Content -LiteralPath (Join-Path $sb.Home 'agents/team/mine-too.md') -Value "---`nname: mine-too`ndescription: Mine too`n---"
+      return $sb
+    }
   }
 
   It 'says of each one whose it is, what it is and how it is updated, and never a key' {
     $sb = New-PiecesSandbox 'list'
-    $run = Invoke-Float $sb -Environment ($size + @{ FLOAT_KEYS = (Join-PageKeys 7 @('Escape', 'Escape')) })
+    $run = Invoke-Float $sb -Environment ($size + @{ FLOAT_KEYS = (Join-PageKeys 8 @('Escape', 'Escape')) })
     $run.ExitCode | Should -Be 0 -Because $run.Text
     $right = (@($run.Text -split "`n" | ForEach-Object { ($_ -split [char] 0x2502)[1] }) -join ' ') -replace '\s+', ' '
     $right | Should -Match 'KIT Draws a thing It came with float-ai\. Version: 1\.0\.0 Updated from its marketplace, market\.'
@@ -1674,7 +1684,7 @@ Describe 'mods, plugins and skills: update or uninstall each one' {
   It "uninstalls one of float-ai's and keeps the next install from bringing it back" {
     $sb = New-PiecesSandbox 'kit'
     # kit: Leave it, Update, Turn off, Uninstall.
-    $run = Invoke-Float $sb -Environment ($size + @{ FLOAT_KEYS = (Join-PageKeys 2 @('Enter', 'Down', 3, 'Enter', 'Enter', 'Escape')) })
+    $run = Invoke-Float $sb -Environment ($size + @{ FLOAT_KEYS = (Join-PageKeys 3 @('Enter', 'Down', 3, 'Enter', 'Enter', 'Escape')) })
     $run.ExitCode | Should -Be 0 -Because $run.Text
     Get-Content $sb.Log | Should -Contain 'plugin uninstall kit@market --scope user --keep-data'
     (Read-TestJson (Join-Path $sb.Repo 'float.local.json'))['plugins']['kit@market'] | Should -BeFalse
@@ -1686,15 +1696,15 @@ Describe 'mods, plugins and skills: update or uninstall each one' {
   It 'uninstalls a skill of each kind into the backups, and one left alone stays' {
     $sb = New-PiecesSandbox 'skills'
     # own-one: Leave it, Turn off, Uninstall. The list then has hand-made in its place.
-    $run = Invoke-Float $sb -Environment ($size + @{ FLOAT_KEYS = (Join-PageKeys 4 @('Enter', 'Down', 2, 'Enter', 'Enter', 'Escape')) })
+    $run = Invoke-Float $sb -Environment ($size + @{ FLOAT_KEYS = (Join-PageKeys 5 @('Enter', 'Down', 2, 'Enter', 'Enter', 'Escape')) })
     $run.ExitCode | Should -Be 0 -Because $run.Text
     Join-Path $sb.Home 'skills/own-one' | Should -Not -Exist
     @(Get-ChildItem -Recurse -Force -File (Join-Path $sb.Home 'backups') -Filter 'SKILL.md').Count | Should -Be 1
     (Read-TestJson (Join-Path $sb.Repo 'float.local.json'))['skills']['own-one'] | Should -BeFalse
     # Entering one starts on leaving it.
-    (Invoke-Float $sb -Environment ($size + @{ FLOAT_KEYS = (Join-PageKeys 4 @('Enter', 'Enter', 'Escape', 'Escape')) })).ExitCode | Should -Be 0
+    (Invoke-Float $sb -Environment ($size + @{ FLOAT_KEYS = (Join-PageKeys 5 @('Enter', 'Enter', 'Escape', 'Escape')) })).ExitCode | Should -Be 0
     Join-Path $sb.Home 'skills/hand-made/SKILL.md' | Should -Exist
-    (Invoke-Float $sb -Environment ($size + @{ FLOAT_KEYS = (Join-PageKeys 4 @('Enter', 'Down', 2, 'Enter', 'Enter', 'Escape')) })).ExitCode | Should -Be 0
+    (Invoke-Float $sb -Environment ($size + @{ FLOAT_KEYS = (Join-PageKeys 5 @('Enter', 'Down', 2, 'Enter', 'Enter', 'Escape')) })).ExitCode | Should -Be 0
     Join-Path $sb.Home 'skills/hand-made' | Should -Not -Exist
     # What is the person's own is no choice of float-ai's to save.
     @((Read-TestJson (Join-Path $sb.Repo 'float.local.json'))['skills'].Keys) | Should -Not -Contain 'hand-made'
@@ -1702,7 +1712,7 @@ Describe 'mods, plugins and skills: update or uninstall each one' {
 
   It 'updates one, and everything that can be updated' {
     $sb = New-PiecesSandbox 'update'
-    $run = Invoke-Float $sb -Environment ($size + @{ FLOAT_KEYS = (Join-PageKeys 3 @('Enter', 'Down', 'Enter', 'Enter', 'Escape')) })
+    $run = Invoke-Float $sb -Environment ($size + @{ FLOAT_KEYS = (Join-PageKeys 4 @('Enter', 'Down', 'Enter', 'Enter', 'Escape')) })
     $run.ExitCode | Should -Be 0 -Because $run.Text
     $run.Text | Should -Match "mine@other 1\.0\.0 $([char] 0x2192) 2\.0\.0"
     Get-Content $sb.Log | Should -Contain 'plugin marketplace update other'
@@ -1723,7 +1733,7 @@ Describe 'mods, plugins and skills: update or uninstall each one' {
           'stuck@market' = @([ordered]@{ scope = 'user'; installPath = $sb.Root; version = '1.0.0' })
           'tool@broken-market' = @([ordered]@{ scope = 'user'; installPath = $sb.Root; version = '1.0.0' })
         } })
-    $run = Invoke-Float $sb -Environment ($size + @{ FLOAT_KEYS = (Join-PageKeys 2 @('Enter', 'Down', 3, 'Enter', 'Enter', 'Escape')) })
+    $run = Invoke-Float $sb -Environment ($size + @{ FLOAT_KEYS = (Join-PageKeys 3 @('Enter', 'Down', 3, 'Enter', 'Enter', 'Escape')) })
     $run.Text | Should -Match 'plugin stuck@market is still here'
     $local = Join-Path $sb.Repo 'float.local.json'
     if (Test-Path -LiteralPath $local) { @((Read-TestJson $local)['plugins'].Keys) | Should -Not -Contain 'stuck@market' }
@@ -1749,7 +1759,7 @@ Describe 'mods, plugins and skills: update or uninstall each one' {
     Write-TestJson (Join-Path $sb.Home 'plugins/known_marketplaces.json') ([ordered]@{ market = [ordered]@{ source = [ordered]@{ source = 'directory'; path = $clone } } })
     Write-TestJson (Join-Path $origin '.claude-plugin/marketplace.json') ([ordered]@{ name = 'theirs'; plugins = @('a', 'b') })
     Invoke-TestGit $origin @('commit', '-q', '-am', 'two') | Out-Null
-    $keys = @{ FLOAT_KEYS = (Join-PageKeys 2 @('Enter', 'Down', 'Enter', 'Enter', 'Escape')) }
+    $keys = @{ FLOAT_KEYS = (Join-PageKeys 3 @('Enter', 'Down', 'Enter', 'Enter', 'Escape')) }
     $run = Invoke-Float $sb -Environment ($size + $keys)
     $run.Text | Should -Match "kit@market 1\.0\.0 $([char] 0x2192) 2\.0\.0"
     (Read-TestJson $file)['name'] | Should -Be 'ours'
@@ -1782,7 +1792,7 @@ Describe 'mods, plugins and skills: update or uninstall each one' {
     $all.Text | Should -Not -Match 'is up to date'
     $all.Text | Should -Match 'Preview done: nothing was changed'
     Join-Path $cloned 'new.md' | Should -Not -Exist
-    $run = Invoke-Float $sb @('-DryRun') -Environment ($size + @{ FLOAT_KEYS = (Join-PageKeys 2 @('Enter', 'Down', 3, 'Enter', 'Enter', 'Escape')) })
+    $run = Invoke-Float $sb @('-DryRun') -Environment ($size + @{ FLOAT_KEYS = (Join-PageKeys 3 @('Enter', 'Down', 3, 'Enter', 'Enter', 'Escape')) })
     $run.Text | Should -Match 'would claude plugin uninstall kit@market'
     Join-Path $sb.Repo 'float.local.json' | Should -Not -Exist
     Get-Content $sb.Log -ErrorAction SilentlyContinue | Should -Not -Contain 'plugin uninstall kit@market --scope user --keep-data'
@@ -1820,7 +1830,7 @@ Describe 'mods, plugins and skills: update or uninstall each one' {
     Write-TestJson (Join-Path $sb.Repo 'float.local.json') ([ordered]@{ skills = [ordered]@{ demo = $false } })
     Write-TestJson (Join-Path $sb.Home '.claude.json') ([ordered]@{ mcpServers = [ordered]@{ git = [ordered]@{ command = 'my-git-server' } } })
     Write-TestJson (Join-Path $sb.Repo 'float.cache.json') ([ordered]@{ checked = (Get-Date).ToUniversalTime().ToString('o'); scope = ''; floatAi = [ordered]@{ behind = 0 }; tools = @(); skills = @('own-one') })
-    $run = Invoke-Float $sb -Environment ($size + @{ FLOAT_KEYS = (Join-PageKeys 6 @('Escape', 'Escape')) })
+    $run = Invoke-Float $sb -Environment ($size + @{ FLOAT_KEYS = (Join-PageKeys 7 @('Escape', 'Escape')) })
     $run.ExitCode | Should -Be 0 -Because $run.Text
     $right = (@($run.Text -split "`n" | ForEach-Object { ($_ -split [char] 0x2502)[1] }) -join ' ') -replace '\s+', ' '
     $right | Should -Match 'KIT Draws a thing .*Version: 1\.0\.0'
@@ -1834,8 +1844,8 @@ Describe 'mods, plugins and skills: update or uninstall each one' {
     $settingsFile = Join-Path $sb.Home 'settings.json'
     Write-TestJson $settingsFile ([ordered]@{ mine = 'kept'; skillOverrides = [ordered]@{ 'hand-made' = 'name-only' } })
     # kit: Leave it, Update, Turn off, Uninstall. own-one: Leave it, Turn off, Uninstall.
-    $kit = @{ FLOAT_KEYS = (Join-PageKeys 2 @('Enter', 'Down', 2, 'Enter', 'Enter', 'Escape')) }
-    $skill = @{ FLOAT_KEYS = (Join-PageKeys 4 @('Enter', 'Down', 'Enter', 'Enter', 'Escape')) }
+    $kit = @{ FLOAT_KEYS = (Join-PageKeys 3 @('Enter', 'Down', 2, 'Enter', 'Enter', 'Escape')) }
+    $skill = @{ FLOAT_KEYS = (Join-PageKeys 5 @('Enter', 'Down', 'Enter', 'Enter', 'Escape')) }
     $run = Invoke-Float $sb -Environment ($size + $kit)
     $run.ExitCode | Should -Be 0 -Because $run.Text
     $run.Text | Should -Match 'kit@market is off'
@@ -1900,14 +1910,14 @@ Describe 'mods, plugins and skills: update or uninstall each one' {
     $settingsFile = Join-Path $sb.Home 'settings.json'
     Write-TestJson $settingsFile ([ordered]@{ skillOverrides = [ordered]@{ 'own-one' = 'off' } })
     $before = [IO.File]::ReadAllText($settingsFile)
-    foreach ($keys in (Join-PageKeys 2 @('Enter', 'Down', 2, 'Enter', 'Enter', 'Escape')), (Join-PageKeys 4 @('Enter', 'Down', 'Enter', 'Enter', 'Escape'))) {
+    foreach ($keys in (Join-PageKeys 3 @('Enter', 'Down', 2, 'Enter', 'Enter', 'Escape')), (Join-PageKeys 5 @('Enter', 'Down', 'Enter', 'Enter', 'Escape'))) {
       $run = Invoke-Float $sb @('-DryRun') -Environment ($size + @{ FLOAT_KEYS = $keys })
       $run.ExitCode | Should -Be 0 -Because $run.Text
       $run.Text | Should -Match 'Preview done: nothing was changed'
     }
     [IO.File]::ReadAllText($settingsFile) | Should -Be $before
     Get-Content $sb.Log -ErrorAction SilentlyContinue | Should -Not -Contain 'plugin disable kit@market --scope user'
-    (Invoke-Float $sb -Environment ($size + @{ FLOAT_KEYS = (Join-PageKeys 4 @('Enter', 'Down', 2, 'Enter', 'Enter', 'Escape')) })).ExitCode | Should -Be 0
+    (Invoke-Float $sb -Environment ($size + @{ FLOAT_KEYS = (Join-PageKeys 5 @('Enter', 'Down', 2, 'Enter', 'Enter', 'Escape')) })).ExitCode | Should -Be 0
     Join-Path $sb.Home 'skills/own-one' | Should -Not -Exist
     (Read-TestJson $settingsFile).Contains('skillOverrides') | Should -BeFalse
   }
@@ -1920,14 +1930,97 @@ Describe 'mods, plugins and skills: update or uninstall each one' {
     $global = Join-Path $sb.Home 'settings.json'
     Write-TestJson $global ([ordered]@{ skillOverrides = [ordered]@{ loose = 'off' } })
     $local = Join-Path $project '.claude/settings.local.json'
-    # The page: Turn on or off, then loose. loose: Leave it, Turn on, Uninstall.
-    $keys = @{ FLOAT_KEYS = (Join-PageKeys 1 @('Enter', 'Down', 'Enter', 'Enter', 'Escape')) }
+    # The page: Turn on or off, Uninstall several, then loose. loose: Leave it, Turn on, Uninstall.
+    $keys = @{ FLOAT_KEYS = (Join-PageKeys 2 @('Enter', 'Down', 'Enter', 'Enter', 'Escape')) }
     $run = Invoke-Float $sb @('-Project', $project) -Environment ($size + $keys)
     $run.ExitCode | Should -Be 0 -Because $run.Text
     (Read-TestJson $local)['skillOverrides']['loose'] | Should -Be 'on'
     (Invoke-Float $sb @('-Project', $project) -Environment ($size + $keys)).ExitCode | Should -Be 0
     (Read-TestJson $local)['skillOverrides']['loose'] | Should -Be 'off'
     (Read-TestJson $global)['skillOverrides']['loose'] | Should -Be 'off'
+  }
+
+  It "lists the agents with what uses each, and uninstalls a skill's agents with it" {
+    $sb = New-AgentsSandbox 'agents'
+    # The page: Update everything, Turn on or off, Uninstall several, kit, mine, judgment-day, own-one, hand-made, local, remote, then the agents.
+    $run = Invoke-Float $sb -Environment ($size + @{ FLOAT_KEYS = (Join-PageKeys 15 @('Escape', 'Escape')) })
+    $run.ExitCode | Should -Be 0 -Because $run.Text
+    $right = (@($run.Text -split "`n" | ForEach-Object { ($_ -split [char] 0x2502)[1] }) -join ' ') -replace '\s+', ' '
+    $right | Should -Match "VERIFIER .*It came with float-ai\..*Gentle AI's rules, which float-ai installs, use it"
+    $right | Should -Match 'REVIEW JUDGE A .*The skill judgment-day uses it: uninstall that skill and it goes too\.'
+    $right | Should -Match "RISK REVIEWER .*Gentle AI's automatic review uses it"
+    $right | Should -Match 'TEAM/MINE-TOO Mine too It is yours'
+    # One something uses offers nothing but leaving it.
+    $kept = Invoke-Float $sb -Environment ($size + @{ FLOAT_KEYS = (Join-PageKeys 10 @('Enter', 'Down', 'Enter', 'Escape', 'Escape')) })
+    $kept.ExitCode | Should -Be 0 -Because $kept.Text
+    $kept.Text | Should -Not -Match 'Its file moves to the backups'
+    Join-Path $sb.Home 'agents/gentle-ai-verify.md' | Should -Exist
+    # judgment-day: Leave it, Turn off, Uninstall.
+    $keys = @{ FLOAT_KEYS = (Join-PageKeys 5 @('Enter', 'Down', 2, 'Enter', 'Enter', 'Escape')) }
+    $dry = Invoke-Float $sb @('-DryRun') -Environment ($size + $keys)
+    $dry.Text | Should -Match 'would move agent jd-judge-a to the backups'
+    Join-Path $sb.Home 'agents/jd-judge-a.md' | Should -Exist
+    $gone = Invoke-Float $sb -Environment ($size + $keys)
+    $gone.ExitCode | Should -Be 0 -Because $gone.Text
+    $gone.Text | Should -Match 'The agents only it uses go too: Review judge A, Review judge B, Fixer\.'
+    Join-Path $sb.Home 'skills/judgment-day' | Should -Not -Exist
+    @(Get-ChildItem -Recurse -File -Name (Join-Path $sb.Home 'agents') | ForEach-Object { $_.Replace('\', '/') } | Sort-Object) | Should -Be @('gentle-ai-verify.md', 'review-risk.md', 'team/mine-too.md')
+    @(Get-ChildItem -Recurse -Force -File (Join-Path $sb.Home 'backups') -Filter 'jd-*.md').Count | Should -Be 3
+    (Read-TestJson (Join-Path $sb.Repo 'float.local.json'))['skills']['judgment-day'] | Should -BeFalse
+    # Neither install nor the models page brings them back; the others come as before.
+    (Invoke-Float $sb @('install', '-SkipPlugins')).ExitCode | Should -Be 0
+    Join-Path $sb.Home 'agents/jd-judge-a.md' | Should -Not -Exist
+    Join-Path $sb.Home 'agents/gentle-ai-worker.md' | Should -Exist
+    (Invoke-Float $sb @('doctor', '-Offline')).Text | Should -Not -Match 'jd-'
+    $models = Invoke-Float $sb -Environment ($size + @{ FLOAT_KEYS = (Join-Keys @('Down', 1, 'Enter', 'Escape', 'Escape')) })
+    $models.Text | Should -Match 'Risk reviewer'
+    $models.Text | Should -Not -Match 'Review judge|Fixer'
+  }
+
+  It "uninstalls an agent of the person's, and one whose skill is gone" {
+    $sb = New-AgentsSandbox 'agents-own'
+    Remove-Item -Recurse -LiteralPath (Join-Path $sb.Home 'skills/judgment-day')
+    Write-TestJson (Join-Path $sb.Repo 'float.local.json') ([ordered]@{ skills = [ordered]@{ 'judgment-day' = $false } })
+    # own-one, hand-made, local, remote, then the agents: verify, jd-judge-a, jd-judge-b, jd-fix-agent, review-risk, team/mine-too.
+    foreach ($at in 10, 13) { (Invoke-Float $sb -Environment ($size + @{ FLOAT_KEYS = (Join-PageKeys $at @('Enter', 'Down', 'Enter', 'Enter', 'Escape')) })).ExitCode | Should -Be 0 }
+    @(Get-ChildItem -Recurse -File -Name (Join-Path $sb.Home 'agents') | ForEach-Object { $_.Replace('\', '/') } | Sort-Object) | Should -Be @('gentle-ai-verify.md', 'jd-fix-agent.md', 'jd-judge-b.md', 'review-risk.md')
+    @(Get-ChildItem -Recurse -Force -File (Join-Path $sb.Home 'backups') -Filter '*.md' | ForEach-Object Name | Sort-Object) | Should -Be @('jd-judge-a.md', 'mine-too.md')
+    (Read-TestJson (Join-Path $sb.Repo 'float.local.json')).Contains('agents') | Should -BeFalse
+  }
+
+  It 'uninstalls several at once after a last question, and counts one that fails' {
+    $sb = New-AgentsSandbox 'agents-several'
+    $installed = Read-TestJson (Join-Path $sb.Home 'plugins/installed_plugins.json')
+    $installed['plugins']['stuck@market'] = @([ordered]@{ scope = 'user'; installPath = $sb.Root; version = '1.0.0' })
+    Write-TestJson (Join-Path $sb.Home 'plugins/installed_plugins.json') $installed
+    # The marks: kit, mine, stuck, judgment-day, own-one, hand-made, local, remote, team/mine-too. No agent something uses is among them.
+    $marks = @('Enter', 'Space', 'Down', 2, 'Space', 'Down', 1, 'Space', 'Down', 2, 'Space', 'Down', 1, 'Space', 'Down', 2, 'Space', 'Enter')
+    # Going back from the question, or out of the list, changes nothing.
+    $back = Invoke-Float $sb -Environment ($size + @{ FLOAT_KEYS = (Join-PageKeys 2 ($marks + @('Enter', 'Escape', 'Escape', 'Escape'))) })
+    $back.ExitCode | Should -Be 0 -Because $back.Text
+    $back.Text | Should -Match '0 of 9 marked'
+    $back.Text | Should -Match '6 of 9 marked'
+    $back.Text | Should -Match '6 to uninstall: kit, stuck, judgment-day, hand-made, local, team/mine-too'
+    $back.Text | Should -Match 'The agents only those use go too: Review judge A, Review judge B, Fixer\.'
+    Join-Path $sb.Home 'skills/hand-made' | Should -Exist
+    Join-Path $sb.Repo 'float.local.json' | Should -Not -Exist
+    $dry = Invoke-Float $sb @('-DryRun') -Environment ($size + @{ FLOAT_KEYS = (Join-PageKeys 2 ($marks + @('Down', 'Enter', 'Enter', 'Escape'))) })
+    $dry.Text | Should -Match 'Preview done: nothing was changed'
+    Join-Path $sb.Home 'skills/hand-made' | Should -Exist
+    $run = Invoke-Float $sb -Environment ($size + @{ FLOAT_KEYS = (Join-PageKeys 2 ($marks + @('Down', 'Enter', 'Enter', 'Escape'))) })
+    $run.ExitCode | Should -Be 0 -Because $run.Text
+    $run.Text | Should -Match 'plugin stuck@market is still here'
+    $run.Text | Should -Match '1 could not be removed'
+    @((Read-TestJson (Join-Path $sb.Home 'plugins/installed_plugins.json'))['plugins'].Keys | Sort-Object) | Should -Be @('mine@other', 'stuck@market')
+    @(Get-ChildItem -Name (Join-Path $sb.Home 'skills') | Sort-Object) | Should -Be @('own-one')
+    @(Get-ChildItem -Recurse -File -Name (Join-Path $sb.Home 'agents') | Sort-Object) | Should -Be @('gentle-ai-verify.md', 'review-risk.md')
+    Get-Content $sb.Log | Should -Contain 'mcp remove local --scope user'
+    Get-Content $sb.Log | Should -Not -Contain 'mcp remove remote --scope user'
+    $local = Read-TestJson (Join-Path $sb.Repo 'float.local.json')
+    $local['plugins']['kit@market'] | Should -BeFalse
+    $local['skills']['judgment-day'] | Should -BeFalse
+    @($local['skills'].Keys) | Should -Not -Contain 'hand-made'
+    @($local['plugins'].Keys) | Should -Not -Contain 'stuck@market'
   }
 }
 
@@ -3137,7 +3230,14 @@ Describe "Gentle Shell: its workflow agents in place of float-ai's own" {
   It "adds the tools of the MCP servers float-ai installs that float-ai's own agents had" {
     Get-Agent 'gentle-ai-explore' | Should -Match '(?m)^tools: [^\n]*, mcp__codegraph__codegraph_explore, mcp__engram__mem_search, mcp__engram__mem_get_observation$'
     Get-Agent 'gentle-ai-worker' | Should -Match '(?m)^tools: [^\n]*, mcp__codegraph__codegraph_explore, mcp__engram__mem_search, mcp__engram__mem_get_observation$'
-    Get-Agent 'gentle-ai-verify' | Should -Match '(?m)^tools: Read, Grep, Glob, Bash, mcp__codegraph__codegraph_explore$'
+    Get-Agent 'gentle-ai-verify' | Should -Match '(?m)^tools: Read, Grep, Glob, Bash, mcp__codegraph__codegraph_explore, TaskStop$'
+  }
+
+  It "says Claude Code's way to run something in the background and to stop it" {
+    $text = Get-Agent 'gentle-ai-verify'
+    $text | Should -Match 'Start a server with `Bash` \(`run_in_background`\) only from your copy\.'
+    $text | Should -Match 'Stop every job you started with `TaskStop`\.'
+    $text | Should -Not -Match 'bash_background|job_stop'
   }
 
   It "points Claude Code at the helpers Gentle Shell's verifier runs, and keeps your own variables" {

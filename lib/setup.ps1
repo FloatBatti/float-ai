@@ -122,7 +122,7 @@ function Invoke-Api {
 
 # Custom models: a model, then an effort, per agent. Returns $false on esc.
 function Select-CustomModels($Choices) {
-  $names = @($Choices.models.Keys)
+  $names = @(Select-AgentsOf @($Choices.models.Keys) $Choices.skills)
   $i = 0
   while ($i -lt $names.Count) {
     if ($i -lt 0) { return $false }
@@ -158,9 +158,9 @@ function Select-CustomModels($Choices) {
 
 function Select-Models($Choices) {
   $presets = (Get-ModelsManifest)['presets']
-  $options = @(foreach ($name in @($presets.Keys)) { New-Option $name $name (T $presets[$name]['description']) (Get-PresetDetail $name) }) +
+  $options = @(foreach ($name in @($presets.Keys)) { New-Option $name $name (T $presets[$name]['description']) (Get-PresetDetail $name $Choices) }) +
     @(New-Option 'custom' (T 'custom') (T 'choose the model and effort of each agent') (T 'One screen per agent, each explaining what that agent does.'))
-  $preset = Select-One (T 'Subagent models') $options $Choices.modelPreset (Get-AgentIntro)
+  $preset = Select-One (T 'Subagent models') $options $Choices.modelPreset (Get-AgentIntro $Choices)
   if ($null -eq $preset) { return $false }
   $Choices.modelPreset = $preset
   if ($preset -ne 'custom') { $Choices.models = Copy-Dict $presets[$preset]['agents']; return $true }
@@ -178,7 +178,7 @@ function Get-Summary($Choices) {
   & $row 'Plugins' (T '{0} of {1}' @($Choices.plugins.Count, $Choices.allPlugins.Count))
   & $row 'Skills' (T '{0} of {1}' @($Choices.skills.Count, $Choices.allSkills.Count))
   & $row 'Models' $(if ($Choices.modelPreset -eq 'custom') { T 'custom' } else { $Choices.modelPreset })
-  foreach ($name in @($Choices.models.Keys)) { $rows.Add((' ' * 16) + (Format-ModelRow (Get-Role $name).label $Choices.models[$name])) }
+  foreach ($name in (Select-AgentsOf @($Choices.models.Keys) $Choices.skills)) { $rows.Add((' ' * 16) + (Format-ModelRow (Get-Role $name).label $Choices.models[$name])) }
   $width = [Math]::Min((Get-ScreenWidth) - 4, 84)
   return , (Format-BoxLines $rows.ToArray() $width)
 }
@@ -387,6 +387,11 @@ function Get-ExtraText($Extra) {
         $server = (Get-MachineMcp)[$Extra.Name]
         if ($server['url']) { $text = T 'Connects to {0}.' @(([uri] $server['url']).Host) }
         elseif ($server['command']) { $text = T 'Runs {0}.' @([IO.Path]::GetFileName([string] $server['command'])) }
+      }
+      'agent' {
+        # float-ai's are said in the menu's language, as in the models page.
+        $text = (Get-Role $Extra.Name).detail
+        if (-not $text) { $text = Get-FrontMatter (Join-Path $ClaudeDir "agents/$($Extra.Name).md") 'description' }
       }
       default { $text = Get-FrontMatter (Join-Path $ClaudeDir "skills/$($Extra.Name)/SKILL.md") 'description' }
     }
