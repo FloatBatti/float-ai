@@ -166,10 +166,11 @@ function Remove-Installed($Item) {
     }
   }
   if ($DryRun) { return $true }
-  if (Test-ItemHere $Item) { Warn (T '{0} {1} is still here' @($Item.Kind, $Item.Name)); return $false }
+  $kind = if ($Item.Kind -eq 'agent') { T 'agent' } else { $Item.Kind }
+  if (Test-ItemHere $Item) { Warn (T '{0} {1} is still here' @($kind, $Item.Name)); return $false }
   # Agents are not in the install record.
   if ($Item.Kind -ne 'agent') { Remove-InstalledRecord @{ plugin = 'plugins'; mcp = 'mcp'; skill = 'skills' }[$Item.Kind] $Item.Name }
-  Ok (T 'removed {0} {1}' @($Item.Kind, $Item.Name))
+  Ok (T 'removed {0} {1}' @($kind, $Item.Name))
   return $true
 }
 
